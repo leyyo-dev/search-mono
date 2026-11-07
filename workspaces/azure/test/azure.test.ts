@@ -1,0 +1,389 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  SearchAuthenticationError,
+  SearchQueryError,
+  SearchQuotaError,
+  SearchUnavailableError,
+  searches,
+} from '@leyyo/search';
+import { searchSuite } from '@leyyo/search/testing';
+import { AzureSearchEngine, azure, type AzureSearchClientOptions } from '@leyyo/search-azure';
+
+const endpoint = process.env['AZURE_SEARCH_ENDPOINT'];
+const key = process.env['AZURE_SEARCH_KEY'];
+
+describe.skipIf(endpoint === undefined || key === undefined)(
+  '[2] the shared suite on Azure AI Search',
+  () => {
+    searchSuite(2, {
+      attach: (name) =>
+        AzureSearchEngine.create(name)
+          .azure({ endpoint: endpoint ?? '', credential: new azure.AzureKeyCredential(key ?? '') })
+          .attach(),
+      // Azure indexes in near real time: a write shows about a second after it returns.
+      settleMs: 5000,
+    });
+  },
+);
+
+/** The HTTP client of the Azure options. */
+type HttpClient = NonNullable<AzureSearchClientOptions['httpClient']>;
+/** A request the HTTP client sends. */
+type HttpRequest = Parameters<HttpClient['sendRequest']>[0];
+/** The headers of a response. */
+type HttpHeaders = Awaited<ReturnType<HttpClient['sendRequest']>>['headers'];
+
+/** A request the fake Azure received: its method, its path and its body. */
+interface Received {
+  readonly method: string;
+  readonly path: string;
+  readonly body: Record<string, unknown> | undefined;
+}
+
+/** An answer of the fake Azure: a status and a body. */
+type Answer = readonly [number, unknown];
+
+/** Response headers of a JSON body. */
+const jsonHeaders = (): HttpHeaders => {
+  const map = new Map<string, string>([['content-type', 'application/json']]);
+  return {
+    get: (name) => map.get(name.toLowerCase()),
+    has: (name) => map.has(name.toLowerCase()),
+    set: (name, value) => map.set(name.toLowerCase(), String(value)),
+    delete: (name) => map.delete(name.toLowerCase()),
+    toJSON: () => Object.fromEntries(map),
+    [Symbol.iterator]: () => map.entries(),
+  };
+};
+
+/** The counters of the service statistics, enough for the SDK to read them. */
+const usage = { usage: 0 };
+const STATS = {
+  counters: {
+    aliasesCount: usage,
+    documentCount: usage,
+    indexesCount: usage,
+    indexersCount: usage,
+    dataSourcesCount: usage,
+    storageSize: usage,
+    synonymMaps: usage,
+    skillsetCount: usage,
+    vectorIndexSize: usage,
+  },
+  limits: {},
+};
+
+/** The replies of the fake to the calls every test makes. */
+const defaults = ({ method, path, body }: Received): Answer => {
+  if (path === '/servicestats') {
+    return [200, STATS];
+  }
+  if (/^\/indexes\('[a-z_]+'\)$/.test(path)) {
+    return method === 'GET'
+      ? [404, { error: { code: '', message: 'No index with the name was found' } }]
+      : [200, body];
+  }
+  if (path === '/indexes') {
+    return [201, body];
+  }
+  if (path.endsWith('/docs/search.index')) {
+    const value = (body?.['value'] as { id: string }[] | undefined) ?? [];
+    return [200, { value: value.map((v) => ({ key: v.id, status: true, statusCode: 200 })) }];
+  }
+  if (path.endsWith('/docs/search.post.search')) {
+    return [200, { '@odata.count': 0, value: [] }];
+  }
+  return [404, { error: { code: '', message: 'Not found' } }];
+};
+
+/**
+ * An HTTP client of the Azure SDK that answers in the process: `answer` gives the reply to a
+ * request (the defaults when it gives none), every request is kept in `received`.
+ */
+const fake = (
+  answer: (request: Received) => Answer | undefined,
+): { options: Pick<AzureSearchClientOptions, 'httpClient'>; received: Received[] } => {
+  const received: Received[] = [];
+  return {
+    received,
+    options: {
+      httpClient: {
+        sendRequest: (request: HttpRequest) => {
+          const got: Received = {
+            method: request.method,
+            path: decodeURIComponent(new URL(request.url).pathname),
+            body:
+              typeof request.body === 'string'
+                ? (JSON.parse(request.body) as Record<string, unknown>)
+                : undefined,
+          };
+          received.push(got);
+          const [status, body] = answer(got) ?? defaults(got);
+          return Promise.resolve({
+            request,
+            status,
+            headers: jsonHeaders(),
+            bodyAsText: body === undefined ? '' : JSON.stringify(body),
+          });
+        },
+      },
+    },
+  };
+};
+
+/** An attached engine on a fake Azure. */
+const attach = (name: string, options: Pick<AzureSearchClientOptions, 'httpClient'>) =>
+  AzureSearchEngine.create(name)
+    .azure({
+      endpoint: 'https://test.search.windows.net',
+      credential: new azure.AzureKeyCredential('key'),
+      retryOptions: { maxRetries: 0 },
+      ...options,
+    })
+    .attach();
+
+const SPEC = {
+  fields: {
+    title: 'text',
+    notes: { type: 'text', isArray: true },
+    lang: 'keyword',
+    year: 'number',
+    isDraft: 'boolean',
+    publishedAt: 'date',
+    tags: { type: 'keyword', isArray: true },
+    scores: { type: 'number', isArray: true },
+  },
+} as const;
+
+/** The name of the hidden field of the kept fields. */
+const KEPT = 'leyyo_kept_fields_of_the_document_that_the_index_does_not_declare_as_json';
+
+describe('[3.1] Azure AI Search', () => {
+  afterEach(() => {
+    searches.$testReset();
+  });
+
+  it('[3.1.1] an endpoint that cannot be reached stops connect', async () => {
+    const engine = AzureSearchEngine.create('missing')
+      .azure({
+        endpoint: 'http://127.0.0.1:1',
+        credential: new azure.AzureKeyCredential('key'),
+        retryOptions: { maxRetries: 0 },
+        allowInsecureConnection: true,
+      })
+      .attach();
+    await expect(engine.connect()).rejects.toThrow(SearchUnavailableError);
+    expect(engine.isConnected).toBe(false);
+  });
+
+  it('[3.1.2] refused credentials stop connect', async () => {
+    const { options } = fake(() => [403, { error: { code: '', message: 'Forbidden' } }]);
+    const engine = attach('refused', options);
+    await expect(engine.connect()).rejects.toThrow(SearchAuthenticationError);
+  });
+
+  it('[3.1.3] makes an index with a dashed name, the key, the fields and the hidden field', async () => {
+    const { options, received } = fake(() => undefined);
+    const engine = attach('make', options);
+    await engine.connect();
+    await engine.ensureIndex('my_docs', SPEC);
+    const made = received.find((r) => r.method === 'POST' && r.path === '/indexes');
+    const field = (name: string, type: string, flags: Record<string, boolean>) => ({
+      name,
+      type,
+      facetable: false,
+      ...flags,
+    });
+    const filterable = { searchable: false, filterable: true, sortable: true };
+    const collection = { searchable: false, filterable: true, sortable: false };
+    expect(made?.body).toMatchObject({
+      name: 'my-docs',
+      fields: [
+        field('id', 'Edm.String', { key: true, ...filterable }),
+        field('title', 'Edm.String', { searchable: true, filterable: false, sortable: false }),
+        field('notes', 'Collection(Edm.String)', {
+          searchable: true,
+          filterable: false,
+          sortable: false,
+        }),
+        field('lang', 'Edm.String', filterable),
+        field('year', 'Edm.Double', filterable),
+        field('isDraft', 'Edm.Boolean', { ...filterable, sortable: false }),
+        field('publishedAt', 'Edm.Int64', filterable),
+        field('tags', 'Collection(Edm.String)', collection),
+        field('scores', 'Collection(Edm.Double)', collection),
+        field(KEPT, 'Edm.String', { searchable: false, filterable: false, sortable: false }),
+      ],
+    });
+    await engine.close();
+  });
+
+  it('[3.1.4] an existing index keeps its fields and gets the new ones', async () => {
+    const old = { name: 'legacy', type: 'Edm.String', filterable: true };
+    const { options, received } = fake(({ method, path }) =>
+      method === 'GET' && path === "/indexes('docs')"
+        ? [200, { name: 'docs', fields: [{ name: 'id', type: 'Edm.String', key: true }, old] }]
+        : undefined,
+    );
+    const engine = attach('update', options);
+    await engine.connect();
+    await engine.ensureIndex('docs', { fields: { title: 'text' } });
+    const put = received.find((r) => r.method === 'PUT');
+    expect(put?.path).toBe("/indexes('docs')");
+    const names = (put?.body?.['fields'] as { name: string }[]).map((f) => f.name);
+    expect(names).toEqual(['legacy', 'id', 'title', KEPT]);
+    await engine.close();
+  });
+
+  it('[3.1.5] uploads documents whole, undeclared fields and empty arrays in the hidden one', async () => {
+    const { options, received } = fake(() => undefined);
+    const engine = attach('write', options);
+    await engine.connect();
+    engine.define('docs', SPEC);
+    await engine.upsert('docs', [
+      { id: 'a', title: 'Harbor', publishedAt: '2020-03-01T10:00:00.000Z', tags: [], note: 'x' },
+      { id: 'b', title: 'Cabin' },
+    ]);
+    const batch = received.find((r) => r.path === "/indexes('docs')/docs/search.index");
+    expect(batch?.body).toEqual({
+      value: [
+        {
+          '@search.action': 'upload',
+          id: 'a',
+          title: 'Harbor',
+          publishedAt: 1583056800000,
+          tags: [],
+          [KEPT]: JSON.stringify({ fields: { note: 'x' }, empty: ['tags'] }),
+        },
+        { '@search.action': 'upload', id: 'b', title: 'Cabin' },
+      ],
+    });
+    await engine.delete('docs', ['a']);
+    expect(received.at(-1)?.body).toEqual({ value: [{ '@search.action': 'delete', id: 'a' }] });
+    await engine.close();
+  });
+
+  it('[3.1.6] searches with every word, OData filters, the sort and the page', async () => {
+    const hit = {
+      '@search.score': 2.5,
+      id: 'a',
+      title: 'Harbor',
+      notes: [],
+      lang: null,
+      tags: [],
+      publishedAt: 1583056800000,
+      [KEPT]: JSON.stringify({ fields: { note: 'x' }, empty: ['tags'] }),
+    };
+    const { options, received } = fake(({ path }) =>
+      path.endsWith('/docs/search.post.search')
+        ? [200, { '@odata.count': 41, value: [hit] }]
+        : undefined,
+    );
+    const engine = attach('search', options);
+    await engine.connect();
+    engine.define('docs', SPEC);
+    const result = await engine.search('docs', {
+      query: "Quiet harbor's ligh",
+      where: [
+        { name: 'lang', op: 'in', values: ['en', "it's, ok"] },
+        { name: 'year', op: 'not-in', values: [2021, 2022] },
+        { name: 'year', op: 'between', values: [2000, 2030] },
+        { name: 'isDraft', op: 'eq', values: [false] },
+        { name: 'publishedAt', op: 'gte', values: ['2020-01-01T00:00:00Z'] },
+        { name: 'tags', op: 'includes', values: ['sea', 'light'] },
+        { name: 'tags', op: 'not-intersects', values: ['sand'] },
+        { name: 'scores', op: 'intersects', values: [1, 2] },
+        { name: 'id', op: 'not-eq', values: ['x'] },
+      ],
+      orderBy: [{ name: 'year', direction: 'desc' }],
+      limit: 10,
+      offset: 20,
+    });
+    expect(result).toEqual({
+      items: [
+        {
+          id: 'a',
+          title: 'Harbor',
+          tags: [],
+          publishedAt: '2020-03-01T10:00:00.000Z',
+          note: 'x',
+        },
+      ],
+      total: 41,
+    });
+    const search = received.find((r) => r.path.endsWith('/docs/search.post.search'));
+    expect(search?.body).toEqual({
+      search: '+quiet +harbor +s +ligh*',
+      queryType: 'full',
+      searchMode: 'all',
+      searchFields: 'title,notes',
+      count: true,
+      skip: 20,
+      top: 10,
+      select: '*',
+      orderby: 'year desc,id asc',
+      filter:
+        "search.in(lang, 'en|it''s, ok', '|') and not (year eq 2021 or year eq 2022) and " +
+        '(year ge 2000 and year le 2030) and isDraft eq false and publishedAt ge 1577836800000 ' +
+        "and (tags/any(t: t eq 'sea') and tags/any(t: t eq 'light')) and " +
+        "not tags/any(t: search.in(t, 'sand', ',')) and scores/any(t: (t eq 1 or t eq 2)) and " +
+        "id ne 'x'",
+    });
+    await engine.close();
+  });
+
+  it('[3.1.7] without a query searches every document, relevance without a sort', async () => {
+    const { options, received } = fake(() => undefined);
+    const engine = attach('all', options);
+    await engine.connect();
+    engine.define('docs', SPEC);
+    expect(await engine.search('docs')).toEqual({ items: [], total: 0 });
+    expect(received.at(-1)?.body).toMatchObject({ search: '*', orderby: 'id asc' });
+    expect(received.at(-1)?.body).not.toHaveProperty('searchFields');
+    await engine.search('docs', { query: 'harbor' });
+    expect(received.at(-1)?.body).not.toHaveProperty('orderby');
+    engine.define('codes', { fields: { code: 'keyword' } });
+    const before = received.length;
+    expect(await engine.search('codes', { query: 'harbor' })).toEqual({ items: [], total: 0 });
+    expect(received).toHaveLength(before);
+    await engine.close();
+  });
+
+  it('[3.1.8] gets documents through a filter on their ids', async () => {
+    const { options, received } = fake(({ path }) =>
+      path.endsWith('/docs/search.post.search')
+        ? [200, { value: [{ id: 'c', title: 'Dawn', lang: null }] }]
+        : undefined,
+    );
+    const engine = attach('get', options);
+    await engine.connect();
+    engine.define('docs', SPEC);
+    expect(await engine.get('docs', ['c', 'missing'])).toEqual([{ id: 'c', title: 'Dawn' }]);
+    expect(received.at(-1)?.body).toMatchObject({
+      search: '*',
+      filter: "search.in(id, 'c,missing', ',')",
+      top: 2,
+    });
+    await engine.close();
+  });
+
+  it('[3.1.9] maps the statuses of Azure to the error classes', async () => {
+    const { options } = fake(({ path }) =>
+      path.includes('/docs/') ? [404, { error: { code: '', message: 'No index' } }] : undefined,
+    );
+    const engine = attach('statuses', options);
+    await engine.connect();
+    engine.define('docs', SPEC);
+    expect(await engine.hasIndex('docs')).toBe(false);
+    await expect(engine.search('docs', { query: 'x' })).rejects.toThrow(SearchQueryError);
+    await expect(engine.count('docs')).rejects.toThrow(SearchQueryError);
+    const status = (code: number): Error =>
+      Object.assign(new Error('failed'), { name: 'RestError', statusCode: code });
+    expect(engine.mapError(status(401))).toBeInstanceOf(SearchAuthenticationError);
+    expect(engine.mapError(status(429))).toBeInstanceOf(SearchQuotaError);
+    expect(engine.mapError(status(400))).toBeInstanceOf(SearchQueryError);
+    expect(engine.mapError(status(207))).toBeInstanceOf(SearchQueryError);
+    expect(engine.mapError(status(503))).toBeInstanceOf(SearchUnavailableError);
+    await engine.close();
+  });
+});

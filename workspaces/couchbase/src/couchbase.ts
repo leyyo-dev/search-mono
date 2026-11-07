@@ -1,0 +1,686 @@
+import { container, DeveloperError, Token } from '@leyyo/core';
+import { DocumentUnavailableError, documents } from '@leyyo/document';
+import { CouchbaseStore, couchbase } from '@leyyo/document-couchbase';
+import {
+  SearchAuthenticationError,
+  SearchEngine,
+  SearchEngineError,
+  SearchQueryError,
+  SearchQuotaError,
+  SearchSetup,
+  SearchUnavailableError,
+  searchMatcher,
+  type SearchClause,
+  type SearchDocument,
+  type SearchErrorClass,
+  type SearchField,
+  type SearchIndexShape,
+  type SearchPage,
+  type SearchQuery,
+  type SearchScalar,
+  type SearchSetupOptions,
+} from '@leyyo/search';
+
+/** The options of `.couchbase(...)`. */
+export interface CouchbaseSearchOptions {
+  /** The scope of the bucket that holds the collections of the indexes; `search` by default. */
+  readonly scope?: string;
+  /**
+   * How long making or changing an index waits for its search index to answer, and a write for
+   * the search index to take it in; 60 s by default.
+   */
+  readonly waitMs?: number;
+}
+
+/** Options a Couchbase search setup collects, by setup method. */
+export interface CouchbaseSearchSetupOptions extends SearchSetupOptions {
+  readonly store?: string | Token<CouchbaseStore> | CouchbaseStore;
+  readonly couchbase?: CouchbaseSearchOptions;
+}
+
+/**
+ * The setup of `CouchbaseSearchEngine`: `.store(...)`, `.couchbase(...)`, `.search(...)`,
+ * `.attach()`; all optional.
+ */
+export class CouchbaseSearchSetup extends SearchSetup<
+  CouchbaseSearchEngine,
+  CouchbaseSearchSetupOptions
+> {
+  /**
+   * The store of `@leyyo/document-couchbase` it works on, by its name, a DI token or itself
+   * (`prv.6.3`); `default` when left out. The indexes live in its bucket.
+   */
+  store(store: string | Token<CouchbaseStore> | CouchbaseStore): this {
+    return this.set('store', store);
+  }
+
+  /** Where the indexes live and how long the engine waits for the Search service. */
+  couchbase(options: CouchbaseSearchOptions): this {
+    return this.set('couchbase', options);
+  }
+}
+
+/** A field of a type mapping of a search index. */
+interface MappedField {
+  readonly name: string;
+  readonly type: string;
+  readonly analyzer?: string;
+  readonly index: boolean;
+  readonly docvalues: boolean;
+  readonly store: boolean;
+  readonly include_in_all: boolean;
+  readonly include_term_vectors: boolean;
+}
+
+/** A property of a type mapping. */
+interface MappedProperty {
+  readonly enabled: boolean;
+  readonly dynamic: boolean;
+  readonly fields: readonly MappedField[];
+}
+
+/** The parts of a search index definition the engine reads and writes. */
+interface IndexParams {
+  mapping: {
+    types: Record<string, { properties: Record<string, MappedProperty> }>;
+  };
+}
+
+/** A row and the meta data of a search result, as far as the engine reads them. */
+interface SearchReply {
+  readonly rows: readonly { readonly id: string }[];
+  readonly meta: { readonly metrics: { readonly total_rows?: number } };
+}
+
+/** The analyzer of `text` fields: lowercase runs of letters and digits, like `searchMatcher`. */
+const TEXT_ANALYZER = 'leyyo_words';
+
+const UNAVAILABLE = [
+  couchbase.TimeoutError,
+  couchbase.AmbiguousTimeoutError,
+  couchbase.UnambiguousTimeoutError,
+  couchbase.ServiceNotAvailableError,
+  couchbase.RequestCanceledError,
+  couchbase.TemporaryFailureError,
+  couchbase.ConnectionClosedError,
+  couchbase.ClusterClosedError,
+  couchbase.InternalServerFailureError,
+];
+
+const QUERY = [
+  couchbase.IndexNotFoundError,
+  couchbase.CollectionNotFoundError,
+  couchbase.ScopeNotFoundError,
+  couchbase.BucketNotFoundError,
+  couchbase.InvalidArgumentError,
+  couchbase.ParsingFailureError,
+  couchbase.FeatureNotAvailableError,
+  couchbase.UnsupportedOperationError,
+  couchbase.ValueTooLargeError,
+];
+
+/** How long the engine waits between two tries of a new search index or collection. */
+const RETRY_MS = 250;
+
+/**
+ * A search engine on the Search service (FTS) of Couchbase, over a store of
+ * `@leyyo/document-couchbase`: `CouchbaseSearchEngine.create('docs').store('main').attach()`. An
+ * index is a collection of the scope `search` in the store's bucket, with a search index of the
+ * same name on it; a document is kept in the collection under its id, as it was given. Every write
+ * waits until the search index has taken it in. The cluster belongs to the store: closing this
+ * engine leaves it open.
+ */
+export class CouchbaseSearchEngine extends SearchEngine<couchbase.Scope> {
+  private readonly _store: string | Token<CouchbaseStore> | CouchbaseStore | undefined;
+  private readonly _scope: string;
+  private readonly _waitMs: number;
+  private readonly _known = new Set<string>();
+
+  /** The setup of a Couchbase search engine. */
+  static create(name?: string): CouchbaseSearchSetup {
+    return new CouchbaseSearchSetup(name, (o, n) => new CouchbaseSearchEngine(n, o), []);
+  }
+
+  protected constructor(name: string | undefined, options: Readonly<CouchbaseSearchSetupOptions>) {
+    super('couchbase', name, options.search?.timeoutMs);
+    this._store = options.store;
+    this._scope = options.couchbase?.scope ?? 'search';
+    this._waitMs = options.couchbase?.waitMs ?? 60_000;
+  }
+
+  /**
+   * Resolves the store, opens it when it is not, and gives the scope of the indexes.
+   * @throws {DeveloperError} `leyyo.document.not-found`, `leyyo.search.couchbase.not-a-couchbase-store`
+   * for a store of another driver.
+   */
+  protected async open(): Promise<couchbase.Scope> {
+    const store = this._resolve();
+    try {
+      await store.connect();
+    } catch (e) {
+      if (e instanceof DeveloperError) {
+        throw e;
+      }
+      const cls =
+        e instanceof DocumentUnavailableError ? SearchUnavailableError : SearchEngineError;
+      throw cls.from(e, { engine: this.name, op: 'connect' });
+    }
+    const scope = store.connected.bucket.scope(this._scope);
+    await this.check(scope);
+    return scope;
+  }
+
+  protected shut(): Promise<void> {
+    this._known.clear();
+    return Promise.resolve();
+  }
+
+  protected async check(native: couchbase.Scope): Promise<void> {
+    // A call to the Search service of the scope; a scope without indexes yet answers too.
+    try {
+      await native.searchIndexes().getAllIndexes();
+    } catch (e) {
+      if (!(
+        e instanceof couchbase.ScopeNotFoundError || e instanceof couchbase.IndexNotFoundError
+      )) {
+        throw e;
+      }
+    }
+  }
+
+  protected async existsIndex(native: couchbase.Scope, index: string): Promise<boolean> {
+    try {
+      await native.searchIndexes().getIndex(index);
+      this._known.add(index);
+      return true;
+    } catch (e) {
+      if (e instanceof couchbase.IndexNotFoundError || e instanceof couchbase.ScopeNotFoundError) {
+        this._known.delete(index);
+        return false;
+      }
+      throw e;
+    }
+  }
+
+  protected async makeIndex(
+    native: couchbase.Scope,
+    index: string,
+    shape: SearchIndexShape,
+  ): Promise<void> {
+    const manager = native.bucket.collections();
+    try {
+      await manager.createScope(native.name);
+    } catch (e) {
+      if (!(e instanceof couchbase.ScopeExistsError)) {
+        throw e;
+      }
+    }
+    try {
+      await manager.createCollection(index, native.name);
+    } catch (e) {
+      if (!(e instanceof couchbase.CollectionExistsError)) {
+        throw e;
+      }
+    }
+    // A new collection takes requests after a moment.
+    await this._retry(index, 'ensure-index', () => native.collection(index).exists('leyyo_probe'));
+    await native.searchIndexes().upsertIndex({
+      name: index,
+      type: 'fulltext-index',
+      sourceType: 'gocbcore',
+      sourceName: native.bucket.name,
+      sourceUuid: '',
+      sourceParams: {},
+      planParams: { indexPartitions: 1 },
+      params: {
+        // No document field starts with `_`, so every document of the collection has this type.
+        doc_config: { mode: 'scope.collection.type_field', type_field: '_type' },
+        mapping: {
+          default_mapping: { enabled: false, dynamic: false },
+          default_analyzer: 'keyword',
+          analysis: {
+            tokenizers: { [TEXT_ANALYZER]: { type: 'regexp', regexp: '[\\p{L}\\p{N}]+' } },
+            analyzers: {
+              [TEXT_ANALYZER]: {
+                type: 'custom',
+                tokenizer: TEXT_ANALYZER,
+                token_filters: ['to_lower'],
+              },
+            },
+          },
+          types: {
+            [this._typeOf(native, index)]: {
+              enabled: true,
+              dynamic: false,
+              properties: this._propertiesOf(shape),
+            },
+          },
+        },
+        store: { indexType: 'scorch' },
+      },
+    });
+    await this._waitQueryable(native, index);
+    this._known.add(index);
+  }
+
+  protected async updateIndex(
+    native: couchbase.Scope,
+    index: string,
+    shape: SearchIndexShape,
+  ): Promise<void> {
+    const manager = native.searchIndexes();
+    const current = await manager.getIndex(index);
+    const params = current.params as IndexParams;
+    const mapped = params.mapping.types[this._typeOf(native, index)];
+    if (mapped === undefined) {
+      throw new SearchQueryError({
+        engine: this.name,
+        op: 'ensure-index',
+        index,
+        reason: 'not-an-index-of-leyyo',
+      });
+    }
+    let isChanged = false;
+    for (const [field, property] of Object.entries(this._propertiesOf(shape))) {
+      const known = mapped.properties[field]?.fields[0];
+      const wanted = property.fields[0];
+      if (known === undefined) {
+        mapped.properties[field] = property;
+        isChanged = true;
+      } else if (known.type !== wanted?.type || known.analyzer !== wanted.analyzer) {
+        throw new SearchQueryError({
+          engine: this.name,
+          op: 'ensure-index',
+          index,
+          field,
+          reason: 'field-type-changed',
+        });
+      }
+    }
+    if (isChanged) {
+      // The definition keeps its uuid, so the service changes this index and builds it again.
+      await manager.upsertIndex(current);
+      await this._waitQueryable(native, index);
+    }
+    this._known.add(index);
+  }
+
+  protected async removeIndex(native: couchbase.Scope, index: string): Promise<void> {
+    this._known.delete(index);
+    await native.searchIndexes().dropIndex(index);
+    try {
+      await native.bucket.collections().dropCollection(index, native.name);
+    } catch (e) {
+      if (!(e instanceof couchbase.CollectionNotFoundError)) {
+        throw e;
+      }
+    }
+  }
+
+  protected async upsertDocuments(
+    native: couchbase.Scope,
+    index: string,
+    documents: readonly SearchDocument[],
+  ): Promise<void> {
+    await this._assertMade(native, index, 'upsert');
+    const collection = native.collection(index);
+    const results = await Promise.all(documents.map((d) => collection.upsert(d.id, d)));
+    await this._waitIndexed(native, index, results);
+  }
+
+  protected async fetchDocuments(
+    native: couchbase.Scope,
+    index: string,
+    ids: readonly string[],
+  ): Promise<SearchDocument[]> {
+    await this._assertMade(native, index, 'get');
+    return this._documentsOf(native, index, ids);
+  }
+
+  protected async deleteDocuments(
+    native: couchbase.Scope,
+    index: string,
+    ids: readonly string[],
+  ): Promise<void> {
+    await this._assertMade(native, index, 'delete');
+    const collection = native.collection(index);
+    const results = await Promise.all(
+      ids.map(async (i) => {
+        try {
+          return [await collection.remove(i)];
+        } catch (e) {
+          if (e instanceof couchbase.DocumentNotFoundError) {
+            return [];
+          }
+          throw e;
+        }
+      }),
+    );
+    await this._waitIndexed(native, index, results.flat());
+  }
+
+  protected async countDocuments(native: couchbase.Scope, index: string): Promise<number> {
+    const reply = await this._search(native, index, couchbase.SearchQuery.matchAll(), {
+      limit: 0,
+    });
+    return reply.meta.metrics.total_rows ?? 0;
+  }
+
+  protected async searchDocuments(
+    native: couchbase.Scope,
+    index: string,
+    query: SearchQuery,
+  ): Promise<SearchPage> {
+    const texts = Object.entries(query.shape.fields)
+      .filter(([, f]) => f.type === 'text')
+      .map(([n]) => n);
+    if (query.query !== '' && texts.length === 0) {
+      // Nothing is searched; still fail on a missing index.
+      await this.countDocuments(native, index);
+      return { items: [], total: 0 };
+    }
+    const must: couchbase.SearchQuery[] = [...this._textOf(query.query, texts)];
+    const mustNot: couchbase.SearchQuery[] = [];
+    for (const clause of query.where) {
+      const [isNegated, part] = this._conditionOf(clause);
+      (isNegated ? mustNot : must).push(part);
+    }
+    const positive =
+      must.length === 0
+        ? couchbase.SearchQuery.matchAll()
+        : must.length === 1 && must[0] !== undefined
+          ? must[0]
+          : couchbase.SearchQuery.conjuncts(...must);
+    const search =
+      mustNot.length === 0
+        ? positive
+        : couchbase.SearchQuery.boolean()
+            .must(couchbase.SearchQuery.conjuncts(positive))
+            .mustNot(couchbase.SearchQuery.disjuncts(...mustNot));
+    const reply = await this._search(native, index, search, {
+      skip: query.offset,
+      limit: query.limit,
+      ...(query.orderBy.length === 0
+        ? {}
+        : {
+            sort: query.orderBy.map((o) => {
+              const field = o.name === 'id' ? undefined : query.shape.fields[o.name];
+              return couchbase.SearchSort.field(o.name)
+                .type(field?.type === 'number' || field?.type === 'date' ? 'number' : 'string')
+                .descending(o.direction === 'desc');
+            }),
+          }),
+    });
+    const ids = reply.rows.map((r) => r.id);
+    return {
+      items: ids.length === 0 ? [] : await this._documentsOf(native, index, ids),
+      total: reply.meta.metrics.total_rows ?? 0,
+    };
+  }
+
+  protected errorClassOf(e: unknown): SearchErrorClass | undefined {
+    if (e instanceof couchbase.AuthenticationFailureError) {
+      return SearchAuthenticationError;
+    }
+    if (e instanceof couchbase.RateLimitedError || e instanceof couchbase.QuotaLimitedError) {
+      return SearchQuotaError;
+    }
+    if (QUERY.some((c) => e instanceof c)) {
+      return SearchQueryError;
+    }
+    return UNAVAILABLE.some((c) => e instanceof c) || e instanceof DocumentUnavailableError
+      ? SearchUnavailableError
+      : undefined;
+  }
+
+  /** The name of a type mapping: the collection of the index in its scope. */
+  private _typeOf(native: couchbase.Scope, index: string): string {
+    return `${native.name}.${index}`;
+  }
+
+  /** The type mapping properties of the fields of a shape, `id` among them. */
+  private _propertiesOf(shape: SearchIndexShape): Record<string, MappedProperty> {
+    const fields: [string, SearchField][] = [
+      ['id', { type: 'keyword', isArray: false }],
+      ...Object.entries(shape.fields),
+    ];
+    return Object.fromEntries(
+      fields.map(([name, field]) => [
+        name,
+        { enabled: true, dynamic: false, fields: [this._fieldOf(name, field)] },
+      ]),
+    );
+  }
+
+  /** The mapping of a field: what it is indexed as, and doc values for the fields sorted by. */
+  private _fieldOf(name: string, field: SearchField): MappedField {
+    const base = {
+      name,
+      index: true,
+      store: false,
+      include_in_all: false,
+      include_term_vectors: false,
+      docvalues: !field.isArray && field.type !== 'text' && field.type !== 'boolean',
+    };
+    switch (field.type) {
+      case 'text':
+        return { ...base, type: 'text', analyzer: TEXT_ANALYZER };
+      case 'keyword':
+        return { ...base, type: 'text', analyzer: 'keyword' };
+      case 'number':
+      case 'date':
+        return { ...base, type: 'number' };
+      case 'boolean':
+        return { ...base, type: 'boolean' };
+    }
+  }
+
+  /**
+   * Fails when the index was not made: the collection may be missing, or not searched.
+   * @throws {SearchQueryError} when the index does not exist.
+   */
+  private async _assertMade(native: couchbase.Scope, index: string, op: string): Promise<void> {
+    if (this._known.has(index) || (await this.existsIndex(native, index))) {
+      return;
+    }
+    throw new SearchQueryError({ engine: this.name, op, index, reason: 'no-index' });
+  }
+
+  /** The documents of the ids that exist, in the order of the ids. */
+  private async _documentsOf(
+    native: couchbase.Scope,
+    index: string,
+    ids: readonly string[],
+  ): Promise<SearchDocument[]> {
+    const collection = native.collection(index);
+    const found = await Promise.all(
+      ids.map(async (i) => {
+        try {
+          return [(await collection.get(i)).content as SearchDocument];
+        } catch (e) {
+          if (e instanceof couchbase.DocumentNotFoundError) {
+            return [];
+          }
+          throw e;
+        }
+      }),
+    );
+    return found.flat();
+  }
+
+  /** Runs a search on the index of the scope. */
+  private async _search(
+    native: couchbase.Scope,
+    index: string,
+    query: couchbase.SearchQuery,
+    options: couchbase.SearchQueryOptions,
+  ): Promise<SearchReply> {
+    const result = await native.search(index, couchbase.SearchRequest.create(query), options);
+    // The SDK types the meta data as an empty class; it carries the service's metrics.
+    return result as unknown as SearchReply;
+  }
+
+  /**
+   * Waits until the search index has taken in the mutations: a search at their sequence numbers.
+   * The SDK's `consistentWith` names a scoped index by its short name, which the service ignores,
+   * so the vectors are sent under its full name.
+   */
+  private async _waitIndexed(
+    native: couchbase.Scope,
+    index: string,
+    results: readonly { readonly token?: couchbase.MutationToken | undefined }[],
+  ): Promise<void> {
+    const vector: Record<string, number> = {};
+    for (const { token } of results) {
+      if (token === undefined) {
+        continue;
+      }
+      const data = token.toJSON() as {
+        partition_id: number;
+        partition_uuid: string;
+        sequence_number: string;
+      };
+      const key = `${String(data.partition_id)}/${data.partition_uuid}`;
+      vector[key] = Math.max(vector[key] ?? 0, Number(data.sequence_number));
+    }
+    if (Object.keys(vector).length === 0) {
+      return;
+    }
+    await this._search(native, index, couchbase.SearchQuery.matchNone(), {
+      limit: 0,
+      raw: {
+        ctl: {
+          timeout: this._waitMs,
+          consistency: {
+            level: 'at_plus',
+            vectors: { [`${native.bucket.name}.${native.name}.${index}`]: vector },
+          },
+        },
+      },
+    });
+  }
+
+  /**
+   * Waits until a new or changed search index answers.
+   * @throws {SearchUnavailableError} when it does not in time.
+   */
+  private async _waitQueryable(native: couchbase.Scope, index: string): Promise<void> {
+    await this._retry(index, 'ensure-index', () =>
+      this._search(native, index, couchbase.SearchQuery.matchAll(), { limit: 0 }),
+    );
+  }
+
+  /**
+   * Runs a call until it succeeds or the wait is over.
+   * @throws {SearchUnavailableError} when it still fails then, the last error as its cause.
+   */
+  private async _retry(index: string, op: string, call: () => Promise<unknown>): Promise<void> {
+    const until = Date.now() + this._waitMs;
+    for (;;) {
+      try {
+        await call();
+        return;
+      } catch (e) {
+        if (Date.now() >= until) {
+          throw SearchUnavailableError.from(e, {
+            engine: this.name,
+            op,
+            index,
+            reason: 'not-ready',
+          });
+        }
+        await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
+      }
+    }
+  }
+
+  /**
+   * The store the engine works on.
+   * @throws {DeveloperError} `leyyo.document.not-found`,
+   * `leyyo.search.couchbase.not-a-couchbase-store`.
+   */
+  private _resolve(): CouchbaseStore {
+    const given = this._store;
+    const value: unknown =
+      given === undefined || typeof given === 'string'
+        ? documents.get(given)
+        : given instanceof Token
+          ? container.get(given)
+          : given;
+    if (!(value instanceof CouchbaseStore)) {
+      throw new DeveloperError(
+        'leyyo.search.couchbase.not-a-couchbase-store',
+        'Only a store of @leyyo/document-couchbase can carry the search indexes',
+        {
+          engine: this.name,
+          ...(typeof given === 'string' ? { given } : {}),
+          ...(given instanceof Token ? { token: given.toString() } : {}),
+        },
+      );
+    }
+    return value;
+  }
+
+  /** The free text: every word in one of the text fields, the last also as a prefix. */
+  private _textOf(text: string, fields: readonly string[]): couchbase.SearchQuery[] {
+    if (text === '') {
+      return [];
+    }
+    const words = searchMatcher.words(text);
+    return words.map((w, i) => {
+      const parts = fields.map((f) =>
+        i === words.length - 1
+          ? couchbase.SearchQuery.prefix(w).field(f)
+          : couchbase.SearchQuery.term(w).field(f),
+      );
+      return parts.length === 1 && parts[0] !== undefined
+        ? parts[0]
+        : couchbase.SearchQuery.disjuncts(...parts);
+    });
+  }
+
+  /** A clause as a query, and whether the documents it finds are left out. */
+  private _conditionOf(clause: SearchClause): [boolean, couchbase.SearchQuery] {
+    const { name, op, values, type } = clause;
+    const one = (v: SearchScalar): couchbase.SearchQuery => {
+      if (typeof v === 'boolean') {
+        return couchbase.SearchQuery.booleanField(v).field(name);
+      }
+      if (type === 'number' || type === 'date') {
+        return couchbase.SearchQuery.numericRange()
+          .field(name)
+          .min(Number(v), true)
+          .max(Number(v), true);
+      }
+      return couchbase.SearchQuery.term(String(v)).field(name);
+    };
+    const any = (): couchbase.SearchQuery => couchbase.SearchQuery.disjuncts(...values.map(one));
+    const [first = 0, second = 0] = values.map(Number);
+    const range = (): couchbase.NumericRangeSearchQuery =>
+      couchbase.SearchQuery.numericRange().field(name);
+    switch (op) {
+      case 'eq':
+        return [false, one(values[0] ?? '')];
+      case 'not-eq':
+        return [true, one(values[0] ?? '')];
+      case 'in':
+      case 'intersects':
+        return [false, any()];
+      case 'not-in':
+      case 'not-intersects':
+        return [true, any()];
+      case 'includes':
+        return [false, couchbase.SearchQuery.conjuncts(...values.map(one))];
+      case 'gt':
+        return [false, range().min(first, false)];
+      case 'gte':
+        return [false, range().min(first, true)];
+      case 'lt':
+        return [false, range().max(first, false)];
+      case 'lte':
+        return [false, range().max(first, true)];
+      case 'between':
+        return [false, range().min(first, true).max(second, true)];
+    }
+  }
+}

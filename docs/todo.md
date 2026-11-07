@@ -2,9 +2,10 @@
 
 - **Algolia suite**: not run yet; no account here. Run it with `ALGOLIA_APP_ID` and
   `ALGOLIA_API_KEY`.
-- **More drivers** (proposed, see `workspaces.md`): Couchbase Search on
-  `@leyyo/document-couchbase`, PostgreSQL full-text search on `@leyyo/sql-postgres`, MongoDB Atlas
-  Search, the Redis Query Engine, Manticore, Solr, Orama, MiniSearch, Azure AI Search.
+- **Azure AI Search suite**: not run yet; no service here and no emulator. Run it with
+  `AZURE_SEARCH_ENDPOINT` and `AZURE_SEARCH_KEY`.
+- **Couchbase suite**: not run yet (2026-11-07); needs the credentials of the local Couchbase
+  (`COUCHBASE_SEARCH_URL`, `COUCHBASE_SEARCH_USER`, `COUCHBASE_SEARCH_PASSWORD`).
 - **The entity side** (leyyo/entity-mono): `@InSearch`, `@Filterable` and `@Sortable` fields make
   the index spec; an `entity.record-written` event through the outbox feeds `upsert`;
   `FilterRequest.query` and `GET .../pairs?query=` go through `search`, then the store by id;

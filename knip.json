@@ -3,6 +3,9 @@
   "workspaces": {
     "workspaces/base": {
       "ignoreDependencies": ["vitest"]
+    },
+    "workspaces/manticore": {
+      "ignoreDependencies": ["manticoresearch"]
     }
   }
 }

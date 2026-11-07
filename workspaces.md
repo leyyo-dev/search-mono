@@ -10,9 +10,6 @@ Written:
 - @leyyo/search-flex
 - @leyyo/search-fuse
 - @leyyo/search-algolia
-
-Proposed (not decided):
-
 - @leyyo/search-couchbase: the Search service (FTS) of Couchbase, on a store of
   `@leyyo/document-couchbase`, so the entities' own database searches without a second system
 - @leyyo/search-postgres: PostgreSQL full-text search (`tsvector`, GIN), on a database of

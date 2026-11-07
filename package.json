@@ -29,7 +29,16 @@
     "workspaces/typesense",
     "workspaces/flex",
     "workspaces/fuse",
-    "workspaces/algolia"
+    "workspaces/algolia",
+    "workspaces/couchbase",
+    "workspaces/postgres",
+    "workspaces/mongo",
+    "workspaces/redis",
+    "workspaces/manticore",
+    "workspaces/solr",
+    "workspaces/orama",
+    "workspaces/minisearch",
+    "workspaces/azure"
   ],
   "engines": {
     "node": ">=26"

@@ -1,0 +1,474 @@
+import { logger } from '@leyyo/core';
+import { createClient, type RedisSetupOptions } from '@leyyo/cache-redis';
+import {
+  SearchAuthenticationError,
+  SearchEngine,
+  SearchQueryError,
+  SearchQuotaError,
+  SearchSetup,
+  SearchUnavailableError,
+  searchMatcher,
+  type SearchClause,
+  type SearchDocument,
+  type SearchErrorClass,
+  type SearchField,
+  type SearchIndexShape,
+  type SearchPage,
+  type SearchQuery,
+  type SearchScalar,
+  type SearchSetupOptions,
+} from '@leyyo/search';
+
+/** The options of node-redis's `createClient`. */
+export type RedisClientOptions = NonNullable<RedisSetupOptions['redis']>;
+
+/** The node-redis client of a Redis search engine. */
+export type RedisSearchClient = ReturnType<typeof createClient>;
+
+/** The options of `.redis(...)`. */
+export interface RedisSearchOptions extends RedisClientOptions {
+  /** The start of every key and index of the engine; `search:` when missing. */
+  readonly keyPrefix?: string;
+}
+
+/** Options a Redis search setup collects, by setup method. */
+export interface RedisSearchSetupOptions extends SearchSetupOptions {
+  readonly redis?: RedisSearchOptions;
+}
+
+/** The setup of `RedisSearchEngine`: `.search(...)`, `.redis({ url })`, `.attach()`. */
+export class RedisSearchSetup extends SearchSetup<RedisSearchEngine, RedisSearchSetupOptions> {
+  /**
+   * The options of node-redis's `createClient`, passed through, and the key prefix; required.
+   * Leyyo sets `disableOfflineQueue`.
+   */
+  redis(options: RedisSearchOptions): this {
+    return this.set('redis', options);
+  }
+}
+
+/** A reply of FT.SEARCH and FT.AGGREGATE (RESP3). */
+interface SearchReply {
+  readonly total_results: number;
+  readonly results: { readonly extra_attributes?: Record<string, string | undefined> }[];
+}
+
+/** A reply of FT.INFO (RESP3), as far as the driver reads it. */
+interface InfoReply {
+  readonly attributes?: readonly Readonly<Record<string, unknown>>[];
+}
+
+/** The characters a TAG value escapes in a query. */
+const TAG_SPECIALS = /[,.<>{}[\]"':;!@#$%^&*()\-+=~|/\\ ]/g;
+
+/** Keeps a keyword whole: the unit separator never shows in a value. */
+const SEPARATOR = '\u001f';
+
+/** The query dialect of every search. */
+const DIALECT = '2';
+
+/** The shortest prefix the query engine expands (`MINPREFIX`). */
+const MIN_PREFIX = 2;
+
+const log = logger.named('leyyo.search.redis');
+
+/**
+ * A search engine on Redis with its query engine (Redis 8, or Redis Stack), on the node-redis of
+ * `@leyyo/cache-redis`: `RedisSearchEngine.create('docs').redis({ url }).attach()`. A document is
+ * the JSON `search:<index>:<id>`, kept as it was given; the index is the query engine index
+ * `search:<index>` on those keys. Writes are indexed before they return. Redis keeps data in
+ * memory: use a Redis kept for search, with persistence, never the cache one.
+ */
+export class RedisSearchEngine extends SearchEngine<RedisSearchClient> {
+  private readonly _options: RedisClientOptions;
+  private readonly _prefix: string;
+  private readonly _known = new Set<string>();
+
+  /** The setup of a Redis search engine. */
+  static create(name?: string): RedisSearchSetup {
+    return new RedisSearchSetup(name, (o, n) => new RedisSearchEngine(n, o), ['redis']);
+  }
+
+  protected constructor(name: string | undefined, options: Readonly<RedisSearchSetupOptions>) {
+    super('redis', name, options.search?.timeoutMs);
+    // attach() checks that .redis(...) was called.
+    const { keyPrefix, ...client } = options.redis ?? {};
+    this._options = client;
+    this._prefix = keyPrefix ?? 'search:';
+  }
+
+  protected async open(): Promise<RedisSearchClient> {
+    const client = createClient({ ...this._options, disableOfflineQueue: true });
+    client.on('error', (e: unknown) => {
+      log.warn('redis connection failed', e instanceof Error ? e : undefined, {
+        engine: this.name,
+      });
+    });
+    try {
+      await client.connect();
+      await client.ping();
+      return client;
+    } catch (e) {
+      client.destroy();
+      throw e;
+    }
+  }
+
+  protected async shut(native: RedisSearchClient): Promise<void> {
+    this._known.clear();
+    await native.close();
+  }
+
+  protected async check(native: RedisSearchClient): Promise<void> {
+    await native.ping();
+  }
+
+  protected async existsIndex(native: RedisSearchClient, index: string): Promise<boolean> {
+    const names = await native.sendCommand<string[]>(['FT._LIST']);
+    const isFound = names.includes(this._indexOf(index));
+    if (isFound) {
+      this._known.add(index);
+    } else {
+      this._known.delete(index);
+    }
+    return isFound;
+  }
+
+  protected async makeIndex(
+    native: RedisSearchClient,
+    index: string,
+    shape: SearchIndexShape,
+  ): Promise<void> {
+    const name = this._indexOf(index);
+    await native.sendCommand([
+      'FT.CREATE',
+      name,
+      'ON',
+      'JSON',
+      'PREFIX',
+      '1',
+      `${name}:`,
+      'STOPWORDS',
+      '0',
+      'SCHEMA',
+      ...this._attributeOf('id', { type: 'keyword', isArray: false }),
+      ...Object.entries(shape.fields).flatMap(([n, f]) => this._attributeOf(n, f)),
+    ]);
+    this._known.add(index);
+  }
+
+  protected async updateIndex(
+    native: RedisSearchClient,
+    index: string,
+    shape: SearchIndexShape,
+  ): Promise<void> {
+    const name = this._indexOf(index);
+    const info = await native.sendCommand<InfoReply>(['FT.INFO', name]);
+    const known = new Map(
+      (info.attributes ?? []).map((a) => [String(a['attribute']), String(a['type'])]),
+    );
+    const added: string[] = [];
+    for (const [field, spec] of Object.entries(shape.fields)) {
+      const type = known.get(field);
+      if (type === undefined) {
+        added.push(...this._attributeOf(field, spec));
+      } else if (type !== this._typeOf(spec)) {
+        throw new SearchQueryError({
+          engine: this.name,
+          op: 'ensure-index',
+          index,
+          field,
+          reason: 'field-type-changed',
+        });
+      }
+    }
+    if (added.length > 0) {
+      await native.sendCommand(['FT.ALTER', name, 'SCHEMA', 'ADD', ...added]);
+    }
+    this._known.add(index);
+  }
+
+  protected async removeIndex(native: RedisSearchClient, index: string): Promise<void> {
+    this._known.delete(index);
+    // DD deletes the documents of the index too.
+    await native.sendCommand(['FT.DROPINDEX', this._indexOf(index), 'DD']);
+  }
+
+  protected async upsertDocuments(
+    native: RedisSearchClient,
+    index: string,
+    documents: readonly SearchDocument[],
+  ): Promise<void> {
+    await this._assertMade(native, index, 'upsert');
+    const multi = native.multi();
+    for (const document of documents) {
+      multi.addCommand([
+        'JSON.SET',
+        this._keyOf(index, document.id),
+        '$',
+        JSON.stringify(document),
+      ]);
+    }
+    await multi.exec();
+  }
+
+  protected async fetchDocuments(
+    native: RedisSearchClient,
+    index: string,
+    ids: readonly string[],
+  ): Promise<SearchDocument[]> {
+    await this._assertMade(native, index, 'get');
+    return this._documentsOf(native, index, ids);
+  }
+
+  protected async deleteDocuments(
+    native: RedisSearchClient,
+    index: string,
+    ids: readonly string[],
+  ): Promise<void> {
+    await this._assertMade(native, index, 'delete');
+    await native.del(ids.map((i) => this._keyOf(index, i)));
+  }
+
+  protected async countDocuments(native: RedisSearchClient, index: string): Promise<number> {
+    return this._totalOf(native, index, '*');
+  }
+
+  protected async searchDocuments(
+    native: RedisSearchClient,
+    index: string,
+    query: SearchQuery,
+  ): Promise<SearchPage> {
+    const texts = Object.entries(query.shape.fields)
+      .filter(([, f]) => f.type === 'text')
+      .map(([n]) => n);
+    if (query.query !== '' && texts.length === 0) {
+      // Nothing is searched; still fail on a missing index.
+      await this._totalOf(native, index, '*');
+      return { items: [], total: 0 };
+    }
+    const parts = [
+      ...this._textOf(query.query, texts),
+      ...query.where.map((c) => this._conditionOf(c)),
+    ];
+    const where = parts.length === 0 ? '*' : parts.join(' ');
+    const name = this._indexOf(index);
+    if (query.orderBy.length === 0) {
+      // Relevance: FT.SEARCH orders by score and gives the documents.
+      const reply = await native.sendCommand<SearchReply>([
+        'FT.SEARCH',
+        name,
+        where,
+        'RETURN',
+        '1',
+        '$',
+        'LIMIT',
+        String(query.offset),
+        String(query.limit),
+        'DIALECT',
+        DIALECT,
+      ]);
+      return {
+        items: reply.results.flatMap((r) => {
+          const json = r.extra_attributes?.['$'];
+          return json === undefined ? [] : [JSON.parse(json) as SearchDocument];
+        }),
+        total: reply.total_results,
+      };
+    }
+    // FT.SEARCH sorts by one key; FT.AGGREGATE by all of them, giving the ids (the last key).
+    const [reply, total] = await Promise.all([
+      native.sendCommand<SearchReply>([
+        'FT.AGGREGATE',
+        name,
+        where,
+        'SORTBY',
+        String(query.orderBy.length * 2),
+        ...query.orderBy.flatMap((o) => [`@${o.name}`, o.direction.toUpperCase()]),
+        'LIMIT',
+        String(query.offset),
+        String(query.limit),
+        'DIALECT',
+        DIALECT,
+      ]),
+      this._totalOf(native, index, where),
+    ]);
+    const ids = reply.results.flatMap((r) => {
+      const id = r.extra_attributes?.['id'];
+      return id === undefined ? [] : [id];
+    });
+    return { items: ids.length === 0 ? [] : await this._documentsOf(native, index, ids), total };
+  }
+
+  protected errorClassOf(e: unknown): SearchErrorClass | undefined {
+    if (!(e instanceof Error)) {
+      return undefined;
+    }
+    if (/^(WRONGPASS|NOAUTH|NOPERM)/.test(e.message)) {
+      return SearchAuthenticationError;
+    }
+    if (e.message.startsWith('OOM')) {
+      return SearchQuotaError;
+    }
+    // node-redis gives the replies of errors as SimpleError and BlobError.
+    const kind = e.constructor.name;
+    if (kind === 'SimpleError' || kind === 'BlobError' || kind === 'ErrorReply') {
+      return SearchQueryError;
+    }
+    const code = (e as { code?: unknown }).code;
+    return e.name.includes('Socket') ||
+      e.name.includes('Timeout') ||
+      e.name === 'ClientClosedError' ||
+      e.name === 'ClientOfflineError' ||
+      (typeof code === 'string' && code.startsWith('E'))
+      ? SearchUnavailableError
+      : undefined;
+  }
+
+  /** The query engine index of an index. */
+  private _indexOf(index: string): string {
+    return `${this._prefix}${index}`;
+  }
+
+  /** The key of a document. */
+  private _keyOf(index: string, id: string): string {
+    return `${this._indexOf(index)}:${id}`;
+  }
+
+  /**
+   * Fails when the index was not made: Redis writes and reads keys without one.
+   * @throws {SearchQueryError} when the index does not exist.
+   */
+  private async _assertMade(native: RedisSearchClient, index: string, op: string): Promise<void> {
+    if (this._known.has(index) || (await this.existsIndex(native, index))) {
+      return;
+    }
+    throw new SearchQueryError({ engine: this.name, op, index, reason: 'no-index' });
+  }
+
+  /** The documents of the ids that exist, in the order of the ids. */
+  private async _documentsOf(
+    native: RedisSearchClient,
+    index: string,
+    ids: readonly string[],
+  ): Promise<SearchDocument[]> {
+    const values = await native.sendCommand<(string | null)[]>([
+      'JSON.MGET',
+      ...ids.map((i) => this._keyOf(index, i)),
+      '$',
+    ]);
+    return values.flatMap((v) => {
+      if (v === null) {
+        return [];
+      }
+      // A JSONPath reply is the array of its matches: the document alone.
+      const [document] = JSON.parse(v) as SearchDocument[];
+      return document === undefined ? [] : [document];
+    });
+  }
+
+  /** The number of documents a query matches. */
+  private async _totalOf(native: RedisSearchClient, index: string, where: string): Promise<number> {
+    const reply = await native.sendCommand<SearchReply>([
+      'FT.SEARCH',
+      this._indexOf(index),
+      where,
+      'LIMIT',
+      '0',
+      '0',
+      'DIALECT',
+      DIALECT,
+    ]);
+    return reply.total_results;
+  }
+
+  /** The type of the attribute of a field. */
+  private _typeOf(field: SearchField): string {
+    switch (field.type) {
+      case 'text':
+        return 'TEXT';
+      case 'keyword':
+      case 'boolean':
+        return 'TAG';
+      case 'number':
+      case 'date':
+        return 'NUMERIC';
+    }
+  }
+
+  /** The schema arguments of a field. */
+  private _attributeOf(name: string, field: SearchField): string[] {
+    const path = field.isArray ? `$.${name}[*]` : `$.${name}`;
+    const sortable = field.isArray ? [] : ['SORTABLE', 'UNF'];
+    switch (field.type) {
+      case 'text':
+        // Words are matched as they are: no stemming, no stop words (the index has none).
+        return [path, 'AS', name, 'TEXT', 'NOSTEM'];
+      case 'keyword':
+        return [path, 'AS', name, 'TAG', 'SEPARATOR', SEPARATOR, 'CASESENSITIVE', ...sortable];
+      case 'boolean':
+        return [path, 'AS', name, 'TAG'];
+      case 'number':
+      case 'date':
+        return [path, 'AS', name, 'NUMERIC', ...(field.isArray ? [] : ['SORTABLE'])];
+    }
+  }
+
+  /**
+   * The free text in the query syntax: every word in one of the text fields, the last also as a
+   * prefix when it is long enough for the engine to expand it.
+   */
+  private _textOf(text: string, fields: readonly string[]): string[] {
+    const words = searchMatcher.words(text);
+    if (text === '' || words.length === 0) {
+      return [];
+    }
+    const terms = words.map((w, i) =>
+      i === words.length - 1 && w.length >= MIN_PREFIX ? `${w}*` : w,
+    );
+    return [`@${fields.join('|')}:(${terms.join(' ')})`];
+  }
+
+  /** One clause in the query syntax. */
+  private _conditionOf(clause: SearchClause): string {
+    const { name, op, values, type } = clause;
+    const field = `@${name}`;
+    const isNumeric = type === 'number' || type === 'date';
+    const one = (v: SearchScalar): string =>
+      isNumeric ? `${field}:[${String(v)} ${String(v)}]` : `${field}:{${this._tagOf(v)}}`;
+    const any = (): string =>
+      isNumeric
+        ? `(${values.map(one).join(' | ')})`
+        : `${field}:{${values.map((v) => this._tagOf(v)).join(' | ')}}`;
+    const [first = 0, second = 0] = values;
+    switch (op) {
+      case 'eq':
+        return one(first);
+      case 'not-eq':
+        return `-${one(first)}`;
+      case 'in':
+      case 'intersects':
+        return any();
+      case 'not-in':
+      case 'not-intersects':
+        return `-${any()}`;
+      case 'includes':
+        return values.map(one).join(' ');
+      case 'gt':
+        return `${field}:[(${String(first)} +inf]`;
+      case 'gte':
+        return `${field}:[${String(first)} +inf]`;
+      case 'lt':
+        return `${field}:[-inf (${String(first)}]`;
+      case 'lte':
+        return `${field}:[-inf ${String(first)}]`;
+      case 'between':
+        return `${field}:[${String(first)} ${String(second)}]`;
+    }
+  }
+
+  /** A text or a boolean as a TAG value of a query, its special characters escaped. */
+  private _tagOf(value: SearchScalar): string {
+    return String(value).replace(TAG_SPECIALS, (c) => `\\${c}`);
+  }
+}

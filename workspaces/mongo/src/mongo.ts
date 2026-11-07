@@ -1,0 +1,605 @@
+import { container, DeveloperError, Token } from '@leyyo/core';
+import { DocumentUnavailableError, documents } from '@leyyo/document';
+import { MongoStore, type mongodb } from '@leyyo/document-mongodb';
+import {
+  SearchAuthenticationError,
+  SearchEngine,
+  SearchEngineError,
+  SearchQueryError,
+  SearchQuotaError,
+  SearchSetup,
+  SearchUnavailableError,
+  searchMatcher,
+  type SearchClause,
+  type SearchDocument,
+  type SearchErrorClass,
+  type SearchField,
+  type SearchIndexShape,
+  type SearchPage,
+  type SearchQuery,
+  type SearchSetupOptions,
+  type SearchValue,
+} from '@leyyo/search';
+
+/** The options of `.mongo(...)`. */
+export interface MongoSearchOptions {
+  /**
+   * How long making or changing an index waits for its search index to be ready, and a write for
+   * the search index to show it; 60 s by default.
+   */
+  readonly indexWaitMs?: number;
+}
+
+/** Options a MongoDB search setup collects, by setup method. */
+export interface MongoSearchSetupOptions extends SearchSetupOptions {
+  readonly store?: string | Token<MongoStore> | MongoStore;
+  readonly mongo?: MongoSearchOptions;
+}
+
+/**
+ * The setup of `MongoSearchEngine`: `.store(...)`, `.mongo(...)`, `.search(...)`, `.attach()`; all
+ * optional.
+ */
+export class MongoSearchSetup extends SearchSetup<MongoSearchEngine, MongoSearchSetupOptions> {
+  /**
+   * The store of `@leyyo/document-mongodb` it works on, by its name, a DI token or itself
+   * (`prv.6.3`); `default` when left out.
+   */
+  store(store: string | Token<MongoStore> | MongoStore): this {
+    return this.set('store', store);
+  }
+
+  /** How indexes and writes wait for the search index. */
+  mongo(options: MongoSearchOptions): this {
+    return this.set('mongo', options);
+  }
+}
+
+/** The name of the Atlas Search index of every collection. */
+const INDEX = 'search';
+
+/** The field that marks the documents of one write, so it can wait until they are searchable. */
+const STAMP = '_w';
+
+/** How long a poll of the search index sleeps. */
+const POLL_MS = 200;
+
+/** Error codes of MongoDB for refused credentials or rights. */
+const AUTH_CODES = new Set([13, 18]);
+
+/** Error codes of MongoDB for a limit: memory, disk, a quota. */
+const QUOTA_CODES = new Set([146, 292, 14031]);
+
+/** The mapping types of Atlas Search, by field type; dates are epoch milliseconds. */
+const MAPPINGS = {
+  text: 'string',
+  keyword: 'token',
+  number: 'number',
+  boolean: 'boolean',
+  date: 'number',
+} as const;
+
+const RANGES = { gt: '$gt', gte: '$gte', lt: '$lt', lte: '$lte' } as const;
+
+/** A document of a collection: the id in `_id`, the stamp of its write, the fields. */
+interface StoredDocument {
+  readonly _id: string;
+  readonly [field: string]: SearchValue | undefined;
+}
+
+/** What a search aggregation gives: the page and the count. */
+interface Faceted {
+  readonly items: StoredDocument[];
+  readonly meta: { readonly count?: { readonly total?: number }; readonly n?: number }[];
+}
+
+/**
+ * Full-text search in MongoDB with Atlas Search (Atlas, or `mongodb/mongodb-atlas-local` with
+ * `mongot`), over a store of `@leyyo/document-mongodb`:
+ * `MongoSearchEngine.create('docs').store('main').attach()`. An index is a collection with the
+ * Atlas Search index `search` (static mappings: `text` fields as `string`, keywords as `token`,
+ * numbers and dates as `number`, booleans as `boolean`); making or changing it waits until it is
+ * ready. A search with words runs `$search` (every word, the last as a `wildcard` prefix, the
+ * conditions as `filter` / `mustNot`); one without runs a plain aggregation. A write waits until
+ * the search index shows it. The client belongs to the store's own host: closing this engine
+ * leaves it open.
+ */
+export class MongoSearchEngine extends SearchEngine<mongodb.Db> {
+  private readonly _store: string | Token<MongoStore> | MongoStore | undefined;
+  private readonly _indexWaitMs: number;
+  /** The collections known to have the search index. */
+  private readonly _known = new Set<string>();
+  private _stamps = 0;
+
+  /** The setup of a MongoDB search engine. */
+  static create(name?: string): MongoSearchSetup {
+    return new MongoSearchSetup(name, (o, n) => new MongoSearchEngine(n, o), []);
+  }
+
+  protected constructor(name: string | undefined, options: Readonly<MongoSearchSetupOptions>) {
+    super('mongo', name, options.search?.timeoutMs);
+    this._store = options.store;
+    this._indexWaitMs = options.mongo?.indexWaitMs ?? 60_000;
+  }
+
+  /**
+   * Resolves the store and opens it when it is not.
+   * @throws {DeveloperError} `leyyo.document.not-found`, `leyyo.search.mongo.not-a-mongo-store`
+   * for a store of another driver.
+   */
+  protected async open(): Promise<mongodb.Db> {
+    const store = this._resolve();
+    try {
+      await store.connect();
+    } catch (e) {
+      if (e instanceof DeveloperError) {
+        throw e;
+      }
+      const cls =
+        e instanceof DocumentUnavailableError ? SearchUnavailableError : SearchEngineError;
+      throw cls.from(e, { engine: this.name, op: 'connect' });
+    }
+    return store.connected.db;
+  }
+
+  protected shut(): Promise<void> {
+    this._known.clear();
+    return Promise.resolve();
+  }
+
+  protected async check(native: mongodb.Db): Promise<void> {
+    await native.command({ ping: 1 });
+  }
+
+  protected async existsIndex(native: mongodb.Db, index: string): Promise<boolean> {
+    const found = await native.listCollections({ name: index }, { nameOnly: true }).toArray();
+    return found.length > 0;
+  }
+
+  protected async makeIndex(
+    native: mongodb.Db,
+    index: string,
+    shape: SearchIndexShape,
+  ): Promise<void> {
+    const target = await native.createCollection(index);
+    await target.createSearchIndex({ name: INDEX, definition: this._definitionOf(shape) });
+    await this._waitReady(target, index);
+    this._known.add(index);
+  }
+
+  protected async updateIndex(
+    native: mongodb.Db,
+    index: string,
+    shape: SearchIndexShape,
+  ): Promise<void> {
+    const target = native.collection(index);
+    const definition = this._definitionOf(shape);
+    const [current]: mongodb.Document[] = await target.listSearchIndexes(INDEX).toArray();
+    if (current === undefined) {
+      await target.createSearchIndex({ name: INDEX, definition });
+    } else if (!this._sameMappings(current['latestDefinition'], definition)) {
+      await target.updateSearchIndex(INDEX, definition);
+    }
+    await this._waitReady(target, index);
+    this._known.add(index);
+  }
+
+  protected async removeIndex(native: mongodb.Db, index: string): Promise<void> {
+    this._known.delete(index);
+    await native.collection(index).drop();
+  }
+
+  protected async upsertDocuments(
+    native: mongodb.Db,
+    index: string,
+    documents: readonly SearchDocument[],
+  ): Promise<void> {
+    await this._assertKnown(native, index, 'upsert');
+    const stamp = this._stampOf();
+    const target = native.collection<StoredDocument>(index);
+    await target.bulkWrite(
+      documents.map((d) => ({
+        replaceOne: {
+          filter: { _id: d.id },
+          replacement: this._stampedOf(d, stamp),
+          upsert: true,
+        },
+      })),
+      { ordered: false },
+    );
+    await this._waitSearchable(
+      target,
+      index,
+      'upsert',
+      { equals: { path: STAMP, value: stamp } },
+      (n) => n >= documents.length,
+    );
+  }
+
+  protected async fetchDocuments(
+    native: mongodb.Db,
+    index: string,
+    ids: readonly string[],
+  ): Promise<SearchDocument[]> {
+    await this._assertKnown(native, index, 'get');
+    const found = await native
+      .collection<StoredDocument>(index)
+      .find({ _id: { $in: [...ids] } })
+      .toArray();
+    return found.map((d) => this._documentOf(d));
+  }
+
+  protected async deleteDocuments(
+    native: mongodb.Db,
+    index: string,
+    ids: readonly string[],
+  ): Promise<void> {
+    await this._assertKnown(native, index, 'delete');
+    const target = native.collection<StoredDocument>(index);
+    const { deletedCount } = await target.deleteMany({ _id: { $in: [...ids] } });
+    if (deletedCount > 0) {
+      await this._waitSearchable(
+        target,
+        index,
+        'delete',
+        { in: { path: '_id', value: [...ids] } },
+        (n) => n === 0,
+      );
+    }
+  }
+
+  protected async countDocuments(native: mongodb.Db, index: string): Promise<number> {
+    await this._assertKnown(native, index, 'count');
+    return native.collection(index).countDocuments();
+  }
+
+  protected async searchDocuments(
+    native: mongodb.Db,
+    index: string,
+    query: SearchQuery,
+  ): Promise<SearchPage> {
+    await this._assertKnown(native, index, 'search');
+    const target = native.collection<StoredDocument>(index);
+    const words = searchMatcher.words(query.query);
+    const page = [{ $skip: query.offset }, { $limit: query.limit }];
+    if (words.length === 0) {
+      const [result] = await target
+        .aggregate<Faceted>([
+          { $match: this._matchOf(query.where) },
+          {
+            $facet: {
+              items: [...this._sortStagesOf(query), ...page],
+              meta: [{ $count: 'n' }],
+            },
+          },
+        ])
+        .toArray();
+      return {
+        items: (result?.items ?? []).map((d) => this._documentOf(d)),
+        total: result?.meta[0]?.n ?? 0,
+      };
+    }
+    const texts = Object.entries(query.shape.fields)
+      .filter(([, f]) => f.type === 'text')
+      .map(([n]) => n);
+    if (texts.length === 0) {
+      return { items: [], total: 0 };
+    }
+    const must = words.map((w, i) =>
+      i === words.length - 1
+        ? // Words are runs of letters and digits, so they never carry the syntax of a wildcard.
+          { wildcard: { query: `${w}*`, path: texts, allowAnalyzedField: true } }
+        : { text: { query: w, path: texts } },
+    );
+    const filter = query.where.filter((c) => !this._isNegation(c)).map((c) => this._operatorOf(c));
+    const mustNot = query.where.filter((c) => this._isNegation(c)).map((c) => this._operatorOf(c));
+    const [result] = await target
+      .aggregate<Faceted>([
+        {
+          $search: {
+            index: INDEX,
+            compound: {
+              must,
+              ...(filter.length === 0 ? {} : { filter }),
+              ...(mustNot.length === 0 ? {} : { mustNot }),
+            },
+            sort:
+              query.orderBy.length === 0
+                ? { score: { $meta: 'searchScore' }, _id: 1 }
+                : Object.fromEntries(
+                    query.orderBy.map((o) => [
+                      o.name === 'id' ? '_id' : o.name,
+                      // A document without the field comes last in both directions.
+                      {
+                        order: o.direction === 'asc' ? 1 : -1,
+                        noData: o.direction === 'asc' ? 'highest' : 'lowest',
+                      },
+                    ]),
+                  ),
+            count: { type: 'total' },
+          },
+        },
+        {
+          $facet: {
+            items: page,
+            meta: [{ $replaceWith: '$$SEARCH_META' }, { $limit: 1 }],
+          },
+        },
+      ])
+      .toArray();
+    return {
+      items: (result?.items ?? []).map((d) => this._documentOf(d)),
+      total: result?.meta[0]?.count?.total ?? 0,
+    };
+  }
+
+  protected errorClassOf(e: unknown): SearchErrorClass | undefined {
+    if (!(e instanceof Error)) {
+      return undefined;
+    }
+    if (
+      e.name.startsWith('MongoNetwork') ||
+      e.name === 'MongoServerSelectionError' ||
+      e.name === 'MongoTopologyClosedError' ||
+      e.name === 'MongoNotConnectedError' ||
+      e.name.startsWith('PoolCleared')
+    ) {
+      return SearchUnavailableError;
+    }
+    const code = (e as { code?: unknown }).code;
+    if (typeof code === 'number' && AUTH_CODES.has(code)) {
+      return SearchAuthenticationError;
+    }
+    if (typeof code === 'number' && QUOTA_CODES.has(code)) {
+      return SearchQuotaError;
+    }
+    return e.name === 'MongoServerError' || e.name === 'MongoInvalidArgumentError'
+      ? SearchQueryError
+      : undefined;
+  }
+
+  /** The definition of the search index of a shape: static mappings of the declared fields. */
+  private _definitionOf(shape: SearchIndexShape): mongodb.Document {
+    const fields: Record<string, { type: string }> = {
+      _id: { type: 'token' },
+      [STAMP]: { type: 'token' },
+    };
+    for (const [name, field] of Object.entries(shape.fields)) {
+      fields[name] = { type: MAPPINGS[(field satisfies SearchField).type] };
+    }
+    return { mappings: { dynamic: false, fields } };
+  }
+
+  /** Whether the definition of an index has the mappings of another definition. */
+  private _sameMappings(current: unknown, wanted: mongodb.Document): boolean {
+    const mappings = (
+      current as { mappings?: { fields?: Record<string, { type?: string }> } } | undefined
+    )?.mappings?.fields;
+    const fields = (wanted['mappings'] as { fields: Record<string, { type: string }> }).fields;
+    if (mappings === undefined) {
+      return false;
+    }
+    const names = Object.keys(fields);
+    return (
+      names.length === Object.keys(mappings).length &&
+      names.every((n) => mappings[n]?.type === fields[n]?.type)
+    );
+  }
+
+  /**
+   * Fails unless the collection exists with its search index.
+   * @throws {SearchQueryError} when it does not.
+   */
+  private async _assertKnown(native: mongodb.Db, index: string, op: string): Promise<void> {
+    if (this._known.has(index)) {
+      return;
+    }
+    if (!(await this.existsIndex(native, index))) {
+      throw this._queryError(index, op, 'no-index');
+    }
+    const [found]: mongodb.Document[] = await native
+      .collection(index)
+      .listSearchIndexes(INDEX)
+      .toArray();
+    if (found === undefined) {
+      throw this._queryError(index, op, 'no-search-index');
+    }
+    this._known.add(index);
+  }
+
+  /**
+   * Waits until the search index of a collection is built and answers queries.
+   * @throws {SearchUnavailableError} when it is not in time.
+   */
+  private async _waitReady(target: mongodb.Collection, index: string): Promise<void> {
+    const until = Date.now() + this._indexWaitMs;
+    while (Date.now() < until) {
+      const [found]: mongodb.Document[] = await target.listSearchIndexes(INDEX).toArray();
+      if (found?.['queryable'] === true && found['status'] === 'READY') {
+        return;
+      }
+      await this._sleep();
+    }
+    throw new SearchUnavailableError({
+      engine: this.name,
+      op: 'ensure-index',
+      index,
+      reason: 'index-not-ready',
+    });
+  }
+
+  /**
+   * Waits until the search index shows a write: the number of documents an operator finds there
+   * meets a check.
+   * @throws {SearchUnavailableError} when it does not in time; the write itself is done.
+   */
+  private async _waitSearchable(
+    target: mongodb.Collection<StoredDocument>,
+    index: string,
+    op: string,
+    operator: mongodb.Document,
+    isDone: (count: number) => boolean,
+  ): Promise<void> {
+    const until = Date.now() + this._indexWaitMs;
+    for (;;) {
+      const [meta] = await target
+        .aggregate<{ count?: { total?: number } }>([
+          { $searchMeta: { index: INDEX, ...operator, count: { type: 'total' } } },
+        ])
+        .toArray();
+      if (isDone(meta?.count?.total ?? 0)) {
+        return;
+      }
+      if (Date.now() >= until) {
+        throw new SearchUnavailableError({
+          engine: this.name,
+          op,
+          index,
+          reason: 'not-searchable-yet',
+        });
+      }
+      await this._sleep();
+    }
+  }
+
+  /** A new stamp for the documents of one write, unique in the process and across processes. */
+  private _stampOf(): string {
+    this._stamps += 1;
+    return `${String(process.pid)}-${String(Date.now())}-${String(this._stamps)}-${Math.random().toString(36).slice(2)}`;
+  }
+
+  /** A document as the collection keeps it: the id in `_id`, the stamp of its write. */
+  private _stampedOf(document: SearchDocument, stamp: string): Omit<StoredDocument, '_id'> {
+    const stored: Record<string, SearchValue> = { [STAMP]: stamp };
+    for (const [name, value] of Object.entries(document)) {
+      if (name !== 'id' && value !== null && value !== undefined) {
+        stored[name] = Array.isArray(value) ? [...(value as readonly string[])] : value;
+      }
+    }
+    return stored;
+  }
+
+  /** A document of the collection without its own fields (`_id`, the stamp, sort helpers). */
+  private _documentOf(stored: StoredDocument): SearchDocument {
+    const document: Record<string, SearchValue> = { id: stored._id };
+    for (const [name, value] of Object.entries(stored)) {
+      if (!name.startsWith('_') && value !== undefined) {
+        document[name] = value;
+      }
+    }
+    return document as SearchDocument;
+  }
+
+  /** Whether a clause is a negation, run as `mustNot` of its positive form. */
+  private _isNegation(clause: SearchClause): boolean {
+    return clause.op === 'not-eq' || clause.op === 'not-in' || clause.op === 'not-intersects';
+  }
+
+  /** A clause as an operator of Atlas Search; a negation as its positive form. */
+  private _operatorOf(clause: SearchClause): mongodb.Document {
+    const { op, values } = clause;
+    const path = clause.name === 'id' ? '_id' : clause.name;
+    const [first, second] = values;
+    switch (op) {
+      case 'eq':
+      case 'not-eq':
+        return { equals: { path, value: first } };
+      case 'in':
+      case 'not-in':
+      case 'intersects':
+      case 'not-intersects':
+        return { in: { path, value: [...values] } };
+      case 'includes':
+        return { compound: { filter: values.map((v) => ({ equals: { path, value: v } })) } };
+      case 'gt':
+      case 'gte':
+      case 'lt':
+      case 'lte':
+        return { range: { path, [op]: first } };
+      case 'between':
+        return { range: { path, gte: first, lte: second } };
+    }
+  }
+
+  /** The clauses as a filter of MongoDB's query language. */
+  private _matchOf(where: readonly SearchClause[]): mongodb.Document {
+    const parts = where.map((clause) => {
+      const { op, values } = clause;
+      const path = clause.name === 'id' ? '_id' : clause.name;
+      const [first, second] = values;
+      switch (op) {
+        case 'eq':
+          return { [path]: { $eq: first } };
+        case 'not-eq':
+          return { [path]: { $ne: first } };
+        case 'in':
+        case 'intersects':
+          return { [path]: { $in: [...values] } };
+        case 'not-in':
+        case 'not-intersects':
+          return { [path]: { $nin: [...values] } };
+        case 'includes':
+          return { [path]: { $all: [...values] } };
+        case 'gt':
+        case 'gte':
+        case 'lt':
+        case 'lte':
+          return { [path]: { [RANGES[op]]: first } };
+        case 'between':
+          return { [path]: { $gte: first, $lte: second } };
+      }
+    });
+    return parts.length === 0 ? {} : { $and: parts };
+  }
+
+  /**
+   * The stages of the sort of a plain aggregation: a flag per key puts the documents without the
+   * field last in both directions.
+   */
+  private _sortStagesOf(query: SearchQuery): mongodb.Document[] {
+    const flags: Record<string, unknown> = {};
+    const sort: Record<string, 1 | -1> = {};
+    query.orderBy.forEach((o, i) => {
+      const direction = o.direction === 'asc' ? 1 : -1;
+      if (o.name === 'id') {
+        sort['_id'] = direction;
+        return;
+      }
+      const flag = `_s${String(i)}`;
+      flags[flag] = { $cond: [{ $gt: [`$${o.name}`, null] }, 0, 1] };
+      sort[flag] = 1;
+      sort[o.name] = direction;
+    });
+    return [...(Object.keys(flags).length === 0 ? [] : [{ $addFields: flags }]), { $sort: sort }];
+  }
+
+  private _queryError(index: string, op: string, reason: string): SearchQueryError {
+    return new SearchQueryError({ engine: this.name, op, index, reason });
+  }
+
+  private _sleep(): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, POLL_MS));
+  }
+
+  private _resolve(): MongoStore {
+    const given = this._store;
+    const value: unknown =
+      given === undefined || typeof given === 'string'
+        ? documents.get(given)
+        : given instanceof Token
+          ? container.get(given)
+          : given;
+    if (!(value instanceof MongoStore)) {
+      throw new DeveloperError(
+        'leyyo.search.mongo.not-a-mongo-store',
+        'Only a store of @leyyo/document-mongodb can carry the search indexes',
+        {
+          engine: this.name,
+          ...(typeof given === 'string' ? { given } : {}),
+          ...(given instanceof Token ? { token: given.toString() } : {}),
+        },
+      );
+    }
+    return value;
+  }
+}

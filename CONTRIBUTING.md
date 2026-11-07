@@ -14,7 +14,14 @@ The developer tools (version, commit, publish, banner) come from the global leyy
 - `@leyyo/search` is a peer dependency of every driver, linked with `"*"` as a dev dependency.
 - The library of a driver is installed by that driver only and re-exported from it
   (`elasticsearch`, `opensearch`, `meilisearch`, `typesense`, FlexSearch, `Fuse`,
-  `algoliasearch`).
+  `algoliasearch`, `manticoresearch`, Orama, `MiniSearch`, `@azure/search-documents`).
+- The drivers on a database of another leyyo area take its connection as a peer dependency and
+  never install the library themselves: Couchbase on `@leyyo/document-couchbase`, PostgreSQL on
+  `@leyyo/sql-postgres`, MongoDB on `@leyyo/document-mongodb`, Redis on `@leyyo/cache-redis` (a
+  Redis kept for search, never the cache one). Solr talks HTTP through `HttpClient` of
+  `@leyyo/http`.
+- `manticoresearch` ships no types and is loaded with `createRequire`, which knip cannot follow;
+  `knip.json` ignores it in `workspaces/manticore`.
 - No package reads environment variables; the application passes the options.
 - There is no `search-contracts` and no `search-types`.
 - Inside this repository packages resolve to their source through the `@leyyo/search-mono`
@@ -51,14 +58,22 @@ standard TC39 decorators, `@leyyo/core` imported first.
 - Test runs are quiet: console output shows only for failing tests.
 - The memory implementation of the base (`prv.6.8`) is `MemorySearchEngine`; the shared suite of
   `@leyyo/search/testing` (`searchSuite`) runs against it, and every driver runs it too. The
-  in-process drivers (FlexSearch, Fuse.js) run it always; the others when their address is set:
-  | Variable                            | Value                                        |
-  | ----------------------------------- | -------------------------------------------- |
-  | `ELASTIC_URL`                       | `http://localhost:9200`, security off        |
-  | `OPENSEARCH_URL`                    | `http://localhost:9200`, security plugin off |
-  | `MEILI_URL`, `MEILI_KEY`            | `http://localhost:7700` and its master key   |
-  | `TYPESENSE_URL`, `TYPESENSE_KEY`    | `http://localhost:8108` and its API key      |
-  | `ALGOLIA_APP_ID`, `ALGOLIA_API_KEY` | an Algolia application and its admin API key |
+  in-process drivers (FlexSearch, Fuse.js, Orama, MiniSearch) run it always; the others when their
+  address is set:
+  | Variable                                                | Value                                                                                      |
+  | ------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+  | `ELASTIC_URL`                                           | `http://localhost:9200`, security off                                                      |
+  | `OPENSEARCH_URL`                                        | `http://localhost:9200`, security plugin off                                               |
+  | `MEILI_URL`, `MEILI_KEY`                                | `http://localhost:7700` and its master key                                                 |
+  | `TYPESENSE_URL`, `TYPESENSE_KEY`                        | `http://localhost:8108` and its API key                                                    |
+  | `ALGOLIA_APP_ID`, `ALGOLIA_API_KEY`                     | an Algolia application and its admin API key                                               |
+  | `COUCHBASE_SEARCH_URL`, `_USER`, `_PASSWORD`, `_BUCKET` | `couchbase://localhost` with the Search service; bucket `leyyo_test` by default            |
+  | `POSTGRES_SEARCH_URL`                                   | `postgres://user:password@localhost:5432/database`                                         |
+  | `MONGO_SEARCH_URL`                                      | `mongodb://localhost:27017/database?directConnection=true` (`mongodb/mongodb-atlas-local`) |
+  | `REDIS_SEARCH_URL`                                      | `redis://localhost:6379` (Redis 8, the Query Engine built in)                              |
+  | `MANTICORE_URL`                                         | `http://localhost:9308`                                                                    |
+  | `SOLR_URL`                                              | `http://localhost:8983/solr`                                                               |
+  | `AZURE_SEARCH_ENDPOINT`, `AZURE_SEARCH_KEY`             | an Azure AI Search service and its admin key                                               |
 - A local run, in throwaway containers:
   `docker run -d --rm -p 39200:9200 -e discovery.type=single-node -e xpack.security.enabled=false elasticsearch:9.1.5`,
   `docker run -d --rm -p 39201:9200 -e discovery.type=single-node -e DISABLE_SECURITY_PLUGIN=true opensearchproject/opensearch:3`,

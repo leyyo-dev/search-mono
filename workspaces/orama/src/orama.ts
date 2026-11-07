@@ -1,0 +1,281 @@
+import {
+  create,
+  insert,
+  remove,
+  search,
+  type AnyOrama,
+  type SearchParamsFullText,
+} from '@orama/orama';
+import {
+  SearchEngine,
+  SearchQueryError,
+  SearchSetup,
+  searchMatcher,
+  type SearchDocument,
+  type SearchErrorClass,
+  type SearchIndexShape,
+  type SearchPage,
+  type SearchQuery,
+  type SearchSetupOptions,
+} from '@leyyo/search';
+
+/** The arguments of Orama's `create`. */
+type CreateArguments = Parameters<typeof create>[0];
+
+/**
+ * The options of Orama that `.orama(...)` passes through: how texts are cut into words
+ * (`language`, `components.tokenizer` with its stemming and stop words), plugins, and how words
+ * are matched and scored (`tolerance`, `boost`, `relevance`). The schema, the ids, the sort and
+ * the conditions belong to Leyyo.
+ */
+export interface OramaSearchIndexOptions
+  extends
+    Partial<Pick<CreateArguments, 'language' | 'components' | 'plugins'>>,
+    Partial<Pick<SearchParamsFullText<AnyOrama>, 'tolerance' | 'boost' | 'relevance'>> {}
+
+/** Options an Orama setup collects, by setup method. */
+export interface OramaSearchSetupOptions extends SearchSetupOptions {
+  readonly orama?: OramaSearchIndexOptions;
+}
+
+/** The setup of `OramaSearchEngine`: `.search(...)`, `.orama({ language })`, `.attach()`. */
+export class OramaSearchSetup extends SearchSetup<OramaSearchEngine, OramaSearchSetupOptions> {
+  /**
+   * The options of Orama, passed through; required, `{}` for the defaults (English tokenizer
+   * without stemming or stop words, no typo tolerance).
+   */
+  orama(options: OramaSearchIndexOptions): this {
+    return this.set('orama', options);
+  }
+}
+
+/** An index of the Orama engine: its shape, its documents and the Orama database. */
+export interface OramaSearchIndex {
+  /** The fields of the index. */
+  shape: SearchIndexShape;
+  /** The documents, by id, dates as epoch milliseconds. */
+  readonly documents: Map<string, SearchDocument>;
+  /** The Orama database over the `text` fields of the documents, its ids the Leyyo ids. */
+  db: AnyOrama;
+}
+
+/** The indexes of an Orama engine, by name; the `native` of `OramaSearchEngine`. */
+export type OramaSearchData = Map<string, OramaSearchIndex>;
+
+/**
+ * Orama in the process: `OramaSearchEngine.create('docs').orama({}).attach()`. Every index keeps
+ * its documents in the process with an Orama database whose schema is their `text` fields. A
+ * query matches the documents that have every word of it, each word also as the start of a
+ * longer one, in any `text` field; the best BM25 scores first. The conditions, the sort and the
+ * page run over the matches in the process. Its documents are gone when it closes.
+ */
+export class OramaSearchEngine extends SearchEngine<OramaSearchData> {
+  private readonly _options: OramaSearchIndexOptions;
+
+  /** The setup of an Orama engine. */
+  static create(name?: string): OramaSearchSetup {
+    return new OramaSearchSetup(name, (o, n) => new OramaSearchEngine(n, o), ['orama']);
+  }
+
+  protected constructor(name: string | undefined, options: Readonly<OramaSearchSetupOptions>) {
+    super('orama', name, options.search?.timeoutMs);
+    // attach() checks that .orama(...) was called.
+    this._options = options.orama ?? {};
+  }
+
+  protected open(): Promise<OramaSearchData> {
+    return Promise.resolve(new Map<string, OramaSearchIndex>());
+  }
+
+  protected shut(native: OramaSearchData): Promise<void> {
+    native.clear();
+    return Promise.resolve();
+  }
+
+  protected check(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  protected existsIndex(native: OramaSearchData, index: string): Promise<boolean> {
+    return Promise.resolve(native.has(index));
+  }
+
+  protected makeIndex(
+    native: OramaSearchData,
+    index: string,
+    shape: SearchIndexShape,
+  ): Promise<void> {
+    native.set(index, { shape, documents: new Map(), db: this._newDb(shape) });
+    return Promise.resolve();
+  }
+
+  protected async updateIndex(
+    native: OramaSearchData,
+    index: string,
+    shape: SearchIndexShape,
+  ): Promise<void> {
+    const entry = this._indexOf(native, index, 'ensure-index');
+    const isSame = this._schemaKeyOf(entry.shape) === this._schemaKeyOf(shape);
+    entry.shape = shape;
+    if (!isSame) {
+      entry.db = this._newDb(shape);
+      for (const document of entry.documents.values()) {
+        await this._add(entry, document);
+      }
+    }
+  }
+
+  protected removeIndex(native: OramaSearchData, index: string): Promise<void> {
+    native.delete(index);
+    return Promise.resolve();
+  }
+
+  protected async upsertDocuments(
+    native: OramaSearchData,
+    index: string,
+    documents: readonly SearchDocument[],
+  ): Promise<void> {
+    const entry = this._indexOf(native, index, 'upsert');
+    for (const document of documents) {
+      if (entry.documents.has(document.id)) {
+        await remove(entry.db, document.id);
+      }
+      const stored = structuredClone(document);
+      entry.documents.set(stored.id, stored);
+      await this._add(entry, stored);
+    }
+  }
+
+  protected fetchDocuments(
+    native: OramaSearchData,
+    index: string,
+    ids: readonly string[],
+  ): Promise<SearchDocument[]> {
+    const { documents } = this._indexOf(native, index, 'get');
+    return Promise.resolve(ids.flatMap((i) => documents.get(i) ?? []));
+  }
+
+  protected async deleteDocuments(
+    native: OramaSearchData,
+    index: string,
+    ids: readonly string[],
+  ): Promise<void> {
+    const entry = this._indexOf(native, index, 'delete');
+    for (const id of ids) {
+      if (entry.documents.delete(id)) {
+        await remove(entry.db, id);
+      }
+    }
+  }
+
+  protected countDocuments(native: OramaSearchData, index: string): Promise<number> {
+    return Promise.resolve(this._indexOf(native, index, 'count').documents.size);
+  }
+
+  protected async searchDocuments(
+    native: OramaSearchData,
+    index: string,
+    query: SearchQuery,
+  ): Promise<SearchPage> {
+    const { documents, db, shape } = this._indexOf(native, index, 'search');
+    // The words Orama's tokenizer keeps; a stop word drops out of the query.
+    const words = searchMatcher
+      .words(query.query)
+      .filter((w) => db.tokenizer.tokenize(w, undefined, undefined, false).length > 0);
+    if (words.length === 0) {
+      return searchMatcher.page(documents.values(), query);
+    }
+    const properties = this._textFieldsOf(shape);
+    if (properties.length === 0 || documents.size === 0) {
+      return { items: [], total: 0 };
+    }
+    // One search per word: a document must match each of them (Orama's own `threshold: 0`
+    // counts matched words per field, so it misses words spread over several fields).
+    let scores: Map<string, number> | undefined;
+    for (const word of words) {
+      const result = await search(db, {
+        term: word,
+        properties,
+        threshold: 1,
+        limit: documents.size,
+        tolerance: this._options.tolerance ?? 0,
+        ...(this._options.boost === undefined ? {} : { boost: this._options.boost }),
+        ...(this._options.relevance === undefined ? {} : { relevance: this._options.relevance }),
+      });
+      const next = new Map<string, number>();
+      for (const hit of result.hits) {
+        const before = scores === undefined ? 0 : scores.get(hit.id);
+        if (before !== undefined) {
+          next.set(hit.id, before + hit.score);
+        }
+      }
+      scores = next;
+      if (scores.size === 0) {
+        return { items: [], total: 0 };
+      }
+    }
+    const found = [...(scores?.keys() ?? [])].flatMap((i) => documents.get(i) ?? []);
+    return searchMatcher.page(found, query, scores);
+  }
+
+  protected errorClassOf(): SearchErrorClass | undefined {
+    return undefined;
+  }
+
+  /** An Orama database over the `text` fields of a shape, with the options of the setup. */
+  private _newDb(shape: SearchIndexShape): AnyOrama {
+    const schema: Record<string, 'string' | 'string[]'> = {};
+    for (const [name, field] of Object.entries(shape.fields)) {
+      if (field.type === 'text') {
+        schema[name] = field.isArray ? 'string[]' : 'string';
+      }
+    }
+    const { language, components, plugins } = this._options;
+    return create({
+      schema,
+      sort: { enabled: false },
+      ...(language === undefined ? {} : { language }),
+      ...(components === undefined ? {} : { components }),
+      ...(plugins === undefined ? {} : { plugins }),
+    });
+  }
+
+  /** Adds the id and the texts of a document to the Orama database. */
+  private async _add(entry: OramaSearchIndex, document: SearchDocument): Promise<void> {
+    const record: Record<string, string | readonly string[]> = { id: document.id };
+    for (const name of this._textFieldsOf(entry.shape)) {
+      const value = document[name];
+      if (typeof value === 'string' || Array.isArray(value)) {
+        record[name] = Array.isArray(value) ? value.map(String) : value;
+      }
+    }
+    await insert(entry.db, record);
+  }
+
+  /** The names of the `text` fields of a shape, sorted. */
+  private _textFieldsOf(shape: SearchIndexShape): string[] {
+    return Object.entries(shape.fields)
+      .filter(([, f]) => f.type === 'text')
+      .map(([name]) => name)
+      .sort();
+  }
+
+  /** The Orama schema of a shape as a text, to tell whether it changed. */
+  private _schemaKeyOf(shape: SearchIndexShape): string {
+    return this._textFieldsOf(shape)
+      .map((name) => `${name}:${String(shape.fields[name]?.isArray)}`)
+      .join('\n');
+  }
+
+  /**
+   * The index of the name.
+   * @throws {SearchQueryError} when it does not exist.
+   */
+  private _indexOf(native: OramaSearchData, index: string, op: string): OramaSearchIndex {
+    const found = native.get(index);
+    if (found === undefined) {
+      throw new SearchQueryError({ engine: this.name, op, index, reason: 'no-index' });
+    }
+    return found;
+  }
+}

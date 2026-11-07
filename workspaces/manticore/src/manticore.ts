@@ -1,0 +1,500 @@
+import { createHash } from 'node:crypto';
+import {
+  SearchAuthenticationError,
+  SearchEngine,
+  SearchQueryError,
+  SearchQuotaError,
+  SearchSetup,
+  SearchUnavailableError,
+  searchMatcher,
+  type SearchClause,
+  type SearchDocument,
+  type SearchErrorClass,
+  type SearchIndexShape,
+  type SearchPage,
+  type SearchQuery,
+  type SearchScalar,
+  type SearchSetupOptions,
+  type SearchValue,
+} from '@leyyo/search';
+import {
+  manticoresearch,
+  type ManticoreApiClient,
+  type ManticoreIndexApi,
+  type ManticoreSearchApi,
+  type ManticoreUtilsApi,
+} from './library.ts';
+
+/** The options of `.manticore(...)`. */
+export interface ManticoreOptions {
+  /** The address of the HTTP endpoint of the server: `http://manticore:9308`. */
+  readonly url: string;
+  /** The user of Basic auth, when the server takes one; with `password`. */
+  readonly username?: string;
+  /** The password of Basic auth. */
+  readonly password?: string;
+  /** The bearer token, when the server takes one; or `username` and `password`. */
+  readonly token?: string;
+  /** The timeout of every HTTP call, in milliseconds; 60 000 by default. */
+  readonly timeoutMs?: number;
+}
+
+/** Options a Manticore setup collects, by setup method. */
+export interface ManticoreSearchSetupOptions extends SearchSetupOptions {
+  readonly manticore?: ManticoreOptions;
+}
+
+/** The setup of `ManticoreSearchEngine`: `.search(...)`, `.manticore({ url })`, `.attach()`. */
+export class ManticoreSearchSetup extends SearchSetup<
+  ManticoreSearchEngine,
+  ManticoreSearchSetupOptions
+> {
+  /** Where the server is and how to reach it; required. */
+  manticore(options: ManticoreOptions): this {
+    return this.set('manticore', options);
+  }
+}
+
+/** The clients of `manticoresearch` on one server: the native client of the engine. */
+export interface ManticoreClient {
+  /** The HTTP client: the address, the timeout and the credentials. */
+  readonly client: ManticoreApiClient;
+  /** The SQL endpoint, which the driver uses for everything. */
+  readonly utils: ManticoreUtilsApi;
+  /** The document endpoints. */
+  readonly index: ManticoreIndexApi;
+  /** The search endpoint of the JSON API. */
+  readonly search: ManticoreSearchApi;
+}
+
+/** One result of the SQL endpoint with `rawResponse`. */
+interface SqlResult {
+  readonly data?: readonly Readonly<Record<string, unknown>>[];
+  readonly error?: string;
+}
+
+/** The attribute that keeps the id, as the hex of its UTF-8, for exact filters and sorts. */
+const KEY = '_key';
+/** The attribute that keeps the document as written, JSON text. */
+const SOURCE = '_src';
+/** The JSON attribute that the filters and sorts read: the declared fields other than text. */
+const VALUES = '_doc';
+/** How many rows one statement writes or reads at most. */
+const BATCH = 500;
+/** The size of the rows of one write statement, in characters, before it is cut. */
+const BATCH_CHARS = 4_000_000;
+/** How many sort keys Manticore takes. */
+const MAX_SORT_KEYS = 5;
+/** The window of a search; `offset + limit` is at most 1000. */
+const MAX_MATCHES = 1000;
+/** Texts of an answer that mean a limit of the server. */
+const QUOTA = /maxed out|too many requests|queue is full/i;
+/** A positive 63-bit mask, for the numeric ids. */
+const ID_MASK = (1n << 63n) - 1n;
+
+/**
+ * A Manticore Search engine: `ManticoreSearchEngine.create('docs').manticore({ url }).attach()`.
+ * Talks SQL over the HTTP endpoint (`/sql`) of `manticoresearch`. An index is a real-time table:
+ * the `text` fields are its full-text fields (indexed, prefixes from one letter), the document as
+ * written is kept in a string attribute and given back from there, and the other declared fields
+ * are kept in a JSON attribute that the filters and sorts read (keywords as the hex of their
+ * UTF-8, so they compare exactly). Manticore's numeric id is a hash of the id. Writes are
+ * `REPLACE` statements, searchable when they return.
+ */
+export class ManticoreSearchEngine extends SearchEngine<ManticoreClient> {
+  private readonly _options: ManticoreOptions;
+
+  /** The setup of a Manticore engine. */
+  static create(name?: string): ManticoreSearchSetup {
+    return new ManticoreSearchSetup(name, (o, n) => new ManticoreSearchEngine(n, o), ['manticore']);
+  }
+
+  protected constructor(name: string | undefined, options: Readonly<ManticoreSearchSetupOptions>) {
+    super('manticore', name, options.search?.timeoutMs);
+    // attach() checks that .manticore(...) was called.
+    this._options = options.manticore ?? { url: '' };
+  }
+
+  protected async open(): Promise<ManticoreClient> {
+    const { url, username, password, token, timeoutMs } = this._options;
+    const client = new manticoresearch.ApiClient(url);
+    if (timeoutMs !== undefined) {
+      client.timeout = timeoutMs;
+    }
+    if (username !== undefined) {
+      client.authentications.basicAuth.username = username;
+      client.authentications.basicAuth.password = password ?? '';
+    }
+    if (token !== undefined) {
+      client.authentications.bearerAuth.accessToken = token;
+    }
+    const native: ManticoreClient = {
+      client,
+      utils: new manticoresearch.UtilsApi(client),
+      index: new manticoresearch.IndexApi(client),
+      search: new manticoresearch.SearchApi(client),
+    };
+    await this.check(native);
+    return native;
+  }
+
+  protected shut(): Promise<void> {
+    // Every call is a request of its own; nothing stays open.
+    return Promise.resolve();
+  }
+
+  protected async check(native: ManticoreClient): Promise<void> {
+    await this._sql(native, 'ping', 'SHOW VERSION');
+  }
+
+  protected async existsIndex(native: ManticoreClient, index: string): Promise<boolean> {
+    // `_` is a wildcard of LIKE; the names are compared exactly here.
+    const [tables] = await this._sql(native, 'has-index', `SHOW TABLES LIKE ${this._text(index)}`);
+    return (tables?.data ?? []).some((r) => r['Table'] === index || r['Index'] === index);
+  }
+
+  protected async makeIndex(
+    native: ManticoreClient,
+    index: string,
+    shape: SearchIndexShape,
+  ): Promise<void> {
+    const columns = [
+      ...this._textFields(shape).map((f) => `${this._name(f)} text indexed`),
+      `${KEY} string`,
+      `${SOURCE} string`,
+      `${VALUES} json`,
+    ];
+    await this._sql(
+      native,
+      'ensure-index',
+      `CREATE TABLE ${this._name(index)} (${columns.join(', ')}) min_prefix_len='1'`,
+    );
+  }
+
+  protected async updateIndex(
+    native: ManticoreClient,
+    index: string,
+    shape: SearchIndexShape,
+  ): Promise<void> {
+    // Only the full-text fields are columns; the other fields live in the JSON attribute.
+    const [described] = await this._sql(native, 'ensure-index', `DESCRIBE ${this._name(index)}`);
+    const known = new Set(
+      (described?.data ?? []).map((r) => {
+        const field = r['Field'];
+        return typeof field === 'string' ? field.toLowerCase() : '';
+      }),
+    );
+    for (const field of this._textFields(shape)) {
+      if (!known.has(field.toLowerCase())) {
+        await this._sql(
+          native,
+          'ensure-index',
+          `ALTER TABLE ${this._name(index)} ADD COLUMN ${this._name(field)} text indexed`,
+        );
+      }
+    }
+  }
+
+  protected async removeIndex(native: ManticoreClient, index: string): Promise<void> {
+    await this._sql(native, 'drop-index', `DROP TABLE IF EXISTS ${this._name(index)}`);
+  }
+
+  protected async upsertDocuments(
+    native: ManticoreClient,
+    index: string,
+    documents: readonly SearchDocument[],
+    shape: SearchIndexShape,
+  ): Promise<void> {
+    const texts = this._textFields(shape);
+    const columns = ['id', KEY, SOURCE, VALUES, ...texts].map((c) => this._name(c)).join(', ');
+    let rows: string[] = [];
+    let size = 0;
+    const flush = async (): Promise<void> => {
+      if (rows.length > 0) {
+        const statement = `REPLACE INTO ${this._name(index)} (${columns}) VALUES ${rows.join(', ')}`;
+        rows = [];
+        size = 0;
+        await this._sql(native, 'upsert', statement);
+      }
+    };
+    for (const document of documents) {
+      const row = `(${[
+        this._numericId(document.id),
+        this._text(this._hex(document.id)),
+        this._text(JSON.stringify(document)),
+        this._text(JSON.stringify(this._valuesOf(document, shape))),
+        ...texts.map((t) => this._text(this._fullTextOf(document[t]))),
+      ].join(', ')})`;
+      if (rows.length >= BATCH || (rows.length > 0 && size + row.length > BATCH_CHARS)) {
+        await flush();
+      }
+      rows.push(row);
+      size += row.length;
+    }
+    await flush();
+  }
+
+  protected async fetchDocuments(
+    native: ManticoreClient,
+    index: string,
+    ids: readonly string[],
+  ): Promise<SearchDocument[]> {
+    const wanted = new Set(ids);
+    const found: SearchDocument[] = [];
+    for (let start = 0; start < ids.length; start += BATCH) {
+      const part = ids.slice(start, start + BATCH);
+      const [rows] = await this._sql(
+        native,
+        'get',
+        `SELECT ${SOURCE} FROM ${this._name(index)} WHERE id IN (${part.map((i) => this._numericId(i)).join(', ')}) ` +
+          `LIMIT ${String(part.length)} OPTION max_matches=${String(Math.max(part.length, 1))}`,
+      );
+      // Another id of the same hash is not one of the ids.
+      found.push(...this._documentsOf(rows).filter((d) => wanted.has(d.id)));
+    }
+    return found;
+  }
+
+  protected async deleteDocuments(
+    native: ManticoreClient,
+    index: string,
+    ids: readonly string[],
+  ): Promise<void> {
+    for (let start = 0; start < ids.length; start += BATCH) {
+      const part = ids.slice(start, start + BATCH);
+      await this._sql(
+        native,
+        'delete',
+        `DELETE FROM ${this._name(index)} WHERE id IN (${part.map((i) => this._numericId(i)).join(', ')})`,
+      );
+    }
+  }
+
+  protected async countDocuments(native: ManticoreClient, index: string): Promise<number> {
+    const [counted] = await this._sql(
+      native,
+      'count',
+      `SELECT COUNT(*) AS n FROM ${this._name(index)}`,
+    );
+    return Number(counted?.data?.[0]?.['n'] ?? 0);
+  }
+
+  protected async searchDocuments(
+    native: ManticoreClient,
+    index: string,
+    query: SearchQuery,
+  ): Promise<SearchPage> {
+    const conditions: string[] = [];
+    const words = searchMatcher.words(query.query);
+    if (words.length > 0) {
+      if (this._textFields(query.shape).length === 0) {
+        // Nothing to match the words in; the table still has to exist.
+        await this.countDocuments(native, index);
+        return { items: [], total: 0 };
+      }
+      // Lowercase words of letters and digits: no operator of the full-text syntax among them.
+      const last = words.length - 1;
+      const match = words.map((w, position) => (position === last ? `${w}*` : w)).join(' ');
+      conditions.push(`MATCH(${this._text(match)})`);
+    }
+    conditions.push(...query.where.map((c) => this._conditionOf(c)));
+    const { columns, orderBy } = this._sortOf(query);
+    const statement =
+      `SELECT ${[SOURCE, ...columns].join(', ')} FROM ${this._name(index)}` +
+      (conditions.length === 0 ? '' : ` WHERE ${conditions.join(' AND ')}`) +
+      ` ORDER BY ${orderBy.join(', ')}` +
+      ` LIMIT ${String(query.offset)}, ${String(query.limit)}` +
+      ` OPTION max_matches=${String(MAX_MATCHES)}, cutoff=0; SHOW META`;
+    const [rows, meta] = await this._sql(native, 'search', statement);
+    const total = (meta?.data ?? []).find((r) => r['Variable_name'] === 'total_found')?.['Value'];
+    return { items: this._documentsOf(rows), total: Number(total ?? 0) };
+  }
+
+  protected errorClassOf(e: unknown): SearchErrorClass | undefined {
+    if (typeof e !== 'object' || e === null) {
+      return undefined;
+    }
+    const status = (e as { status?: unknown }).status;
+    if (typeof status !== 'number') {
+      // The client rejects with `{ error }` when no answer came: refused, broken or timed out.
+      return 'error' in e ? SearchUnavailableError : undefined;
+    }
+    const body = (e as { body?: unknown }).body;
+    const reason =
+      typeof body === 'object' && body !== null && 'error' in body ? String(body.error) : '';
+    if (status === 401 || status === 403) {
+      return SearchAuthenticationError;
+    }
+    if (status === 429 || QUOTA.test(reason)) {
+      return SearchQuotaError;
+    }
+    // Manticore answers a statement it cannot run (an unknown table, a wrong column) with 500 and
+    // the reason.
+    if ((status >= 400 && status < 500) || (status === 500 && reason !== '')) {
+      return SearchQueryError;
+    }
+    return status >= 500 ? SearchUnavailableError : undefined;
+  }
+
+  /**
+   * Runs SQL statements and gives their results.
+   * @throws {SearchQueryError} when a statement of several failed.
+   */
+  private async _sql(native: ManticoreClient, op: string, statement: string): Promise<SqlResult[]> {
+    // Through the client itself: its SqlResponse model fails on an answer of one error object.
+    const { response } = await native.client.callApi(
+      '/sql',
+      'POST',
+      {},
+      { raw_response: true },
+      {},
+      {},
+      statement,
+      ['basicAuth', 'bearerAuth'],
+      ['text/plain'],
+      ['application/json'],
+      null,
+      null,
+    );
+    const answer: unknown = response.text === '' ? [] : JSON.parse(response.text);
+    const results = (Array.isArray(answer) ? answer : [answer]) as SqlResult[];
+    const failed = results.find((r) => typeof r.error === 'string' && r.error !== '');
+    if (failed !== undefined) {
+      throw new SearchQueryError({ engine: this.name, op, reason: failed.error });
+    }
+    return results;
+  }
+
+  /** The names of the `text` fields of a shape. */
+  private _textFields(shape: SearchIndexShape): string[] {
+    return Object.entries(shape.fields)
+      .filter(([, f]) => f.type === 'text')
+      .map(([name]) => name);
+  }
+
+  /** The declared fields other than text, as the filters and sorts read them. */
+  private _valuesOf(document: SearchDocument, shape: SearchIndexShape): Record<string, unknown> {
+    const values: Record<string, unknown> = {};
+    for (const [name, field] of Object.entries(shape.fields)) {
+      const value = document[name];
+      if (field.type === 'text' || value === undefined || value === null) {
+        continue;
+      }
+      values[name] =
+        field.type !== 'keyword'
+          ? value
+          : Array.isArray(value)
+            ? (value as readonly string[]).map((v) => this._hex(v))
+            : this._hex(String(value));
+    }
+    return values;
+  }
+
+  /** The text of a `text` field, its items joined for an array. */
+  private _fullTextOf(value: SearchValue | null | undefined): string {
+    if (value === undefined || value === null) {
+      return '';
+    }
+    return Array.isArray(value) ? value.join('\n') : String(value);
+  }
+
+  /** The documents of the `_src` attribute of the rows. */
+  private _documentsOf(rows: SqlResult | undefined): SearchDocument[] {
+    return (rows?.data ?? []).map((r) => JSON.parse(String(r[SOURCE])) as SearchDocument);
+  }
+
+  /** The condition of a clause on the JSON attribute, or on the id. */
+  private _conditionOf(clause: SearchClause): string {
+    const { name, op, values, type } = clause;
+    const column = name === 'id' ? KEY : `${VALUES}.${name}`;
+    const literal = (v: SearchScalar | undefined): string =>
+      typeof v === 'string'
+        ? this._text(type === 'keyword' ? this._hex(v) : v)
+        : typeof v === 'number'
+          ? String(v)
+          : v === true
+            ? 'true'
+            : 'false';
+    const list = values.map((v) => literal(v)).join(', ');
+    const [first, second] = values;
+    // A document without the field meets the negations.
+    const orMissing = (condition: string): string =>
+      name === 'id' ? condition : `(${condition} OR ${column} IS NULL)`;
+    switch (op) {
+      case 'eq':
+        return `${column} = ${literal(first)}`;
+      case 'not-eq':
+        return orMissing(`${column} != ${literal(first)}`);
+      case 'gt':
+        return `${column} > ${literal(first)}`;
+      case 'gte':
+        return `${column} >= ${literal(first)}`;
+      case 'lt':
+        return `${column} < ${literal(first)}`;
+      case 'lte':
+        return `${column} <= ${literal(first)}`;
+      case 'between':
+        return `${column} >= ${literal(first)} AND ${column} <= ${literal(second)}`;
+      case 'in':
+      case 'intersects':
+        // IN on a JSON array: any of its items.
+        return `${column} IN (${list})`;
+      case 'includes':
+        return values.map((v) => `${column} IN (${literal(v)})`).join(' AND ');
+      case 'not-in':
+      case 'not-intersects':
+        return orMissing(`${column} NOT IN (${list})`);
+    }
+  }
+
+  /**
+   * The extra columns and the keys of the sort. A document without the field comes last: Manticore
+   * puts it first in an ascending sort, so a column `IS NULL` is sorted before it while the five
+   * keys Manticore takes allow.
+   */
+  private _sortOf(query: SearchQuery): { columns: string[]; orderBy: string[] } {
+    if (query.orderBy.length === 0) {
+      return { columns: [], orderBy: ['WEIGHT() DESC', `${KEY} ASC`] };
+    }
+    let spare = MAX_SORT_KEYS - query.orderBy.length;
+    const columns: string[] = [];
+    const orderBy: string[] = [];
+    query.orderBy.forEach((o, position) => {
+      const direction = o.direction === 'asc' ? 'ASC' : 'DESC';
+      if (o.name === 'id') {
+        orderBy.push(`${KEY} ${direction}`);
+        return;
+      }
+      const column = `${VALUES}.${o.name}`;
+      if (o.direction === 'asc' && spare > 0) {
+        spare -= 1;
+        const missing = `_missing${String(position)}`;
+        columns.push(`${column} IS NULL AS ${missing}`);
+        orderBy.push(`${missing} ASC`);
+      }
+      orderBy.push(`${column} ${direction}`);
+    });
+    return { columns, orderBy };
+  }
+
+  /** Manticore's numeric id of an id: 63 bits of its SHA-256, never 0. */
+  private _numericId(id: string): string {
+    const hash = createHash('sha256').update(id).digest().readBigUInt64BE(0) & ID_MASK;
+    return String(hash === 0n ? 1n : hash);
+  }
+
+  /** The hex of the UTF-8 of a text: compared exactly by Manticore, sorted as code points. */
+  private _hex(text: string): string {
+    return Buffer.from(text).toString('hex');
+  }
+
+  /** A string literal of SQL. */
+  private _text(text: string): string {
+    return `'${text.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`;
+  }
+
+  /** A table or column name, quoted. */
+  private _name(name: string): string {
+    return `\`${name}\``;
+  }
+}

@@ -1,0 +1,433 @@
+import { BaseError } from '@leyyo/core';
+import {
+  HttpClient,
+  HttpClientNetworkError,
+  HttpClientTimeoutError,
+  type BasicAuthProvider,
+  type BasicCredentials,
+  type HttpResponse,
+  type TokenProvider,
+} from '@leyyo/http';
+import {
+  SearchAuthenticationError,
+  SearchEngine,
+  SearchEngineError,
+  SearchQueryError,
+  SearchQuotaError,
+  SearchSetup,
+  SearchUnavailableError,
+  searchMatcher,
+  type SearchClause,
+  type SearchDocument,
+  type SearchErrorClass,
+  type SearchField,
+  type SearchFieldType,
+  type SearchIndexShape,
+  type SearchPage,
+  type SearchQuery,
+  type SearchScalar,
+  type SearchSetupOptions,
+} from '@leyyo/search';
+
+/** The options of `.solr(...)`. */
+export interface SolrOptions {
+  /** The address of Solr, with its context path: `http://solr:8983/solr`. */
+  readonly url: string;
+  /** Gives the bearer token of every request, when Solr takes one; or `basicAuth`. */
+  readonly tokenProvider?: TokenProvider;
+  /** The user and password of Basic auth, or a function that gives them; or `tokenProvider`. */
+  readonly basicAuth?: BasicCredentials | BasicAuthProvider;
+  /** Headers of every request; never `Authorization`. */
+  readonly headers?: Readonly<Record<string, string>>;
+}
+
+/** Options a Solr setup collects, by setup method. */
+export interface SolrSearchSetupOptions extends SearchSetupOptions {
+  readonly solr?: SolrOptions;
+}
+
+/** The setup of `SolrSearchEngine`: `.search(...)`, `.solr({ url })`, `.attach()`. */
+export class SolrSearchSetup extends SearchSetup<SolrSearchEngine, SolrSearchSetupOptions> {
+  /** Where Solr is and how to reach it; required. */
+  solr(options: SolrOptions): this {
+    return this.set('solr', options);
+  }
+}
+
+/** The documents part of an answer of Solr. */
+interface SolrDocuments {
+  readonly response?: {
+    readonly numFound?: number;
+    readonly docs?: readonly Readonly<Record<string, unknown>>[];
+  };
+}
+
+/** A field of the Schema API. */
+interface SolrField {
+  readonly name: string;
+  readonly type: string;
+  readonly [option: string]: unknown;
+}
+
+/** The stored field that keeps the document as written, JSON text. */
+const SOURCE = '_src';
+/** The unique key of the `_default` configset. */
+const ID = 'id';
+/** The field types of the Schema API, by the type of a field. */
+const FIELD_TYPES: Readonly<Record<SearchFieldType, string>> = {
+  text: 'text_general',
+  keyword: 'string',
+  number: 'pdouble',
+  boolean: 'boolean',
+  date: 'plong',
+};
+/** How many ids one real-time get takes. */
+const GET_BATCH = 200;
+/** A text chunk of a query worth searching: it has a letter or a digit. */
+const WORDY = /[\p{L}\p{N}]/u;
+/** JSON in both directions. */
+const JSON_HEADERS = { Accept: 'application/json' };
+
+/**
+ * Apache Solr in SolrCloud mode, through the `HttpClient` of `@leyyo/http`:
+ * `SolrSearchEngine.create('docs').solr({ url }).attach()`. The application attaches an
+ * http-client provider (`@leyyo/http-axios`). An index is a collection of one shard and one
+ * replica on a copy of the `_default` configset, with the field guessing turned off: the declared
+ * fields are added with the Schema API (indexed, not stored), and the document as written is kept
+ * in the stored field `_src` and given back from there. Writes end with a soft commit, so they are
+ * visible to searches when they return.
+ */
+export class SolrSearchEngine extends SearchEngine<HttpClient> {
+  private readonly _options: SolrOptions;
+  private readonly _requestTimeoutMs: number | undefined;
+
+  /** The setup of a Solr engine. */
+  static create(name?: string): SolrSearchSetup {
+    return new SolrSearchSetup(name, (o, n) => new SolrSearchEngine(n, o), ['solr']);
+  }
+
+  protected constructor(name: string | undefined, options: Readonly<SolrSearchSetupOptions>) {
+    super('solr', name, options.search?.timeoutMs);
+    // attach() checks that .solr(...) was called.
+    this._options = options.solr ?? { url: '' };
+    this._requestTimeoutMs = options.search?.timeoutMs;
+  }
+
+  protected async open(): Promise<HttpClient> {
+    const { url, tokenProvider, basicAuth, headers } = this._options;
+    const client = new HttpClient({
+      name: 'solr',
+      baseUrl: url,
+      // A third party: no correlation id, no baggage, credentials only when they are given.
+      shouldSendCorrelationId: false,
+      shouldPropagate: false,
+      shouldSendToken: tokenProvider !== undefined || basicAuth !== undefined,
+      ...(this._requestTimeoutMs === undefined ? {} : { timeoutMs: this._requestTimeoutMs }),
+      ...(tokenProvider === undefined ? {} : { tokenProvider }),
+      ...(basicAuth === undefined ? {} : { basicAuth }),
+      ...(headers === undefined ? {} : { headers }),
+    });
+    await this.check(client);
+    return client;
+  }
+
+  protected shut(): Promise<void> {
+    // The client holds no connection of its own.
+    return Promise.resolve();
+  }
+
+  protected async check(native: HttpClient): Promise<void> {
+    await native.get('admin/info/health', { headers: JSON_HEADERS });
+  }
+
+  protected async existsIndex(native: HttpClient, index: string): Promise<boolean> {
+    const response = await this._collections(native, 'has-index', { action: 'LIST' });
+    const { collections } = response.body as { collections?: readonly string[] };
+    return (collections ?? []).includes(index);
+  }
+
+  protected async makeIndex(
+    native: HttpClient,
+    index: string,
+    shape: SearchIndexShape,
+  ): Promise<void> {
+    // Without a configset name Solr copies `_default` to `{index}.AUTOCREATED`, so the schema of
+    // the collection is its own; dropping the collection drops the copy. Undeclared fields are
+    // never sent; the core property turns the field guessing of `_default` off, so one sent anyway
+    // fails instead of being typed by a guess.
+    await this._collections(native, 'ensure-index', {
+      action: 'CREATE',
+      name: index,
+      numShards: 1,
+      replicationFactor: 1,
+      waitForFinalState: true,
+      'property.update.autoCreateFields': false,
+    });
+    await this._addFields(native, index, this._fieldsOf(shape));
+  }
+
+  protected async updateIndex(
+    native: HttpClient,
+    index: string,
+    shape: SearchIndexShape,
+  ): Promise<void> {
+    const response = await native.get<{ fields?: readonly SolrField[] }>(`${index}/schema/fields`, {
+      headers: JSON_HEADERS,
+    });
+    const known = new Set((response.body.fields ?? []).map((f) => f.name));
+    await this._addFields(
+      native,
+      index,
+      this._fieldsOf(shape).filter((f) => !known.has(f.name)),
+    );
+  }
+
+  protected async removeIndex(native: HttpClient, index: string): Promise<void> {
+    await this._collections(native, 'drop-index', { action: 'DELETE', name: index });
+  }
+
+  protected async upsertDocuments(
+    native: HttpClient,
+    index: string,
+    documents: readonly SearchDocument[],
+    shape: SearchIndexShape,
+  ): Promise<void> {
+    const docs = documents.map((d) => {
+      const doc: Record<string, unknown> = { [ID]: d.id, [SOURCE]: JSON.stringify(d) };
+      for (const name of Object.keys(shape.fields)) {
+        const value = d[name];
+        if (value !== undefined && value !== null) {
+          doc[name] = value;
+        }
+      }
+      return doc;
+    });
+    await native.post(`${index}/update`, docs, {
+      headers: JSON_HEADERS,
+      query: { commit: true, softCommit: true },
+    });
+  }
+
+  protected async fetchDocuments(
+    native: HttpClient,
+    index: string,
+    ids: readonly string[],
+  ): Promise<SearchDocument[]> {
+    const found: SearchDocument[] = [];
+    for (let start = 0; start < ids.length; start += GET_BATCH) {
+      // Ids are letters, digits, - and _: never the `,` that separates them.
+      const part = ids.slice(start, start + GET_BATCH);
+      const response = await native.get<SolrDocuments>(`${index}/get`, {
+        headers: JSON_HEADERS,
+        query: { ids: part.join(','), fl: SOURCE },
+      });
+      found.push(...this._documentsOf(response.body));
+    }
+    return found;
+  }
+
+  protected async deleteDocuments(
+    native: HttpClient,
+    index: string,
+    ids: readonly string[],
+  ): Promise<void> {
+    await native.post(
+      `${index}/update`,
+      { delete: ids },
+      { headers: JSON_HEADERS, query: { commit: true, softCommit: true } },
+    );
+  }
+
+  protected async countDocuments(native: HttpClient, index: string): Promise<number> {
+    const response = await native.get<SolrDocuments>(`${index}/select`, {
+      headers: JSON_HEADERS,
+      query: { q: '*:*', rows: 0 },
+    });
+    return response.body.response?.numFound ?? 0;
+  }
+
+  protected async searchDocuments(
+    native: HttpClient,
+    index: string,
+    query: SearchQuery,
+  ): Promise<SearchPage> {
+    const texts = Object.entries(query.shape.fields)
+      .filter(([, f]) => f.type === 'text')
+      .map(([name]) => name);
+    const response = await native.post<SolrDocuments>(
+      `${index}/query`,
+      {
+        query: this._textQueryOf(query.query, texts),
+        filter: query.where.map((c) => this._filterOf(c)),
+        sort:
+          query.orderBy.length === 0
+            ? `score desc, ${ID} asc`
+            : query.orderBy.map((o) => `${o.name} ${o.direction}`).join(', '),
+        offset: query.offset,
+        limit: query.limit,
+        fields: SOURCE,
+      },
+      { headers: JSON_HEADERS },
+    );
+    return {
+      items: this._documentsOf(response.body),
+      total: response.body.response?.numFound ?? 0,
+    };
+  }
+
+  protected errorClassOf(e: unknown): SearchErrorClass | undefined {
+    if (e instanceof HttpClientTimeoutError || e instanceof HttpClientNetworkError) {
+      return SearchUnavailableError;
+    }
+    if (!(e instanceof BaseError)) {
+      return undefined;
+    }
+    const status = e.params['status'];
+    if (typeof status !== 'number') {
+      return undefined;
+    }
+    if (status === 401 || status === 403) {
+      return SearchAuthenticationError;
+    }
+    if (status === 429) {
+      return SearchQuotaError;
+    }
+    if (status >= 400 && status < 500) {
+      return SearchQueryError;
+    }
+    return status >= 500 ? SearchUnavailableError : undefined;
+  }
+
+  /**
+   * A call of the Collections API.
+   * @throws {SearchEngineError} when Solr answers it with a failure.
+   */
+  private async _collections(
+    native: HttpClient,
+    op: string,
+    query: Readonly<Record<string, string | number | boolean>>,
+  ): Promise<HttpResponse> {
+    const response = await native.get('admin/collections', { headers: JSON_HEADERS, query });
+    const body = response.body as { failure?: unknown; exception?: unknown } | undefined;
+    if (body?.failure !== undefined || body?.exception !== undefined) {
+      throw new SearchEngineError({ engine: this.name, op, action: query['action'] });
+    }
+    return response;
+  }
+
+  /** Adds fields with the Schema API; nothing for none. */
+  private async _addFields(
+    native: HttpClient,
+    index: string,
+    fields: readonly SolrField[],
+  ): Promise<void> {
+    if (fields.length > 0) {
+      await native.post(
+        `${index}/schema`,
+        { 'add-field': fields },
+        { headers: JSON_HEADERS, query: { updateTimeoutSecs: 60 } },
+      );
+    }
+  }
+
+  /** The fields of the Schema API of a shape, with `_src`. */
+  private _fieldsOf(shape: SearchIndexShape): SolrField[] {
+    const source: SolrField = {
+      name: SOURCE,
+      type: 'string',
+      indexed: false,
+      stored: true,
+      docValues: false,
+    };
+    return [
+      source,
+      ...Object.entries(shape.fields).map(([name, field]) => this._fieldOf(name, field)),
+    ];
+  }
+
+  /** A declared field: indexed, not stored; sortable ones with doc values, missing values last. */
+  private _fieldOf(name: string, field: SearchField): SolrField {
+    const isText = field.type === 'text';
+    return {
+      name,
+      type: FIELD_TYPES[field.type],
+      indexed: true,
+      stored: false,
+      multiValued: field.isArray,
+      ...(isText ? {} : { docValues: true, sortMissingLast: true }),
+    };
+  }
+
+  /** The documents of the `_src` field of an answer. */
+  private _documentsOf(body: SolrDocuments): SearchDocument[] {
+    return (body.response?.docs ?? []).map((d) => JSON.parse(String(d[SOURCE])) as SearchDocument);
+  }
+
+  /**
+   * The main query: every chunk of the text in some `text` field, as a phrase (so the analyzer
+   * splits it as it splits the documents), the last one also with its last word as a prefix;
+   * every document without a text.
+   */
+  private _textQueryOf(text: string, fields: readonly string[]): string {
+    const chunks = text.split(/\s+/).filter((c) => WORDY.test(c));
+    if (chunks.length === 0) {
+      return '*:*';
+    }
+    if (fields.length === 0) {
+      // No field to match the words in.
+      return `-${ID}:[* TO *]`;
+    }
+    const anyField = (term: string): string =>
+      `(${fields.map((f) => `${f}:${term}`).join(' OR ')})`;
+    const clauses = chunks.map((chunk, position) => {
+      const phrase = anyField(this._quoted(chunk));
+      if (position < chunks.length - 1) {
+        return phrase;
+      }
+      const words = searchMatcher.words(chunk);
+      const prefixed = words.map((w, at) =>
+        anyField(at === words.length - 1 ? `${w}*` : this._quoted(w)),
+      );
+      return `(${phrase} OR (${prefixed.join(' AND ')}))`;
+    });
+    return clauses.join(' AND ');
+  }
+
+  /** The filter query of a clause. */
+  private _filterOf(clause: SearchClause): string {
+    const { name, op, values } = clause;
+    const [first, second] = values;
+    const value = (v: SearchScalar | undefined): string =>
+      typeof v === 'boolean' ? String(v) : this._quoted(String(v));
+    const any = values.map((v) => value(v)).join(' OR ');
+    switch (op) {
+      case 'eq':
+        return `${name}:${value(first)}`;
+      case 'not-eq':
+        return `-${name}:${value(first)}`;
+      case 'gt':
+        return `${name}:{${value(first)} TO *]`;
+      case 'gte':
+        return `${name}:[${value(first)} TO *]`;
+      case 'lt':
+        return `${name}:[* TO ${value(first)}}`;
+      case 'lte':
+        return `${name}:[* TO ${value(first)}]`;
+      case 'between':
+        return `${name}:[${value(first)} TO ${value(second)}]`;
+      case 'in':
+      case 'intersects':
+        return `${name}:(${any})`;
+      case 'not-in':
+      case 'not-intersects':
+        return `-${name}:(${any})`;
+      case 'includes':
+        return values.map((v) => `+${name}:${value(v)}`).join(' ');
+    }
+  }
+
+  /** A quoted term or phrase of the Lucene syntax. */
+  private _quoted(text: string): string {
+    return `"${text.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
+  }
+}
