@@ -1,0 +1,34 @@
+{
+  "leyyo.search.SearchFieldType": {
+    "text": "Text",
+    "keyword": "Keyword",
+    "number": "Number",
+    "boolean": "Yes / no",
+    "date": "Date"
+  },
+  "leyyo.search.SearchFilterOp": {
+    "eq": "Equals",
+    "not-eq": "Not equal",
+    "gt": "Greater than",
+    "gte": "Greater than or equal",
+    "lt": "Less than",
+    "lte": "Less than or equal",
+    "between": "Between",
+    "in": "One of",
+    "not-in": "None of",
+    "includes": "Has all of",
+    "intersects": "Has any of",
+    "not-intersects": "Has none of"
+  },
+  "leyyo.search.SearchDirection": {
+    "asc": "Ascending",
+    "desc": "Descending"
+  },
+  "leyyo.search.error": {
+    "SearchUnavailableError": "Search engine {{engine}} is unavailable ({{op}})",
+    "SearchAuthenticationError": "Search engine {{engine}} refused the credentials ({{op}})",
+    "SearchQuotaError": "Search engine {{engine}} refused the call: a limit was reached ({{op}})",
+    "SearchQueryError": "Search engine {{engine}} could not run the call ({{op}})",
+    "SearchEngineError": "Search engine {{engine}} failed ({{op}})"
+  }
+}

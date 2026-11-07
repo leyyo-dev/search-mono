@@ -1,0 +1,68 @@
+{
+  "name": "@leyyo/search-elastic",
+  "version": "4.1.0",
+  "description": "The Elasticsearch driver of the Leyyo search base, on @elastic/elasticsearch",
+  "keywords": [
+    "leyyo",
+    "search",
+    "full-text-search",
+    "elasticsearch",
+    "typescript",
+    "x-be-component",
+    "x-mr-child"
+  ],
+  "homepage": "https://github.com/leyyonet/search-mono#readme",
+  "bugs": {
+    "url": "https://github.com/leyyonet/search-mono/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/leyyonet/search-mono.git",
+    "directory": "workspaces/elastic"
+  },
+  "license": "ISC",
+  "author": {
+    "name": "Mustafa Yelmer"
+  },
+  "type": "module",
+  "exports": {
+    ".": {
+      "@leyyo/search-mono": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "build": "rimraf dist && tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.existsSync('src/assets')&&fs.cpSync('src/assets','dist/assets',{recursive:true})\" && leyyo-build manifest",
+    "test": "vitest run",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --check .",
+    "format:fix": "prettier --write .",
+    "test:fix": "vitest run --update",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "check": "npm run x:type && npm run lint && npm run format && npm run test",
+    "fix": "npm run format:fix && npm run lint:fix",
+    "clean": "rimraf dist",
+    "clean:all": "rimraf dist",
+    "x:type": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "@leyyo/core": "^4.1.74",
+    "@leyyo/search": "^4.1.0"
+  },
+  "devDependencies": {
+    "@leyyo/core": "^4.1.74",
+    "@leyyo/search": "*"
+  },
+  "dependencies": {
+    "@elastic/elasticsearch": "^9.5.1"
+  }
+}

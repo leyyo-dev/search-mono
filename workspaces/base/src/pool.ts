@@ -1,0 +1,117 @@
+import { DeveloperError } from '@leyyo/core';
+import type { SearchEngine } from './engine.ts';
+
+/**
+ * A class of search engines, abstract ones included. Only its prototype and name are needed, so
+ * classes with a protected constructor (every driver) fit too.
+ */
+export interface SearchEngineClass<D extends SearchEngine> {
+  /** The prototype every connection of the class has. */
+  readonly prototype: D;
+  /** The class name, for messages. */
+  readonly name: string;
+}
+
+/** The search engines of the process, by name. */
+export interface SearchPool {
+  /**
+   * The connection of the name (`default` when none is given).
+   * @throws {DeveloperError} `leyyo.search.not-found` when there is none.
+   */
+  get(name?: string): SearchEngine;
+  /**
+   * The connection of the name, typed by its class (`default` when no name is given).
+   * @throws {DeveloperError} `leyyo.search.not-found` when there is none, `leyyo.search.wrong-class`
+   * when it is of another class.
+   */
+  get<D extends SearchEngine>(cls: SearchEngineClass<D>, name?: string): D;
+  /** The connection of the name, or `undefined`. */
+  find(name?: string): SearchEngine | undefined;
+  /** Every connection, in the order they were attached. */
+  list(): SearchEngine[];
+  /** Only for tests: forgets every connection and setup without closing them. */
+  $testReset(): void;
+}
+
+/** The pool with the methods the package uses itself; not exported from the package. */
+export class SearchPoolImpl implements SearchPool {
+  private readonly _engines = new Map<string, SearchEngine>();
+  private readonly _pending = new Set<object>();
+
+  /** The connection of the name. */
+  get(name?: string): SearchEngine;
+  /** The connection of the name, typed by its class. */
+  get<D extends SearchEngine>(cls: SearchEngineClass<D>, name?: string): D;
+  get<D extends SearchEngine>(
+    clsOrName?: string | SearchEngineClass<D>,
+    name?: string,
+  ): SearchEngine | D {
+    const cls = typeof clsOrName === 'string' ? undefined : clsOrName;
+    const given = (typeof clsOrName === 'string' ? clsOrName : name) ?? 'default';
+    const found = this._engines.get(given);
+    if (found === undefined) {
+      throw new DeveloperError('leyyo.search.not-found', 'No search engine of this name', {
+        name: given,
+      });
+    }
+    if (cls !== undefined && !Object.prototype.isPrototypeOf.call(cls.prototype, found)) {
+      throw new DeveloperError(
+        'leyyo.search.wrong-class',
+        'The search engine of this name is of another class',
+        { name: given, expected: cls.name, actual: found.constructor.name },
+      );
+    }
+    return found;
+  }
+
+  find(name = 'default'): SearchEngine | undefined {
+    return this._engines.get(name);
+  }
+
+  list(): SearchEngine[] {
+    return [...this._engines.values()];
+  }
+
+  $testReset(): void {
+    this._engines.clear();
+    this._pending.clear();
+  }
+
+  /** Remembers a setup until it is attached. */
+  track(setup: object): void {
+    this._pending.add(setup);
+  }
+
+  /**
+   * Adds an attached connection.
+   * @throws {DeveloperError} `leyyo.search.duplicate-name`.
+   */
+  add(setup: object, engine: SearchEngine): void {
+    this._pending.delete(setup);
+    if (this._engines.has(engine.name)) {
+      throw new DeveloperError(
+        'leyyo.search.duplicate-name',
+        'A search engine of this name is already attached',
+        { name: engine.name },
+      );
+    }
+    this._engines.set(engine.name, engine);
+  }
+
+  /**
+   * Stops the start when a setup was created and never attached.
+   * @throws {DeveloperError} `leyyo.search.not-attached`.
+   */
+  verify(): void {
+    if (this._pending.size > 0) {
+      throw new DeveloperError(
+        'leyyo.search.not-attached',
+        'A search setup was created but never attached',
+        { count: this._pending.size },
+      );
+    }
+  }
+}
+
+/** The search engines of the process: `searches.get('docs')`. */
+export const searches: SearchPool = new SearchPoolImpl();

@@ -1,0 +1,170 @@
+# leyyo/search-mono design
+
+Status: written 2026-11-07; the base and seven drivers. The decisions are in section 8; what is
+left is in `todo.md`.
+
+## 1. Goal and scope
+
+Named connections to search engines, set up the same way for every engine and handed to the
+application through DI. It follows the shape of leyyo/sql-mono and leyyo/vector-mono and is a thin
+layer:
+
+- one setup chain per engine, with the same Leyyo options for all of them,
+- named engines, opened at bootstrap and closed at shutdown,
+- indexes with typed fields (`ensureIndex`, `define`, `dropIndex`, `hasIndex`), documents
+  (`upsert`, `get`, `delete`, `count`) and searches (`search`) in the shape of the leyyo list
+  filters (`pag`: `query`, `where`, `orderBy`, `limit`, `offset`), the driver's own client
+  (`native`) for everything else,
+- one set of error classes, mapped from every driver.
+
+The first user is leyyo/entity-mono: its `FilterRequest.query` and the pair search go through an
+index, then the store by id (see its `docs/todo.md`, "Search").
+
+Out of scope, for good or for now:
+
+- **Facets, highlights, synonyms, analyzers, ranking rules.** Through `native` (see `todo.md`).
+- **Vectors and hybrid search.** leyyo/vector-mono.
+- **Environment variables.** The application passes the options.
+- **Metrics.** With the infra / OpenTelemetry phase.
+
+## 2. Not providers
+
+Search engines are remote systems (`prv.6.1`): several of a kind, each owning connections. The
+in-process ones (FlexSearch, Fuse.js, the memory engine) take the same shape, like the in-process
+vector stores.
+
+| sql-mono      | search-mono     | Role                                                        |
+| ------------- | --------------- | ----------------------------------------------------------- |
+| `SqlDatabase` | `SearchEngine`  | abstract base of an engine; drivers extend it               |
+| `SqlSetup`    | `SearchSetup`   | the setup chain, ending with `.attach()`                    |
+| `sqls`        | `searches`      | the pool of attached engines, by name (`prv.6.4`)           |
+| `SqlHost`     | `SearchHost`    | joins the lifecycle: opens at bootstrap, closes at shutdown |
+| `@InjectSql`  | `@InjectSearch` | lazy accessor over the pool                                 |
+
+## 3. Packages
+
+| Folder                 | Package                   | Library                          | Runs                |
+| ---------------------- | ------------------------- | -------------------------------- | ------------------- |
+| `workspaces/base`      | `@leyyo/search`           | none; `MemorySearchEngine`       | in process          |
+| `workspaces/elastic`   | `@leyyo/search-elastic`   | `@elastic/elasticsearch`         | server, HTTP        |
+| `workspaces/open`      | `@leyyo/search-open`      | `@opensearch-project/opensearch` | server, HTTP; AWS   |
+| `workspaces/meili`     | `@leyyo/search-meili`     | `meilisearch`                    | server, HTTP; cloud |
+| `workspaces/typesense` | `@leyyo/search-typesense` | `typesense`                      | server, HTTP; cloud |
+| `workspaces/flex`      | `@leyyo/search-flex`      | `flexsearch`                     | in process          |
+| `workspaces/fuse`      | `@leyyo/search-fuse`      | `fuse.js`                        | in process          |
+| `workspaces/algolia`   | `@leyyo/search-algolia`   | `algoliasearch`                  | cloud               |
+
+## 4. The API
+
+```ts
+const catalog = MeiliSearchEngine.create('catalog')
+  .search({ timeoutMs: 5_000 })
+  .meilisearch({ host, apiKey })
+  .attach();
+
+await catalog.ensureIndex('products', {
+  fields: {
+    name: 'text',
+    brand: 'keyword',
+    price: 'number',
+    isActive: 'boolean',
+    createdAt: 'date',
+    tags: { type: 'keyword', isArray: true },
+  },
+});
+await catalog.upsert('products', [{ id: 'p1', name: 'Red shoe', price: 20, tags: ['sale'] }]);
+const { items, total } = await catalog.search('products', {
+  query: 'red sho',
+  where: [{ name: 'tags', op: 'intersects', values: ['sale', 'new'] }],
+  orderBy: [{ name: 'price', direction: 'asc' }],
+  limit: 20,
+  offset: 0,
+});
+```
+
+- **Names.** Engine names are kebab-case; index names snake_case, 3 to 63 characters, so they fit
+  every engine; field names a letter followed by letters, digits or `_`, never `id`.
+- **Ids** are 1 to 200 letters, digits, `-` or `_`: Meilisearch takes no other characters, and an
+  id that every engine takes as it is needs no encoding.
+- **Fields.** `text` (searched by the query), `keyword`, `number`, `boolean`, `date`; `text`,
+  `keyword` and `number` fields may be arrays. `id` is always there, a keyword. Fields a document
+  has that the index does not declare are kept and given back, never searched, filtered or sorted.
+  `null` and `undefined` values are left out.
+- **Dates** are ISO 8601 times outside and epoch milliseconds inside: the base converts both ways,
+  so engines without a date type (Meilisearch, Typesense, Algolia) filter and sort them as numbers
+  and every driver gets the same values. A time with an offset comes back in UTC.
+- **Declared indexes.** The base keeps the fields of every index declared in the process
+  (`ensureIndex`, `define`); a call on an index not declared is a `DeveloperError`. This is what
+  lets it check documents, conditions and sorts against the field types (`pag.2.8`) and convert
+  dates, with no extra call to the engine.
+- **The query** matches a document that has every word of it in its `text` fields, the last word
+  also as a prefix (search as you type). Typo tolerance, stemming and language rules are the
+  engine's own; the memory engine has none. Without a sort, the best matches come first.
+- **Conditions** use the names of the list filters: `eq`, `not-eq`, `in`, `not-in` on keywords;
+  these and `gt`, `gte`, `lt`, `lte`, `between` on numbers and dates; `eq`, `not-eq` on booleans;
+  `includes`, `intersects`, `not-intersects` on arrays; `eq`, `not-eq`, `in`, `not-in` on `id`.
+  They are joined with AND. A document without the field meets the negations in some engines and
+  not in others.
+- **Sorts** take keyword, number and date fields and `id`; `id` is always the last key, so pages
+  are stable. A search without a query and a sort is sorted by `id`.
+- **Pages.** `limit` is 1 to 250 (Typesense's page size), 20 by default; `offset + limit` is at
+  most 1000 (the default window of Meilisearch and Algolia). Deeper reads go through `native`.
+- **Writes** wait until the engine shows them to searches (Meilisearch and Algolia tasks,
+  Elasticsearch's refresh), so a read after a write sees it.
+
+## 5. Errors
+
+| Class                       | Base                      | When                                                        |
+| --------------------------- | ------------------------- | ----------------------------------------------------------- |
+| `SearchUnavailableError`    | `ServiceUnavailableError` | not reachable, connection lost, timeout, not open, 5xx      |
+| `SearchAuthenticationError` | `ServiceUnavailableError` | credentials refused (401, 403)                              |
+| `SearchQuotaError`          | `TooManyRequestsError`    | a rate limit or quota (429)                                 |
+| `SearchQueryError`          | `BaseError`               | an index the engine does not have, a field it cannot change |
+| `SearchEngineError`         | `BaseError`               | anything else                                               |
+
+Mistakes of the code (a wrong name, a document or a condition that does not fit the index, an
+index not declared, a page outside the window) are `DeveloperError`s with keys `leyyo.search.*`,
+thrown before the engine is called.
+
+## 6. The suite
+
+`searchSuite(file, { attach, settleMs?, gaps? })` of `@leyyo/search/testing` runs on the memory
+engine and on every driver: indexes (made, again, dropped, a field added), documents (written,
+read in the order of the ids, replaced, deleted, undeclared fields kept), searches (every
+document, pages, words, every word, prefixes, nothing, a query with a sort and with a filter),
+every operator on every type, sorts on several keys, errors and the connection. A driver passes
+the tests it cannot pass in `gaps`, with the reason.
+
+## 7. Drivers
+
+Each driver's README has its mapping. What differs between them:
+
+| Driver    | Text matching                                                                | Notes                                                                                                                                                                                            |
+| --------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| memory    | every word as the start of a word; no typos                                  | the reference of the suite                                                                                                                                                                       |
+| elastic   | `multi_match` per word (`cross_fields`, the last `bool_prefix`), AND         | `dynamic: false`; writes with `refresh: 'wait_for'` (up to the refresh interval each); one existence check per upsert, so a write never makes an index                                           |
+| open      | as elastic                                                                   | the same code on OpenSearch 3's client; indexes keep the default of one replica (yellow on a single node); AWS through the client's SigV4 signer                                                 |
+| meili     | Meilisearch's, `matchingStrategy: 'all'`; typo tolerance                     | `sort` first among the ranking rules; the total capped by `maxTotalHits` (1000); one existence check per upsert                                                                                  |
+| typesense | `drop_tokens_threshold: 0`, `prefix: true`; typo tolerance                   | a sortable copy of the id in `_id`; at most 3 sort keys with `id` (more is `SearchQueryError`); a slow server needs a longer `connectionTimeoutSeconds`                                          |
+| flex      | FlexSearch, `tokenize: 'forward'`: every word as a prefix, AND; no typos     | in process; filters, sorts and pages with `searchMatcher`                                                                                                                                        |
+| fuse      | Fuse.js token search, every word, `threshold: 0.2`: fuzzy, also inside words | in process; `threshold: 0` for exact words and their parts                                                                                                                                       |
+| algolia   | `queryType: 'prefixLast'`, `removeWordsIfNoResults: 'none'`                  | not run against an account yet; a search with a sort (every one without a query) sorts the first 1000 matches in process; a write makes a missing index; the key needs the right to list indexes |
+
+A document without the field meets the negations (`not-eq`, `not-in`, `not-intersects`) in every
+driver written so far.
+
+## 8. Decisions
+
+1. **Not providers** (`prv.6.1`), like the other remote systems; the pool is `searches`.
+2. **The shape of the list filters** (`pag.2.5`), so an entity's `FilterRequest` goes through as
+   it is: `query`, `where` with `name` / `op` / `values`, `orderBy` with `name` / `direction`.
+3. **Indexes are declared in the process**, and the base keeps their fields; `define` for a process
+   that only reads.
+4. **Dates as epoch milliseconds in every engine**, converted by the base.
+5. **Ids restricted** to what every engine takes as it is.
+6. **Writes wait** for the engine, so reads see them; an option to skip it is in `todo.md`.
+7. **Every word must match**, the last as a prefix, in every driver.
+8. **A window of 1000** for `offset + limit` and a page of at most 250.
+9. **A subset of the list operators** that every engine can run; the rest is in `todo.md`.
+10. **The package names of `workspaces.md`** (`search-open` for OpenSearch, `search-meili`,
+    `search-flex`, `search-fuse`), each driver class `<Tech>SearchEngine`.

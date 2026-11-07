@@ -1,0 +1,480 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { DeveloperError } from '@leyyo/core';
+import {
+  SearchQueryError,
+  SearchUnavailableError,
+  type SearchCondition,
+  type SearchDocument,
+  type SearchEngine,
+  type SearchIndexSpec,
+  type SearchRequest,
+} from '@leyyo/search';
+
+/** What the suite runs on. */
+export interface SearchSuiteTarget {
+  /** Creates an attached, unopened engine; the name is unique per call. */
+  readonly attach: (name: string) => SearchEngine;
+  /**
+   * How long a written document may take to show in reads and searches, for engines that index in
+   * the background; the suite retries its checks until then. 0 by default.
+   */
+  readonly settleMs?: number;
+  /**
+   * Tests the target cannot pass, by their id within the file (`'5.2'` for `[2.5.2]`), with the
+   * reason. They are skipped.
+   */
+  readonly gaps?: Readonly<Record<string, string>>;
+}
+
+const SPEC: SearchIndexSpec = {
+  fields: {
+    title: 'text',
+    lang: 'keyword',
+    year: 'number',
+    isDraft: 'boolean',
+    publishedAt: 'date',
+    tags: { type: 'keyword', isArray: true },
+  },
+};
+
+/** The documents of the suite, by id. */
+const DOCUMENTS: readonly SearchDocument[] = [
+  {
+    id: 'a',
+    title: 'Quiet harbor lighthouse',
+    lang: 'en',
+    year: 2020,
+    isDraft: false,
+    publishedAt: '2020-03-01T10:00:00.000Z',
+    tags: ['sea', 'light'],
+  },
+  {
+    id: 'b',
+    title: 'Mountain cabin in winter',
+    lang: 'tr',
+    year: 2021,
+    isDraft: true,
+    publishedAt: '2021-06-15T08:30:00.000Z',
+    tags: ['snow'],
+  },
+  {
+    id: 'c',
+    title: 'Harbor market at dawn',
+    lang: 'en',
+    year: 2022,
+    isDraft: true,
+    publishedAt: '2022-01-20T12:00:00.000Z',
+    tags: ['sea', 'food'],
+  },
+  {
+    id: 'd',
+    title: 'Desert caravan under stars',
+    lang: 'de',
+    year: 2023,
+    isDraft: false,
+    publishedAt: '2023-09-05T18:45:00.000Z',
+    tags: ['sand', 'light'],
+  },
+  {
+    id: 'e',
+    title: 'Forest river canoe trip',
+    lang: 'fr',
+    year: 2019,
+    isDraft: false,
+    publishedAt: '2019-11-11T07:00:00.000Z',
+    tags: ['river'],
+  },
+];
+
+/** How long a test or a hook of the suite may take; remote engines make indexes slowly. */
+const TIMEOUT_MS = 120_000;
+
+/**
+ * The behaviour every search driver must have: `searchSuite(2, { attach })`. The suite opens the
+ * engine, works on indexes of its own, drops them and closes the engine at the end.
+ */
+export function searchSuite(file: number, target: SearchSuiteTarget): void {
+  const n = String(file);
+  const suffix = `${String(process.pid)}_${String(Date.now())}`;
+  const index = `leyyo_suite_${suffix}`;
+  const others = [`${index}_x`, `${index}_a`, `${index}_m`];
+  let engine: SearchEngine;
+
+  /** `it` with the timeout of a remote engine, skipped for a gap of the target. */
+  const test =
+    (id: string) =>
+    (title: string, run: () => Promise<void>): void => {
+      (target.gaps?.[id] === undefined ? it : it.skip)(title, run, TIMEOUT_MS);
+    };
+
+  /** Runs a check until it passes or `settleMs` is over. */
+  const settled = async <T>(check: () => Promise<T>): Promise<T> => {
+    const until = Date.now() + (target.settleMs ?? 0);
+    for (;;) {
+      try {
+        return await check();
+      } catch (e) {
+        if (Date.now() >= until) {
+          throw e;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+    }
+  };
+
+  /** The ids a search finds, in order. */
+  const idsOf = async (request: SearchRequest): Promise<string[]> =>
+    (await engine.search(index, request)).items.map((d) => d.id);
+
+  /** The ids a search with conditions finds, in the order of the ids. */
+  const where = (...conditions: SearchCondition[]): Promise<string[]> =>
+    idsOf({ where: conditions });
+
+  beforeAll(async () => {
+    engine = target.attach(`suite-${suffix.replace('_', '-')}`);
+    await engine.connect();
+    await engine.ensureIndex(index, SPEC);
+  }, TIMEOUT_MS);
+
+  afterAll(async () => {
+    if (engine.isConnected) {
+      for (const name of [index, ...others]) {
+        await engine.dropIndex(name);
+      }
+      await engine.close();
+    }
+  }, TIMEOUT_MS);
+
+  describe(`[${n}.1] indexes`, () => {
+    test('1.1')(`[${n}.1.1] makes an index, and again does nothing`, async () => {
+      expect(await engine.hasIndex(index)).toBe(true);
+      await engine.ensureIndex(index, SPEC);
+      expect(await engine.hasIndex(index)).toBe(true);
+    });
+
+    test('1.2')(`[${n}.1.2] an unknown index does not exist`, async () => {
+      expect(await engine.hasIndex(`${index}_missing`)).toBe(false);
+    });
+
+    test('1.3')(`[${n}.1.3] drops an index, and a missing one quietly`, async () => {
+      const [dropped = ''] = others;
+      await engine.ensureIndex(dropped, { fields: { title: 'text' } });
+      expect(await engine.hasIndex(dropped)).toBe(true);
+      await engine.dropIndex(dropped);
+      expect(await engine.hasIndex(dropped)).toBe(false);
+      await engine.dropIndex(dropped);
+    });
+
+    test('1.4')(`[${n}.1.4] adds a field to an existing index`, async () => {
+      const altered = others[1] ?? '';
+      await engine.ensureIndex(altered, { fields: { title: 'text' } });
+      await engine.ensureIndex(altered, { fields: { title: 'text', views: 'number' } });
+      await engine.upsert(altered, [
+        { id: 'p', title: 'popular', views: 7 },
+        { id: 'q', title: 'quiet', views: 2 },
+      ]);
+      await settled(async () => {
+        const found = await engine.search(altered, {
+          where: [{ name: 'views', op: 'gte', values: [5] }],
+        });
+        expect(found.items.map((d) => d.id)).toEqual(['p']);
+      });
+    });
+  });
+
+  describe(`[${n}.2] documents`, () => {
+    test('2.1')(`[${n}.2.1] writes documents and counts them`, async () => {
+      await engine.upsert(index, DOCUMENTS);
+      await settled(async () => {
+        expect(await engine.count(index)).toBe(5);
+      });
+    });
+
+    test('2.2')(
+      `[${n}.2.2] gets documents in the order of the ids, skipping unknown ones`,
+      async () => {
+        const found = await settled(async () => {
+          const documents = await engine.get(index, ['c', 'missing', 'a']);
+          expect(documents).toHaveLength(2);
+          return documents;
+        });
+        expect(found).toEqual([DOCUMENTS[2], DOCUMENTS[0]]);
+      },
+    );
+
+    test('2.3')(`[${n}.2.3] an upsert of a known id replaces all its fields`, async () => {
+      await engine.upsert(index, [{ id: 'x', title: 'temporary page', lang: 'it', year: 2000 }]);
+      await engine.upsert(index, [{ id: 'x', title: 'temporary page', lang: 'es' }]);
+      await settled(async () => {
+        expect(await engine.get(index, ['x'])).toEqual([
+          { id: 'x', title: 'temporary page', lang: 'es' },
+        ]);
+      });
+    });
+
+    test('2.4')(`[${n}.2.4] deletes documents, skipping unknown ids`, async () => {
+      await engine.delete(index, ['x', 'missing']);
+      await settled(async () => {
+        expect(await engine.get(index, ['x'])).toEqual([]);
+        expect(await engine.count(index)).toBe(5);
+      });
+    });
+
+    test('2.5')(
+      `[${n}.2.5] keeps undeclared fields and leaves out fields without a value`,
+      async () => {
+        await engine.upsert(index, [
+          { id: 'y', title: 'extra things', note: 'kept', rank: 3, lang: null, year: undefined },
+        ]);
+        await settled(async () => {
+          expect(await engine.get(index, ['y'])).toEqual([
+            { id: 'y', title: 'extra things', note: 'kept', rank: 3 },
+          ]);
+        });
+        await engine.delete(index, ['y']);
+        await settled(async () => {
+          expect(await engine.count(index)).toBe(5);
+        });
+      },
+    );
+  });
+
+  describe(`[${n}.3] search`, () => {
+    test('3.1')(`[${n}.3.1] without a query finds every document, by id`, async () => {
+      const result = await engine.search(index);
+      expect(result.items.map((d) => d.id)).toEqual(['a', 'b', 'c', 'd', 'e']);
+      expect(result.total).toBe(5);
+      expect(result.items[3]).toEqual(DOCUMENTS[3]);
+    });
+
+    test('3.2')(`[${n}.3.2] gives a page of the limit from the offset`, async () => {
+      const result = await engine.search(index, { limit: 2, offset: 2 });
+      expect(result.items.map((d) => d.id)).toEqual(['c', 'd']);
+      expect(result.total).toBe(5);
+      expect(await idsOf({ limit: 2, offset: 4 })).toEqual(['e']);
+    });
+
+    test('3.3')(`[${n}.3.3] finds the documents with a word of the query`, async () => {
+      const result = await engine.search(index, { query: 'harbor' });
+      expect(result.items.map((d) => d.id).sort()).toEqual(['a', 'c']);
+      expect(result.total).toBe(2);
+    });
+
+    test('3.4')(`[${n}.3.4] finds only the documents with every word of the query`, async () => {
+      expect(await idsOf({ query: 'harbor dawn' })).toEqual(['c']);
+      expect(await idsOf({ query: 'mountain winter' })).toEqual(['b']);
+    });
+
+    test('3.5')(`[${n}.3.5] takes the last word of the query as a prefix`, async () => {
+      expect((await idsOf({ query: 'lighth' })).sort()).toEqual(['a']);
+      expect((await idsOf({ query: 'desert carav' })).sort()).toEqual(['d']);
+    });
+
+    test('3.6')(`[${n}.3.6] a query that matches nothing finds nothing`, async () => {
+      const result = await engine.search(index, { query: 'zeppelin' });
+      expect(result.items).toEqual([]);
+      expect(result.total).toBe(0);
+    });
+
+    test('3.7')(`[${n}.3.7] sorts the matches of a query when asked`, async () => {
+      expect(
+        await idsOf({ query: 'harbor', orderBy: [{ name: 'year', direction: 'desc' }] }),
+      ).toEqual(['c', 'a']);
+    });
+
+    test('3.8')(`[${n}.3.8] filters the matches of a query`, async () => {
+      expect(
+        await idsOf({ query: 'harbor', where: [{ name: 'isDraft', op: 'eq', values: [false] }] }),
+      ).toEqual(['a']);
+    });
+  });
+
+  describe(`[${n}.4] filters`, () => {
+    test('4.1')(`[${n}.4.1] on keywords`, async () => {
+      expect(await where({ name: 'lang', op: 'eq', values: ['en'] })).toEqual(['a', 'c']);
+      expect(await where({ name: 'lang', op: 'not-eq', values: ['en'] })).toEqual(['b', 'd', 'e']);
+      expect(await where({ name: 'lang', op: 'in', values: ['tr', 'de'] })).toEqual(['b', 'd']);
+      expect(await where({ name: 'lang', op: 'not-in', values: ['tr', 'de'] })).toEqual([
+        'a',
+        'c',
+        'e',
+      ]);
+    });
+
+    test('4.2')(`[${n}.4.2] on numbers`, async () => {
+      expect(await where({ name: 'year', op: 'eq', values: [2021] })).toEqual(['b']);
+      expect(await where({ name: 'year', op: 'not-eq', values: [2021] })).toEqual([
+        'a',
+        'c',
+        'd',
+        'e',
+      ]);
+      expect(await where({ name: 'year', op: 'gt', values: [2021] })).toEqual(['c', 'd']);
+      expect(await where({ name: 'year', op: 'gte', values: [2021] })).toEqual(['b', 'c', 'd']);
+      expect(await where({ name: 'year', op: 'lt', values: [2021] })).toEqual(['a', 'e']);
+      expect(await where({ name: 'year', op: 'lte', values: [2020] })).toEqual(['a', 'e']);
+      expect(await where({ name: 'year', op: 'between', values: [2020, 2022] })).toEqual([
+        'a',
+        'b',
+        'c',
+      ]);
+      expect(await where({ name: 'year', op: 'in', values: [2019, 2023] })).toEqual(['d', 'e']);
+      expect(await where({ name: 'year', op: 'not-in', values: [2019, 2023] })).toEqual([
+        'a',
+        'b',
+        'c',
+      ]);
+    });
+
+    test('4.3')(`[${n}.4.3] on booleans`, async () => {
+      expect(await where({ name: 'isDraft', op: 'eq', values: [true] })).toEqual(['b', 'c']);
+      expect(await where({ name: 'isDraft', op: 'not-eq', values: [true] })).toEqual([
+        'a',
+        'd',
+        'e',
+      ]);
+    });
+
+    test('4.4')(`[${n}.4.4] on dates, with ISO 8601 times`, async () => {
+      expect(
+        await where({ name: 'publishedAt', op: 'gte', values: ['2021-06-15T08:30:00.000Z'] }),
+      ).toEqual(['b', 'c', 'd']);
+      expect(
+        await where({ name: 'publishedAt', op: 'lt', values: ['2020-03-01T10:00:00Z'] }),
+      ).toEqual(['e']);
+      expect(
+        await where({
+          name: 'publishedAt',
+          op: 'between',
+          values: ['2020-01-01T00:00:00+03:00', '2021-12-31T23:59:59Z'],
+        }),
+      ).toEqual(['a', 'b']);
+      expect(
+        await where({ name: 'publishedAt', op: 'eq', values: ['2022-01-20T15:00:00+03:00'] }),
+      ).toEqual(['c']);
+    });
+
+    test('4.5')(`[${n}.4.5] on arrays`, async () => {
+      expect(await where({ name: 'tags', op: 'includes', values: ['sea', 'light'] })).toEqual([
+        'a',
+      ]);
+      expect(await where({ name: 'tags', op: 'intersects', values: ['light', 'snow'] })).toEqual([
+        'a',
+        'b',
+        'd',
+      ]);
+      expect(await where({ name: 'tags', op: 'not-intersects', values: ['sea', 'sand'] })).toEqual([
+        'b',
+        'e',
+      ]);
+    });
+
+    test('4.6')(`[${n}.4.6] on ids, and joins conditions with AND`, async () => {
+      expect(await where({ name: 'id', op: 'in', values: ['e', 'b'] })).toEqual(['b', 'e']);
+      expect(await where({ name: 'id', op: 'not-eq', values: ['a'] })).toEqual([
+        'b',
+        'c',
+        'd',
+        'e',
+      ]);
+      expect(
+        await where(
+          { name: 'isDraft', op: 'eq', values: [false] },
+          { name: 'year', op: 'gt', values: [2019] },
+          { name: 'tags', op: 'intersects', values: ['light'] },
+        ),
+      ).toEqual(['a', 'd']);
+    });
+  });
+
+  describe(`[${n}.5] sort`, () => {
+    test('5.1')(`[${n}.5.1] by a number, and by a date`, async () => {
+      expect(await idsOf({ orderBy: [{ name: 'year', direction: 'desc' }] })).toEqual([
+        'd',
+        'c',
+        'b',
+        'a',
+        'e',
+      ]);
+      expect(await idsOf({ orderBy: [{ name: 'publishedAt', direction: 'asc' }] })).toEqual([
+        'e',
+        'a',
+        'b',
+        'c',
+        'd',
+      ]);
+    });
+
+    test('5.2')(`[${n}.5.2] by several keys`, async () => {
+      expect(
+        await idsOf({
+          orderBy: [
+            { name: 'lang', direction: 'asc' },
+            { name: 'year', direction: 'desc' },
+          ],
+        }),
+      ).toEqual(['d', 'c', 'a', 'e', 'b']);
+    });
+
+    test('5.3')(`[${n}.5.3] by id, and by id after equal keys`, async () => {
+      expect(await idsOf({ orderBy: [{ name: 'id', direction: 'desc' }] })).toEqual([
+        'e',
+        'd',
+        'c',
+        'b',
+        'a',
+      ]);
+      expect(await idsOf({ orderBy: [{ name: 'lang', direction: 'desc' }], limit: 4 })).toEqual([
+        'b',
+        'e',
+        'a',
+        'c',
+      ]);
+    });
+  });
+
+  describe(`[${n}.6] errors`, () => {
+    test('6.1')(
+      `[${n}.6.1] an index declared but not made in the engine is SearchQueryError`,
+      async () => {
+        const missing = others[2] ?? '';
+        engine.define(missing, SPEC);
+        await expect(engine.search(missing, { query: 'harbor' })).rejects.toThrow(SearchQueryError);
+        await expect(engine.count(missing)).rejects.toThrow(SearchQueryError);
+      },
+    );
+
+    test('6.2')(`[${n}.6.2] the error names the engine and the operation`, async () => {
+      const missing = others[2] ?? '';
+      engine.define(missing, SPEC);
+      const error = await engine.search(missing).then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+      expect(error).toBeInstanceOf(SearchQueryError);
+      expect((error as SearchQueryError).params).toMatchObject({
+        engine: engine.name,
+        op: 'search',
+      });
+    });
+  });
+
+  describe(`[${n}.7] connection`, () => {
+    test('7.1')(`[${n}.7.1] gives the native client while open, and answers ping`, async () => {
+      expect(engine.isConnected).toBe(true);
+      expect(engine.native).toBeDefined();
+      await engine.ping();
+    });
+
+    test('7.2')(`[${n}.7.2] a closed engine runs nothing and has no native client`, async () => {
+      const other = target.attach(`suite-${suffix.replace('_', '-')}-closed`);
+      await other.connect();
+      await other.close();
+      expect(other.isConnected).toBe(false);
+      other.define(index, SPEC);
+      await expect(other.search(index)).rejects.toThrow(SearchUnavailableError);
+      await expect(other.ping()).rejects.toThrow(SearchUnavailableError);
+      expect(() => other.native).toThrow(DeveloperError);
+    });
+  });
+}

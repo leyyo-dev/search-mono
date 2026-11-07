@@ -1,0 +1,756 @@
+import { BaseError, DeveloperError } from '@leyyo/core';
+import {
+  SearchAuthenticationError,
+  SearchEngineError,
+  SearchQueryError,
+  SearchQuotaError,
+  SearchUnavailableError,
+  type SearchErrorClass,
+} from './errors.ts';
+import { searchMetrics } from './metrics.ts';
+import { SearchDirectionItems, type SearchDirection } from './search-direction.ts';
+import { SearchFieldTypeItems, type SearchFieldType } from './search-field-type.ts';
+import { SearchFilterOpItems, type SearchFilterOp } from './search-filter-op.ts';
+
+/** A single value of a field. */
+export type SearchScalar = string | number | boolean;
+
+/** The value of a field: a single value, or an array of texts or numbers. */
+export type SearchValue = SearchScalar | readonly string[] | readonly number[];
+
+/**
+ * A document of an index: its id and its fields, flat. A field of the value `null` or `undefined`
+ * is left out. Fields the index does not declare are kept and given back, never searched,
+ * filtered or sorted.
+ */
+export interface SearchDocument {
+  /** The id, unique in the index: 1 to 200 letters, digits, `-` or `_`. */
+  readonly id: string;
+  /** The fields. */
+  readonly [field: string]: SearchValue | null | undefined;
+}
+
+/** A field of an index: its type, and whether it holds an array. */
+export interface SearchFieldSpec {
+  /** The type of the field (of its items, for an array). */
+  readonly type: SearchFieldType;
+  /** Whether the field holds an array; only `text`, `keyword` and `number` fields may. */
+  readonly isArray?: boolean;
+}
+
+/** How an index is made: its fields, by name. `id` is always there and never declared. */
+export interface SearchIndexSpec {
+  /** The fields, as a type (`title: 'text'`) or a spec (`tags: { type: 'keyword', isArray: true }`). */
+  readonly fields: Readonly<Record<string, SearchFieldType | SearchFieldSpec>>;
+}
+
+/** A field as drivers receive it. */
+export interface SearchField {
+  /** The type of the field (of its items, for an array). */
+  readonly type: SearchFieldType;
+  /** Whether the field holds an array. */
+  readonly isArray: boolean;
+}
+
+/** An index spec as drivers receive it: every field as a spec, `id` not among them. */
+export interface SearchIndexShape {
+  /** The declared fields, by name. */
+  readonly fields: Readonly<Record<string, SearchField>>;
+}
+
+/**
+ * One condition of a search: `{ name: 'lang', op: 'in', values: ['en', 'tr'] }`. The name is a
+ * declared field other than a `text` one, or `id`; a `date` field takes ISO 8601 times. A
+ * document without the field matches the negations in some engines and not in others.
+ */
+export interface SearchCondition {
+  /** The field. */
+  readonly name: string;
+  /** The operator; it must fit the type of the field. */
+  readonly op: SearchFilterOp;
+  /** The values: one for `eq` to `lte`, two for `between`, one or more for the others. */
+  readonly values: readonly SearchScalar[];
+}
+
+/** One key of a sort. */
+export interface SearchOrder {
+  /** A declared `keyword`, `number` or `date` field that is not an array, or `id`. */
+  readonly name: string;
+  /** The direction. */
+  readonly direction: SearchDirection;
+}
+
+/** What `search` looks for, in the shape of the leyyo list filters (`pag`). */
+export interface SearchRequest {
+  /** The free text, searched in the `text` fields; every document when empty. */
+  readonly query?: string;
+  /** The conditions, joined with AND. */
+  readonly where?: readonly SearchCondition[];
+  /**
+   * The sort. Without one, a search with a query gives the best matches first, one without a
+   * query sorts by `id`.
+   */
+  readonly orderBy?: readonly SearchOrder[];
+  /** How many documents at most; 1 to 250, 20 when not given. */
+  readonly limit?: number;
+  /** How many documents to skip; `offset + limit` is at most 1000. */
+  readonly offset?: number;
+}
+
+/** What `search` found. */
+export interface SearchResult {
+  /** The documents of the page, in order. */
+  readonly items: SearchDocument[];
+  /**
+   * The number of every document that matches. Engines may estimate it for large results
+   * (Meilisearch) or stop counting at a limit.
+   */
+  readonly total: number;
+}
+
+/** A condition as drivers receive it: the type of its field, dates as epoch milliseconds. */
+export interface SearchClause {
+  /** The field, or `id`. */
+  readonly name: string;
+  /** The operator. */
+  readonly op: SearchFilterOp;
+  /** The values, dates as epoch milliseconds. */
+  readonly values: readonly SearchScalar[];
+  /** The type of the field; `keyword` for `id`. */
+  readonly type: SearchFieldType;
+  /** Whether the field holds an array. */
+  readonly isArray: boolean;
+}
+
+/** A search as drivers receive it: the defaults filled in, dates as epoch milliseconds. */
+export interface SearchQuery {
+  /** The free text, trimmed; `''` for none. */
+  readonly query: string;
+  /** The conditions, joined with AND; empty for none. */
+  readonly where: readonly SearchClause[];
+  /**
+   * The sort; `id` is its last key. Empty only for a search with a query and no sort given: the
+   * engine's relevance.
+   */
+  readonly orderBy: readonly SearchOrder[];
+  /** How many documents at most. */
+  readonly limit: number;
+  /** How many documents to skip. */
+  readonly offset: number;
+  /** The index. */
+  readonly shape: SearchIndexShape;
+}
+
+/** What a driver found: the page and the total, dates as epoch milliseconds. */
+export interface SearchPage {
+  /** The documents of the page, in order. */
+  readonly items: SearchDocument[];
+  /** The number of every document that matches. */
+  readonly total: number;
+}
+
+const NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
+const INDEX = /^[a-z][a-z0-9_]{2,62}$/;
+const FIELD = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+const ID = /^[A-Za-z0-9_-]{1,200}$/;
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/;
+const DEFAULT_LIMIT = 20;
+const MAX_LIMIT = 250;
+const MAX_WINDOW = 1000;
+
+/** The operators of a single value, by the type of the field. */
+const SINGLE_OPS: Readonly<Record<SearchFieldType, readonly SearchFilterOp[]>> = {
+  text: [],
+  keyword: ['eq', 'not-eq', 'in', 'not-in'],
+  number: ['eq', 'not-eq', 'gt', 'gte', 'lt', 'lte', 'between', 'in', 'not-in'],
+  date: ['eq', 'not-eq', 'gt', 'gte', 'lt', 'lte', 'between', 'in', 'not-in'],
+  boolean: ['eq', 'not-eq'],
+};
+const ARRAY_OPS: readonly SearchFilterOp[] = ['includes', 'intersects', 'not-intersects'];
+const ONE_VALUE: readonly SearchFilterOp[] = ['eq', 'not-eq', 'gt', 'gte', 'lt', 'lte'];
+const ARRAY_TYPES: readonly SearchFieldType[] = ['text', 'keyword', 'number'];
+const SORT_TYPES: readonly SearchFieldType[] = ['keyword', 'number', 'date'];
+const ID_FIELD: SearchField = { type: 'keyword', isArray: false };
+
+/** The error classes of the package; an error of them is never mapped again. */
+const OWN_ERRORS: readonly SearchErrorClass[] = [
+  SearchUnavailableError,
+  SearchAuthenticationError,
+  SearchQuotaError,
+  SearchQueryError,
+  SearchEngineError,
+];
+
+/**
+ * A named connection to a search engine. Drivers extend it; the lifecycle opens it at bootstrap
+ * and closes it at shutdown. An index is used once it is declared in the process, with
+ * `ensureIndex` (which also makes it in the engine) or `define` (which only declares it): the
+ * base checks every document, condition and sort against its fields before the driver sees them,
+ * and keeps dates as epoch milliseconds in the engine and as ISO 8601 times outside.
+ */
+export abstract class SearchEngine<N = unknown> {
+  /** The name of the connection, unique among the search engines of the process. */
+  readonly name: string;
+  /** The driver, e.g. `meili`. */
+  readonly tech: string;
+  private _native: N | undefined;
+  private readonly _timeoutMs: number | undefined;
+  private readonly _shapes = new Map<string, SearchIndexShape>();
+
+  /**
+   * Takes the driver, the name and how long a call may take.
+   * @throws {DeveloperError} `leyyo.search.invalid-name`.
+   */
+  protected constructor(tech: string, name: string | undefined, timeoutMs?: number) {
+    const given = name ?? 'default';
+    if (!NAME.test(given)) {
+      throw new DeveloperError('leyyo.search.invalid-name', 'A search engine name is kebab-case', {
+        name: given,
+      });
+    }
+    this.tech = tech;
+    this.name = given;
+    this._timeoutMs = timeoutMs;
+  }
+
+  /**
+   * The client of the driver's library, for what Leyyo does not offer.
+   * @throws {DeveloperError} `leyyo.search.not-connected` before `connect`.
+   */
+  get native(): N {
+    if (this._native === undefined) {
+      throw new DeveloperError(
+        'leyyo.search.not-connected',
+        'The native client exists once the connection is open',
+        { engine: this.name },
+      );
+    }
+    return this._native;
+  }
+
+  /** Whether the connection is open. */
+  get isConnected(): boolean {
+    return this._native !== undefined;
+  }
+
+  /**
+   * Opens the connection; the lifecycle calls it at bootstrap. Does nothing when it is open.
+   * @throws {SearchUnavailableError} and the other error classes, mapped from the library's error.
+   */
+  async connect(): Promise<void> {
+    if (this._native !== undefined) {
+      return;
+    }
+    try {
+      this._native = await this._withTimeout('connect', () => this.open());
+    } catch (e) {
+      throw this.mapError(e, 'connect');
+    }
+  }
+
+  /**
+   * Closes the connection; the lifecycle calls it at shutdown. Does nothing when it is closed.
+   * @throws {SearchEngineError} and the other error classes, mapped from the library's error.
+   */
+  async close(): Promise<void> {
+    const native = this._native;
+    if (native === undefined) {
+      return;
+    }
+    this._native = undefined;
+    try {
+      await this.shut(native);
+    } catch (e) {
+      throw this.mapError(e, 'close');
+    }
+  }
+
+  /**
+   * The health check of the engine: one cheap call that needs the engine to answer.
+   * @throws {SearchUnavailableError} when the connection is not open, and the other error classes.
+   */
+  async ping(): Promise<void> {
+    await this._call('ping', (n) => this.check(n));
+  }
+
+  /**
+   * Declares an index in the process without calling the engine, for a process that uses an index
+   * another one makes. A second call replaces the fields.
+   * @throws {DeveloperError} `leyyo.search.invalid-index`, `leyyo.search.invalid-spec`.
+   */
+  define(index: string, spec: SearchIndexSpec): void {
+    this._assertIndex(index);
+    this._shapes.set(index, this._shapeOf(index, spec));
+  }
+
+  /**
+   * Declares an index and makes it in the engine; when it exists, its fields are brought to the
+   * spec as far as the engine can (new fields are added; a field of another type fails in most
+   * engines).
+   * @throws {DeveloperError} `leyyo.search.invalid-index`, `leyyo.search.invalid-spec`.
+   * @throws {SearchQueryError} when the engine cannot change the index to the spec.
+   */
+  async ensureIndex(index: string, spec: SearchIndexSpec): Promise<void> {
+    this.define(index, spec);
+    const shape = this._knownShape(index);
+    await this._call('ensure-index', async (n) => {
+      if (await this.existsIndex(n, index)) {
+        await this.updateIndex(n, index, shape);
+      } else {
+        await this.makeIndex(n, index, shape);
+      }
+    });
+  }
+
+  /**
+   * Whether the index exists in the engine.
+   * @throws {DeveloperError} `leyyo.search.invalid-index`.
+   */
+  async hasIndex(index: string): Promise<boolean> {
+    this._assertIndex(index);
+    return this._call('has-index', (n) => this.existsIndex(n, index));
+  }
+
+  /**
+   * Drops the index with its documents; does nothing when it does not exist. It stays declared.
+   * @throws {DeveloperError} `leyyo.search.invalid-index`.
+   */
+  async dropIndex(index: string): Promise<void> {
+    this._assertIndex(index);
+    await this._call('drop-index', async (n) => {
+      if (await this.existsIndex(n, index)) {
+        await this.removeIndex(n, index);
+      }
+    });
+  }
+
+  /**
+   * Writes documents: a new id is added, a known one replaced with all its fields. Nothing for no
+   * documents. The write is visible to searches when the call returns.
+   * @throws {DeveloperError} `leyyo.search.unknown-index`, `leyyo.search.invalid-document`.
+   * @throws {SearchQueryError} when the index does not exist in the engine.
+   */
+  async upsert(index: string, documents: readonly SearchDocument[]): Promise<void> {
+    const shape = this._knownShape(index);
+    const ids = new Set<string>();
+    const stored = documents.map((d) => {
+      const document = this._storedOf(shape, d);
+      if (ids.has(document.id)) {
+        throw new DeveloperError('leyyo.search.invalid-document', 'A document id is given twice', {
+          engine: this.name,
+          index,
+          id: document.id,
+        });
+      }
+      ids.add(document.id);
+      return document;
+    });
+    if (stored.length > 0) {
+      await this._call('upsert', (n) => this.upsertDocuments(n, index, stored, shape));
+    }
+  }
+
+  /**
+   * The documents of the ids, in the order of the ids; an unknown id is left out.
+   * @throws {DeveloperError} `leyyo.search.unknown-index`, `leyyo.search.invalid-id`.
+   * @throws {SearchQueryError} when the index does not exist in the engine.
+   */
+  async get(index: string, ids: readonly string[]): Promise<SearchDocument[]> {
+    const shape = this._knownShape(index);
+    this._assertIds(index, ids);
+    if (ids.length === 0) {
+      return [];
+    }
+    const unique = [...new Set(ids)];
+    const found = await this._call('get', (n) => this.fetchDocuments(n, index, unique, shape));
+    const byId = new Map(found.map((d) => [d.id, d]));
+    return unique.flatMap((i) => {
+      const document = byId.get(i);
+      return document === undefined ? [] : [this._givenOf(shape, document)];
+    });
+  }
+
+  /**
+   * Deletes the documents of the ids; an unknown id is skipped.
+   * @throws {DeveloperError} `leyyo.search.unknown-index`, `leyyo.search.invalid-id`.
+   * @throws {SearchQueryError} when the index does not exist in the engine.
+   */
+  async delete(index: string, ids: readonly string[]): Promise<void> {
+    this._knownShape(index);
+    this._assertIds(index, ids);
+    if (ids.length > 0) {
+      await this._call('delete', (n) => this.deleteDocuments(n, index, [...new Set(ids)]));
+    }
+  }
+
+  /**
+   * The number of documents of the index.
+   * @throws {DeveloperError} `leyyo.search.unknown-index`.
+   * @throws {SearchQueryError} when the index does not exist in the engine.
+   */
+  async count(index: string): Promise<number> {
+    this._knownShape(index);
+    return this._call('count', (n) => this.countDocuments(n, index));
+  }
+
+  /**
+   * Searches the index: the free text in its `text` fields, the conditions, the sort and the page.
+   * @throws {DeveloperError} `leyyo.search.unknown-index`, `leyyo.search.invalid-request`.
+   * @throws {SearchQueryError} when the index does not exist in the engine.
+   */
+  async search(index: string, request: SearchRequest = {}): Promise<SearchResult> {
+    const shape = this._knownShape(index);
+    const query = this._queryOf(index, shape, request);
+    const page = await this._call('search', (n) => this.searchDocuments(n, index, query));
+    return {
+      items: page.items.slice(0, query.limit).map((d) => this._givenOf(shape, d)),
+      total: page.total,
+    };
+  }
+
+  /**
+   * Turns an error of the library into an error class of the package, the original as its cause.
+   * An error of the package and an error of the platform that the driver does not map (a
+   * `DeveloperError`) come back as they are.
+   */
+  mapError(e: unknown, op = 'search'): BaseError {
+    if (OWN_ERRORS.some((c) => e instanceof c)) {
+      return e as BaseError;
+    }
+    const cls = this.errorClassOf(e);
+    if (cls !== undefined) {
+      return cls.from(e, { engine: this.name, op });
+    }
+    return e instanceof BaseError ? e : SearchEngineError.from(e, { engine: this.name, op });
+  }
+
+  /** Creates the client of the library and checks that the engine answers. */
+  protected abstract open(): Promise<N>;
+  /** Closes the client of the library. */
+  protected abstract shut(native: N): Promise<void>;
+  /** One cheap call that needs the engine to answer. */
+  protected abstract check(native: N): Promise<void>;
+  /** Whether the index exists. */
+  protected abstract existsIndex(native: N, index: string): Promise<boolean>;
+  /** Makes an index that does not exist. */
+  protected abstract makeIndex(native: N, index: string, shape: SearchIndexShape): Promise<void>;
+  /** Brings the fields of an existing index to the shape, as far as the engine can. */
+  protected abstract updateIndex(native: N, index: string, shape: SearchIndexShape): Promise<void>;
+  /** Drops an index that exists. */
+  protected abstract removeIndex(native: N, index: string): Promise<void>;
+  /**
+   * Writes documents, visible to searches when it returns; never called with none, never with an
+   * id twice. Dates are epoch milliseconds, fields without a value left out.
+   */
+  protected abstract upsertDocuments(
+    native: N,
+    index: string,
+    documents: readonly SearchDocument[],
+    shape: SearchIndexShape,
+  ): Promise<void>;
+  /** The documents of the ids that exist, in any order; never called with none. */
+  protected abstract fetchDocuments(
+    native: N,
+    index: string,
+    ids: readonly string[],
+    shape: SearchIndexShape,
+  ): Promise<SearchDocument[]>;
+  /** Deletes the documents of the ids; never called with none, never with an id twice. */
+  protected abstract deleteDocuments(
+    native: N,
+    index: string,
+    ids: readonly string[],
+  ): Promise<void>;
+  /** The number of documents of the index. */
+  protected abstract countDocuments(native: N, index: string): Promise<number>;
+  /** The page of a search, in the order of the query, and the total. */
+  protected abstract searchDocuments(
+    native: N,
+    index: string,
+    query: SearchQuery,
+  ): Promise<SearchPage>;
+  /** The error class of a library error; `undefined` for `SearchEngineError`. */
+  protected abstract errorClassOf(e: unknown): SearchErrorClass | undefined;
+
+  /**
+   * Runs a call of the driver on the open client, within the timeout: measures it
+   * (`searchMetrics`) and maps its errors.
+   * @throws {SearchUnavailableError} when the connection is not open or the call timed out.
+   */
+  private async _call<T>(op: string, call: (native: N) => Promise<T>): Promise<T> {
+    const native = this._native;
+    if (native === undefined) {
+      throw new SearchUnavailableError({ engine: this.name, op });
+    }
+    const startedAt = performance.now();
+    try {
+      const value = await this._withTimeout(op, () => call(native));
+      searchMetrics.measured(this.name, op, 'ok', (performance.now() - startedAt) / 1000);
+      return value;
+    } catch (e) {
+      searchMetrics.measured(this.name, op, 'error', (performance.now() - startedAt) / 1000);
+      throw this.mapError(e, op);
+    }
+  }
+
+  /** Runs a call, failing with `SearchUnavailableError` when it takes longer than the timeout. */
+  private async _withTimeout<T>(op: string, call: () => Promise<T>): Promise<T> {
+    if (this._timeoutMs === undefined) {
+      return call();
+    }
+    let timer: NodeJS.Timeout | undefined;
+    const expired = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new SearchUnavailableError({ engine: this.name, op, timeoutMs: this._timeoutMs }));
+      }, this._timeoutMs);
+    });
+    try {
+      return await Promise.race([call(), expired]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** @throws {DeveloperError} `leyyo.search.invalid-index`. */
+  private _assertIndex(index: string): void {
+    if (!INDEX.test(index)) {
+      throw new DeveloperError(
+        'leyyo.search.invalid-index',
+        'An index name is snake_case, 3 to 63 characters',
+        { engine: this.name, index },
+      );
+    }
+  }
+
+  /**
+   * The shape of a declared index.
+   * @throws {DeveloperError} `leyyo.search.invalid-index`, `leyyo.search.unknown-index`.
+   */
+  private _knownShape(index: string): SearchIndexShape {
+    this._assertIndex(index);
+    const shape = this._shapes.get(index);
+    if (shape === undefined) {
+      throw new DeveloperError(
+        'leyyo.search.unknown-index',
+        'The index is not declared in this process; call ensureIndex or define first',
+        { engine: this.name, index },
+      );
+    }
+    return shape;
+  }
+
+  /** @throws {DeveloperError} `leyyo.search.invalid-spec`. */
+  private _shapeOf(index: string, spec: SearchIndexSpec): SearchIndexShape {
+    const invalid = (reason: string): DeveloperError =>
+      new DeveloperError('leyyo.search.invalid-spec', `Invalid index spec: ${reason}`, {
+        engine: this.name,
+        index,
+      });
+    const fields: Record<string, SearchField> = {};
+    for (const [name, given] of Object.entries(spec.fields)) {
+      if (!FIELD.test(name) || name === 'id') {
+        throw invalid(`the field name ${name} is not a letter followed by letters, digits or _`);
+      }
+      const field: SearchField =
+        typeof given === 'string'
+          ? { type: given, isArray: false }
+          : { type: given.type, isArray: given.isArray ?? false };
+      if (!(SearchFieldTypeItems as readonly string[]).includes(field.type)) {
+        throw invalid(`unknown type ${field.type} of the field ${name}`);
+      }
+      if (field.isArray && !ARRAY_TYPES.includes(field.type)) {
+        throw invalid(`a ${field.type} field cannot be an array (${name})`);
+      }
+      fields[name] = field;
+    }
+    return { fields };
+  }
+
+  /**
+   * A document as the engine keeps it: fields without a value left out, dates as epoch
+   * milliseconds.
+   * @throws {DeveloperError} `leyyo.search.invalid-document`.
+   */
+  private _storedOf(shape: SearchIndexShape, document: SearchDocument): SearchDocument {
+    const invalid = (reason: string): DeveloperError =>
+      new DeveloperError('leyyo.search.invalid-document', `Invalid document: ${reason}`, {
+        engine: this.name,
+        id: document.id,
+      });
+    if (typeof document.id !== 'string' || !ID.test(document.id)) {
+      throw invalid('the id is 1 to 200 letters, digits, - or _');
+    }
+    const stored: Record<string, SearchValue> = { id: document.id };
+    for (const [name, value] of Object.entries(document)) {
+      if (name === 'id' || value === null || value === undefined) {
+        continue;
+      }
+      if (!FIELD.test(name)) {
+        throw invalid(`the field name ${name} is not a letter followed by letters, digits or _`);
+      }
+      const field = shape.fields[name];
+      if (field === undefined) {
+        if (!this._isValue(value)) {
+          throw invalid(`the value of ${name} is not a text, a number, a boolean or an array`);
+        }
+        stored[name] = value;
+        continue;
+      }
+      if (field.isArray) {
+        if (!Array.isArray(value) || !value.every((v) => this._fits(field.type, v))) {
+          throw invalid(`${name} is an array of ${field.type} values`);
+        }
+        stored[name] = value;
+      } else if (!this._fits(field.type, value)) {
+        throw invalid(`${name} is a ${field.type} value`);
+      } else {
+        stored[name] = field.type === 'date' ? Date.parse(value as string) : value;
+      }
+    }
+    return stored as SearchDocument;
+  }
+
+  /** A document as callers see it: dates as ISO 8601 times in UTC. */
+  private _givenOf(shape: SearchIndexShape, document: SearchDocument): SearchDocument {
+    const given: Record<string, SearchValue> = {};
+    for (const [name, value] of Object.entries(document)) {
+      if (value === null || value === undefined) {
+        continue;
+      }
+      given[name] =
+        shape.fields[name]?.type === 'date' && typeof value === 'number'
+          ? new Date(value).toISOString()
+          : value;
+    }
+    return given as SearchDocument;
+  }
+
+  /** @throws {DeveloperError} `leyyo.search.invalid-id`. */
+  private _assertIds(index: string, ids: readonly string[]): void {
+    const wrong = ids.find((i) => typeof i !== 'string' || !ID.test(i));
+    if (wrong !== undefined) {
+      throw new DeveloperError(
+        'leyyo.search.invalid-id',
+        'An id is 1 to 200 letters, digits, - or _',
+        { engine: this.name, index, id: wrong },
+      );
+    }
+  }
+
+  /** @throws {DeveloperError} `leyyo.search.invalid-request`. */
+  private _queryOf(index: string, shape: SearchIndexShape, request: SearchRequest): SearchQuery {
+    const invalid = (reason: string): DeveloperError =>
+      new DeveloperError('leyyo.search.invalid-request', `Invalid search: ${reason}`, {
+        engine: this.name,
+        index,
+      });
+    const query = request.query ?? '';
+    if (typeof query !== 'string') {
+      throw invalid('the query is a text');
+    }
+    const limit = request.limit ?? DEFAULT_LIMIT;
+    const offset = request.offset ?? 0;
+    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
+      throw invalid(`the limit is an integer from 1 to ${String(MAX_LIMIT)}`);
+    }
+    if (!Number.isInteger(offset) || offset < 0 || offset + limit > MAX_WINDOW) {
+      throw invalid(
+        `the offset is an integer from 0, offset + limit at most ${String(MAX_WINDOW)}`,
+      );
+    }
+    const where = (request.where ?? []).map((c) => this._clauseOf(shape, c, invalid));
+    const orderBy: SearchOrder[] = [];
+    for (const order of request.orderBy ?? []) {
+      const field = order.name === 'id' ? ID_FIELD : shape.fields[order.name];
+      if (field === undefined || field.isArray || !SORT_TYPES.includes(field.type)) {
+        throw invalid(`${order.name} is not a declared keyword, number or date field to sort by`);
+      }
+      if (!(SearchDirectionItems as readonly string[]).includes(order.direction)) {
+        throw invalid(`unknown direction ${order.direction}`);
+      }
+      if (orderBy.some((o) => o.name === order.name)) {
+        throw invalid(`${order.name} is sorted by twice`);
+      }
+      orderBy.push({ name: order.name, direction: order.direction });
+    }
+    const trimmed = query.trim();
+    if (orderBy.length > 0 || trimmed === '') {
+      if (!orderBy.some((o) => o.name === 'id')) {
+        orderBy.push({ name: 'id', direction: 'asc' });
+      }
+    }
+    return { query: trimmed, where, orderBy, limit, offset, shape };
+  }
+
+  /** A condition as drivers receive it. */
+  private _clauseOf(
+    shape: SearchIndexShape,
+    condition: SearchCondition,
+    invalid: (reason: string) => DeveloperError,
+  ): SearchClause {
+    const { name, op, values } = condition;
+    const field = name === 'id' ? ID_FIELD : shape.fields[name];
+    if (field === undefined) {
+      throw invalid(`${name} is not a declared field`);
+    }
+    if (!(SearchFilterOpItems as readonly string[]).includes(op)) {
+      throw invalid(`unknown operator ${op}`);
+    }
+    const allowed = field.isArray ? ARRAY_OPS : SINGLE_OPS[field.type];
+    if (!allowed.includes(op)) {
+      throw invalid(`${op} does not fit the ${field.type} field ${name}`);
+    }
+    if (!Array.isArray(values)) {
+      throw invalid(`the values of ${name} are an array`);
+    }
+    const count = ONE_VALUE.includes(op) ? 1 : op === 'between' ? 2 : undefined;
+    if (count === undefined ? values.length === 0 : values.length !== count) {
+      throw invalid(`wrong number of values for ${op} on ${name}`);
+    }
+    if (!values.every((v) => this._fits(field.type, v))) {
+      throw invalid(`a value for ${name} is not a ${field.type} value`);
+    }
+    return {
+      name,
+      op,
+      values:
+        field.type === 'date'
+          ? condition.values.map((v) => Date.parse(v as string))
+          : [...condition.values],
+      type: field.type,
+      isArray: field.isArray,
+    };
+  }
+
+  /** Whether a single value fits a field type; a date is an ISO 8601 time. */
+  private _fits(type: SearchFieldType, value: unknown): boolean {
+    switch (type) {
+      case 'text':
+      case 'keyword':
+        return typeof value === 'string';
+      case 'number':
+        return typeof value === 'number' && Number.isFinite(value);
+      case 'boolean':
+        return typeof value === 'boolean';
+      case 'date':
+        return (
+          typeof value === 'string' && ISO_TIME.test(value) && !Number.isNaN(Date.parse(value))
+        );
+    }
+  }
+
+  /** Whether a value of an undeclared field can be kept. */
+  private _isValue(value: unknown): value is SearchValue {
+    if (Array.isArray(value)) {
+      return (
+        value.every((v) => typeof v === 'string') ||
+        value.every((v) => typeof v === 'number' && Number.isFinite(v))
+      );
+    }
+    return (
+      typeof value === 'string' ||
+      typeof value === 'boolean' ||
+      (typeof value === 'number' && Number.isFinite(value))
+    );
+  }
+}

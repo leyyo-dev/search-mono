@@ -1,0 +1,346 @@
+import type { BaseError } from '@leyyo/core';
+import { Client, errors, type ClientOptions, type Types } from '@opensearch-project/opensearch';
+import {
+  SearchAuthenticationError,
+  SearchEngine,
+  SearchQueryError,
+  SearchQuotaError,
+  SearchSetup,
+  SearchUnavailableError,
+  type SearchClause,
+  type SearchDocument,
+  type SearchErrorClass,
+  type SearchFieldType,
+  type SearchIndexShape,
+  type SearchPage,
+  type SearchQuery,
+  type SearchSetupOptions,
+} from '@leyyo/search';
+
+/** Options an OpenSearch setup collects, by setup method. */
+export interface OpenSearchSetupOptions extends SearchSetupOptions {
+  readonly opensearch?: ClientOptions;
+}
+
+/**
+ * The setup of `OpenSearchEngine`: `.search(...)`, `.opensearch({ node, auth })`,
+ * `.attach()`.
+ */
+export class OpenSearchSetup extends SearchSetup<OpenSearchEngine, OpenSearchSetupOptions> {
+  /** The options of OpenSearch's `Client`, passed through; required. */
+  opensearch(options: ClientOptions): this {
+    return this.set('opensearch', options);
+  }
+}
+
+/** A query of OpenSearch's DSL. */
+type Dsl = Types.Common_QueryDsl.QueryContainer;
+
+/** The source field that keeps the id, so it can be sorted on (`_id` cannot). */
+const ID_KEY = 'id';
+
+/** A text chunk of a query worth searching: it has a letter or a digit. */
+const WORDY = /[\p{L}\p{N}]/u;
+
+const PROPERTIES: Readonly<Record<SearchFieldType, Types.Common_Mapping.Property>> = {
+  text: { type: 'text' },
+  keyword: { type: 'keyword' },
+  number: { type: 'double' },
+  boolean: { type: 'boolean' },
+  date: { type: 'date', format: 'epoch_millis' },
+};
+
+/**
+ * An OpenSearch engine: `OpenSearchEngine.create('docs').opensearch({ node }).attach()`.
+ * An index is an OpenSearch index mapped with `dynamic: false`: the declared
+ * fields are mapped, undeclared ones only kept in `_source`. The id is the document's `_id` and
+ * a `keyword` field `id`; dates are `date` fields of epoch milliseconds. Writes wait for the
+ * refresh, so they are visible to searches when they return.
+ */
+export class OpenSearchEngine extends SearchEngine<Client> {
+  private readonly _options: ClientOptions;
+
+  /** The setup of an OpenSearch engine. */
+  static create(name?: string): OpenSearchSetup {
+    return new OpenSearchSetup(name, (o, n) => new OpenSearchEngine(n, o), ['opensearch']);
+  }
+
+  protected constructor(name: string | undefined, options: Readonly<OpenSearchSetupOptions>) {
+    super('open', name, options.search?.timeoutMs);
+    // attach() checks that .opensearch(...) was called.
+    this._options = options.opensearch ?? {};
+  }
+
+  protected async open(): Promise<Client> {
+    const client = new Client(this._options);
+    try {
+      await client.info();
+    } catch (e) {
+      await client.close();
+      throw e;
+    }
+    return client;
+  }
+
+  protected async shut(native: Client): Promise<void> {
+    await native.close();
+  }
+
+  protected async check(native: Client): Promise<void> {
+    await native.info();
+  }
+
+  protected async existsIndex(native: Client, index: string): Promise<boolean> {
+    return (await native.indices.exists({ index })).body;
+  }
+
+  protected async makeIndex(native: Client, index: string, shape: SearchIndexShape): Promise<void> {
+    await native.indices.create({
+      index,
+      body: { mappings: { dynamic: false, properties: this._propertiesOf(shape) } },
+    });
+  }
+
+  protected async updateIndex(
+    native: Client,
+    index: string,
+    shape: SearchIndexShape,
+  ): Promise<void> {
+    await native.indices.putMapping({
+      index,
+      body: { dynamic: false, properties: this._propertiesOf(shape) },
+    });
+  }
+
+  protected async removeIndex(native: Client, index: string): Promise<void> {
+    await native.indices.delete({ index });
+  }
+
+  protected async upsertDocuments(
+    native: Client,
+    index: string,
+    documents: readonly SearchDocument[],
+  ): Promise<void> {
+    // A bulk write would make a missing index with a dynamic mapping.
+    if (!(await native.indices.exists({ index })).body) {
+      throw new SearchQueryError({ engine: this.name, op: 'upsert', index, reason: 'no-index' });
+    }
+    const result = await native.bulk({
+      refresh: 'wait_for',
+      body: documents.flatMap((d) => [{ index: { _index: index, _id: d.id } }, d]),
+    });
+    this._assertItems(result.body, index, 'upsert');
+  }
+
+  protected async fetchDocuments(
+    native: Client,
+    index: string,
+    ids: readonly string[],
+  ): Promise<SearchDocument[]> {
+    const result = await native.mget({ index, body: { ids: [...ids] } });
+    return result.body.docs.flatMap((d) => {
+      if ('error' in d) {
+        throw this._itemError(d.error, 404, index, 'get', d._id);
+      }
+      return d.found && d._source !== undefined ? [d._source as SearchDocument] : [];
+    });
+  }
+
+  protected async deleteDocuments(
+    native: Client,
+    index: string,
+    ids: readonly string[],
+  ): Promise<void> {
+    const result = await native.bulk({
+      refresh: 'wait_for',
+      body: ids.map((i) => ({ delete: { _index: index, _id: i } })),
+    });
+    this._assertItems(result.body, index, 'delete');
+  }
+
+  protected async countDocuments(native: Client, index: string): Promise<number> {
+    return (await native.count({ index })).body.count;
+  }
+
+  protected async searchDocuments(
+    native: Client,
+    index: string,
+    query: SearchQuery,
+  ): Promise<SearchPage> {
+    const result = await native.search({
+      index,
+      body: {
+        query: this._dslOf(query),
+        sort: this._sortOf(query),
+        from: query.offset,
+        size: query.limit,
+        track_total_hits: true,
+      },
+    });
+    const { hits, total } = result.body.hits;
+    return {
+      items: hits.flatMap((h) => (h._source === undefined ? [] : [h._source as SearchDocument])),
+      total: typeof total === 'number' ? total : (total?.value ?? 0),
+    };
+  }
+
+  protected errorClassOf(e: unknown): SearchErrorClass | undefined {
+    if (e instanceof errors.ResponseError) {
+      return this._classOf(e.meta.statusCode ?? 0);
+    }
+    if (
+      e instanceof errors.ConnectionError ||
+      e instanceof errors.NoLivingConnectionsError ||
+      e instanceof errors.TimeoutError
+    ) {
+      return SearchUnavailableError;
+    }
+    return undefined;
+  }
+
+  /** The error class of an HTTP status. */
+  private _classOf(status: number): SearchErrorClass | undefined {
+    if (status === 401 || status === 403) {
+      return SearchAuthenticationError;
+    }
+    if (status === 429) {
+      return SearchQuotaError;
+    }
+    if (status >= 400 && status < 500) {
+      return SearchQueryError;
+    }
+    return status >= 500 ? SearchUnavailableError : undefined;
+  }
+
+  /** The error of a failed item of a bulk or mget call, as an error class of the package. */
+  private _itemError(
+    cause: Types.Common.ErrorCause,
+    status: number,
+    index: string,
+    op: string,
+    id: string | null | undefined,
+  ): BaseError {
+    const cls = this._classOf(status) ?? SearchQueryError;
+    return new cls({ engine: this.name, op, index, id, type: cause.type, reason: cause.reason });
+  }
+
+  /**
+   * Fails with the first failed item of a bulk call.
+   * @throws {SearchQueryError} and the other error classes, by the status of the item.
+   */
+  private _assertItems(result: Types.Core_Bulk.BulkResponse, index: string, op: string): void {
+    if (!result.errors) {
+      return;
+    }
+    for (const item of result.items) {
+      for (const done of Object.values(item)) {
+        if (done.error !== undefined) {
+          throw this._itemError(done.error, done.status, index, op, done._id);
+        }
+      }
+    }
+  }
+
+  /** The mapped fields of a shape, with `id`. */
+  private _propertiesOf(shape: SearchIndexShape): Record<string, Types.Common_Mapping.Property> {
+    const properties: Record<string, Types.Common_Mapping.Property> = {
+      [ID_KEY]: { type: 'keyword' },
+    };
+    for (const [name, field] of Object.entries(shape.fields)) {
+      properties[name] = PROPERTIES[field.type];
+    }
+    return properties;
+  }
+
+  /**
+   * The query of a search: every chunk of the text in some `text` field, the last one as a
+   * prefix, and the clauses as filters.
+   */
+  private _dslOf(query: SearchQuery): Dsl {
+    const filter = query.where.map((c) => this._filterOf(c));
+    const mustNot = query.where.flatMap((c) => this._negationOf(c));
+    const must: Dsl[] = [];
+    if (query.query !== '') {
+      const fields = Object.entries(query.shape.fields)
+        .filter(([, f]) => f.type === 'text')
+        .map(([name]) => name);
+      const chunks = query.query.split(/\s+/).filter((c) => WORDY.test(c));
+      if (fields.length === 0) {
+        must.push({ match_none: {} });
+      }
+      chunks.forEach((chunk, position) => {
+        must.push({
+          multi_match: {
+            query: chunk,
+            fields,
+            type: position === chunks.length - 1 ? 'bool_prefix' : 'cross_fields',
+            operator: 'and',
+          },
+        });
+      });
+    }
+    return {
+      bool: {
+        must,
+        filter: filter.filter((c) => c !== undefined),
+        must_not: mustNot,
+      },
+    };
+  }
+
+  /** The filter of a clause; `undefined` for a negation. */
+  private _filterOf(clause: SearchClause): Dsl | undefined {
+    const { name, op, values } = clause;
+    const [first, second] = values;
+    switch (op) {
+      case 'eq':
+        return { term: { [name]: { value: first ?? '' } } };
+      case 'in':
+      case 'intersects':
+        return { terms: { [name]: [...values] } };
+      case 'includes':
+        return { bool: { filter: values.map((v) => ({ term: { [name]: { value: v } } })) } };
+      case 'gt':
+      case 'gte':
+      case 'lt':
+      case 'lte':
+        // Only numbers and dates (epoch milliseconds) take a range.
+        return { range: { [name]: { [op]: first as number } } };
+      case 'between':
+        return { range: { [name]: { gte: first as number, lte: second as number } } };
+      case 'not-eq':
+      case 'not-in':
+      case 'not-intersects':
+        return undefined;
+    }
+  }
+
+  /** The excluding filter of a negation; none for another clause. */
+  private _negationOf(clause: SearchClause): Dsl[] {
+    const { name, op, values } = clause;
+    switch (op) {
+      case 'not-eq':
+      case 'not-in':
+      case 'not-intersects':
+        return [{ terms: { [name]: [...values] } }];
+      case 'eq':
+      case 'in':
+      case 'intersects':
+      case 'includes':
+      case 'gt':
+      case 'gte':
+      case 'lt':
+      case 'lte':
+      case 'between':
+        return [];
+    }
+  }
+
+  /** The sort of a search; relevance and then the id for none. */
+  private _sortOf(query: SearchQuery): Types.Common.SortCombinations[] {
+    if (query.orderBy.length === 0) {
+      return [{ _score: { order: 'desc' } }, { [ID_KEY]: { order: 'asc' } }];
+    }
+    return query.orderBy.map((o) => ({ [o.name]: { order: o.direction, missing: '_last' } }));
+  }
+}

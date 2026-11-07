@@ -1,0 +1,269 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  SearchAuthenticationError,
+  SearchQueryError,
+  SearchQuotaError,
+  SearchUnavailableError,
+  searches,
+} from '@leyyo/search';
+import { searchSuite } from '@leyyo/search/testing';
+import { AlgoliaSearchEngine, type AlgoliaSearchClientOptions } from '@leyyo/search-algolia';
+
+const appId = process.env['ALGOLIA_APP_ID'];
+const apiKey = process.env['ALGOLIA_API_KEY'];
+
+describe.skipIf(appId === undefined || apiKey === undefined)(
+  '[2] the shared suite on Algolia',
+  () => {
+    searchSuite(2, {
+      attach: (name) =>
+        AlgoliaSearchEngine.create(name)
+          .algolia({ appId: appId ?? '', apiKey: apiKey ?? '' })
+          .attach(),
+    });
+  },
+);
+
+/** A request the fake Algolia received: its method, its path and its body. */
+interface Received {
+  readonly method: string;
+  readonly path: string;
+  readonly body: Record<string, unknown> | undefined;
+}
+
+/** An answer of the fake Algolia: a status and a body. */
+type Answer = readonly [number, unknown];
+
+/**
+ * A requester of the Algolia client that answers in the process: `answer` gives the reply to a
+ * request, every request is kept in `received`.
+ */
+const fake = (
+  answer: (request: Received) => Answer | undefined,
+): { options: Pick<AlgoliaSearchClientOptions, 'requester'>; received: Received[] } => {
+  const received: Received[] = [];
+  return {
+    received,
+    options: {
+      requester: {
+        send: (request) => {
+          const data = typeof request.data === 'string' ? request.data : undefined;
+          const got: Received = {
+            method: request.method,
+            path: new URL(request.url).pathname,
+            body: data === undefined ? undefined : (JSON.parse(data) as Record<string, unknown>),
+          };
+          received.push(got);
+          const [status, body] = answer(got) ?? defaults(got);
+          return Promise.resolve({ status, content: JSON.stringify(body), isTimedOut: false });
+        },
+      },
+    },
+  };
+};
+
+/** The replies of the fake to the calls every test makes. */
+const defaults = ({ method, path }: Received): Answer => {
+  if (path === '/1/indexes') {
+    return [200, { items: [], nbPages: 0 }];
+  }
+  if (/\/task\/\d+$/.test(path)) {
+    return [200, { status: 'published' }];
+  }
+  if (path.endsWith('/settings')) {
+    return method === 'GET'
+      ? [404, { message: 'Index does not exist', status: 404 }]
+      : [200, { taskID: 7, updatedAt: '2026-01-01T00:00:00Z' }];
+  }
+  if (path.endsWith('/batch')) {
+    return [200, { taskID: 8, objectIDs: [] }];
+  }
+  return [404, { message: 'Not found', status: 404 }];
+};
+
+/** An attached engine on a fake Algolia. */
+const attach = (name: string, options: Pick<AlgoliaSearchClientOptions, 'requester'>) =>
+  AlgoliaSearchEngine.create(name)
+    .algolia({ appId: 'TESTAPP', apiKey: 'key', ...options })
+    .attach();
+
+const SPEC = {
+  fields: {
+    title: 'text',
+    lang: 'keyword',
+    year: 'number',
+    isDraft: 'boolean',
+    publishedAt: 'date',
+    tags: { type: 'keyword', isArray: true },
+  },
+} as const;
+
+describe('[3.1] Algolia', () => {
+  afterEach(() => {
+    searches.$testReset();
+  });
+
+  it('[3.1.1] a host that cannot be reached stops connect', async () => {
+    const engine = AlgoliaSearchEngine.create('missing')
+      .algolia({
+        appId: 'TESTAPP',
+        apiKey: 'key',
+        hosts: [{ url: '127.0.0.1', port: 1, protocol: 'http', accept: 'readWrite' }],
+        timeouts: { connect: 1000, read: 1000, write: 1000 },
+      })
+      .attach();
+    await expect(engine.connect()).rejects.toThrow(SearchUnavailableError);
+    expect(engine.isConnected).toBe(false);
+  });
+
+  it('[3.1.2] refused credentials stop connect', async () => {
+    const { options } = fake(() => [403, { message: 'Invalid Application-ID or API key' }]);
+    const engine = attach('refused', options);
+    await expect(engine.connect()).rejects.toThrow(SearchAuthenticationError);
+  });
+
+  it('[3.1.3] makes an index with its settings and waits for the task', async () => {
+    const { options, received } = fake(() => undefined);
+    const engine = attach('settings', options);
+    await engine.connect();
+    await engine.ensureIndex('docs', SPEC);
+    const settings = received.find((r) => r.method === 'PUT' && r.path.endsWith('/settings'));
+    expect(settings?.path).toBe('/1/indexes/docs/settings');
+    expect(settings?.body).toEqual({
+      searchableAttributes: ['title'],
+      attributesForFaceting: [
+        'filterOnly(id)',
+        'filterOnly(lang)',
+        'filterOnly(isDraft)',
+        'filterOnly(tags)',
+      ],
+      queryType: 'prefixLast',
+      removeWordsIfNoResults: 'none',
+      paginationLimitedTo: 1000,
+    });
+    expect(received.at(-1)?.path).toBe('/1/indexes/docs/task/7');
+    await engine.close();
+  });
+
+  it('[3.1.4] writes records with the id as objectID and waits for the task', async () => {
+    const { options, received } = fake(() => undefined);
+    const engine = attach('write', options);
+    await engine.connect();
+    engine.define('docs', SPEC);
+    await engine.upsert('docs', [
+      { id: 'a', title: 'Harbor', publishedAt: '2020-03-01T10:00:00.000Z' },
+    ]);
+    const batch = received.find((r) => r.path === '/1/indexes/docs/batch');
+    expect(batch?.body).toEqual({
+      requests: [
+        {
+          action: 'addObject',
+          body: { id: 'a', title: 'Harbor', publishedAt: 1583056800000, objectID: 'a' },
+        },
+      ],
+    });
+    expect(received.at(-1)?.path).toBe('/1/indexes/docs/task/8');
+    await engine.close();
+  });
+
+  it('[3.1.5] filters in Algolia syntax and pages relevance on the server', async () => {
+    const hit = {
+      objectID: 'a',
+      id: 'a',
+      title: 'Harbor',
+      publishedAt: 1583056800000,
+      _rankingInfo: { nbTypos: 0 },
+    };
+    const { options, received } = fake(({ path }) =>
+      path.endsWith('/query') ? [200, { hits: [hit], nbHits: 41, page: 0 }] : undefined,
+    );
+    const engine = attach('relevance', options);
+    await engine.connect();
+    engine.define('docs', SPEC);
+    const result = await engine.search('docs', {
+      query: 'harbor',
+      where: [
+        { name: 'lang', op: 'in', values: ['en', 'say "hi"'] },
+        { name: 'year', op: 'not-eq', values: [2021] },
+        { name: 'isDraft', op: 'eq', values: [false] },
+        {
+          name: 'publishedAt',
+          op: 'between',
+          values: ['2020-01-01T00:00:00Z', '2021-01-01T00:00:00Z'],
+        },
+        { name: 'tags', op: 'includes', values: ['sea', 'light'] },
+        { name: 'id', op: 'not-in', values: ['x'] },
+      ],
+      limit: 10,
+      offset: 20,
+    });
+    expect(result).toEqual({
+      items: [{ id: 'a', title: 'Harbor', publishedAt: '2020-03-01T10:00:00.000Z' }],
+      total: 41,
+    });
+    const query = received.find((r) => r.path === '/1/indexes/docs/query');
+    expect(query?.body).toMatchObject({
+      query: 'harbor',
+      queryType: 'prefixLast',
+      removeWordsIfNoResults: 'none',
+      offset: 20,
+      length: 10,
+      filters:
+        '(lang:"en" OR lang:"say \\"hi\\"") AND NOT year = 2021 AND isDraft:false AND ' +
+        'publishedAt:1577836800000 TO 1609459200000 AND tags:"sea" AND tags:"light" AND ' +
+        'NOT id:"x"',
+    });
+    await engine.close();
+  });
+
+  it('[3.1.6] sorts the matches of the 1000-hit window in the process', async () => {
+    const hits = [
+      { objectID: 'a', id: 'a', year: 2020 },
+      { objectID: 'b', id: 'b', year: 2022 },
+      { objectID: 'c', id: 'c', year: 2021 },
+    ];
+    const { options, received } = fake(({ path }) =>
+      path.endsWith('/query') ? [200, { hits, nbHits: 3 }] : undefined,
+    );
+    const engine = attach('sorted', options);
+    await engine.connect();
+    engine.define('docs', SPEC);
+    const result = await engine.search('docs', {
+      orderBy: [{ name: 'year', direction: 'desc' }],
+      limit: 2,
+      offset: 1,
+    });
+    expect(result).toEqual({
+      items: [
+        { id: 'c', year: 2021 },
+        { id: 'a', year: 2020 },
+      ],
+      total: 3,
+    });
+    expect(received.find((r) => r.path.endsWith('/query'))?.body).toMatchObject({
+      query: '',
+      page: 0,
+      hitsPerPage: 1000,
+    });
+    await engine.close();
+  });
+
+  it('[3.1.7] maps the statuses of Algolia to the error classes', async () => {
+    const { options } = fake(({ path }) =>
+      path.endsWith('/query') ? [404, { message: 'Index does not exist', status: 404 }] : undefined,
+    );
+    const engine = attach('statuses', options);
+    await engine.connect();
+    engine.define('docs', SPEC);
+    expect(await engine.hasIndex('docs')).toBe(false);
+    await expect(engine.search('docs', { query: 'x' })).rejects.toThrow(SearchQueryError);
+    await expect(engine.count('docs')).rejects.toThrow(SearchQueryError);
+    const status = (code: number): Error =>
+      Object.assign(new Error('failed'), { name: 'ApiError', status: code });
+    expect(engine.mapError(status(401))).toBeInstanceOf(SearchAuthenticationError);
+    expect(engine.mapError(status(429))).toBeInstanceOf(SearchQuotaError);
+    expect(engine.mapError(status(400))).toBeInstanceOf(SearchQueryError);
+    expect(engine.mapError(status(503))).toBeInstanceOf(SearchUnavailableError);
+    await engine.close();
+  });
+});
