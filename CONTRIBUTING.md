@@ -62,7 +62,7 @@ standard TC39 decorators, `@leyyo/core` imported first.
   address is set:
   | Variable                                                | Value                                                                                      |
   | ------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-  | `ELASTIC_URL`                                           | `http://localhost:9200`, security off                                                      |
+  | `ELASTIC_URL`                                           | `http://localhost:9201` (`my-elasticsearch`), security off                                 |
   | `OPENSEARCH_URL`                                        | `http://localhost:9200`, security plugin off                                               |
   | `MEILI_URL`, `MEILI_KEY`                                | `http://localhost:7700` and its master key                                                 |
   | `TYPESENSE_URL`, `TYPESENSE_KEY`                        | `http://localhost:8108` and its API key                                                    |
@@ -74,13 +74,10 @@ standard TC39 decorators, `@leyyo/core` imported first.
   | `MANTICORE_URL`                                         | `http://localhost:9308`                                                                    |
   | `SOLR_URL`                                              | `http://localhost:8983/solr`                                                               |
   | `AZURE_SEARCH_ENDPOINT`, `AZURE_SEARCH_KEY`             | an Azure AI Search service and its admin key                                               |
-- A local run, in throwaway containers:
-  `docker run -d --rm -p 39200:9200 -e discovery.type=single-node -e xpack.security.enabled=false elasticsearch:9.1.5`,
-  `docker run -d --rm -p 39201:9200 -e discovery.type=single-node -e DISABLE_SECURITY_PLUGIN=true opensearchproject/opensearch:3`,
-  `docker run -d --rm -p 37700:7700 -e MEILI_MASTER_KEY=leyyo-master-key-1234 getmeili/meilisearch` and
-  `docker run -d --rm -p 38108:8108 typesense/typesense:29.0 --data-dir /tmp --api-key=leyyo-key`,
-  then
-  `ELASTIC_URL=http://localhost:39200 OPENSEARCH_URL=http://localhost:39201 MEILI_URL=http://localhost:37700 MEILI_KEY=leyyo-master-key-1234 TYPESENSE_URL=http://localhost:38108 TYPESENSE_KEY=leyyo-key npm test`.
+- A local run, on the containers of `~/projects/manage/docker/README.md`, whose Env blocks give
+  the variables: `my-elasticsearch`, `my-opensearch`, `my-meilisearch`, `my-typesense`,
+  `my-couchbase` (Couchbase 8, with the Search service), `my-postgres`, `my-mongo-atlas`,
+  `my-redis`, `my-manticore` and `my-solr`.
 
 ## Before committing
 
