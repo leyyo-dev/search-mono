@@ -1,3 +1,4 @@
+import type { HookSet } from '@leyyo/core';
 import { createHash } from 'node:crypto';
 import {
   SearchAuthenticationError,
@@ -16,6 +17,7 @@ import {
   type SearchScalar,
   type SearchSettings,
   type SearchValue,
+  type SearchHook,
 } from '@leyyo/search';
 import {
   manticoresearch,
@@ -103,7 +105,7 @@ export class SearchManticore extends SearchBase<ManticoreClient, SearchManticore
   static create(name?: string): SearchManticoreSetup {
     return new SearchManticoreSetup(
       name,
-      (settings, n, library) => new SearchManticore(n, settings, library),
+      (settings, n, library, hooks) => new SearchManticore(n, settings, library, hooks),
       SearchManticoreConfig,
     );
   }
@@ -112,8 +114,9 @@ export class SearchManticore extends SearchBase<ManticoreClient, SearchManticore
     name: string,
     settings: SearchSettings<SearchManticoreOptions, SearchManticoreOptions>,
     library: SearchManticoreNative | undefined,
+    hooks: HookSet<SearchHook> | undefined,
   ) {
-    super('manticore', name, settings, library);
+    super('manticore', name, settings, library, hooks);
     this._library = library ?? {};
   }
 

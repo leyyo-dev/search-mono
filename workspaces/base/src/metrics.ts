@@ -1,3 +1,5 @@
+import { testResets } from '@leyyo/core';
+
 /** A counter of `@leyyo/app-infra`, as far as the search base uses it. */
 interface MetricCounter {
   inc(labels: Readonly<Record<string, string>>, value?: number): void;
@@ -74,3 +76,8 @@ class SearchMetricsImpl implements SearchMetrics {
 
 /** The metrics of the search engines of the process. */
 export const searchMetrics: SearchMetrics = new SearchMetricsImpl();
+
+// Back to the start in a test: testResets.$testRun() of @leyyo/core.
+testResets.register('leyyo.search.metrics', () => {
+  searchMetrics.$testReset();
+});

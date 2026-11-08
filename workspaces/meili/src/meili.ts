@@ -1,4 +1,4 @@
-import { logger } from '@leyyo/core';
+import { logger, type HookSet } from '@leyyo/core';
 import {
   Meilisearch,
   MeilisearchApiError,
@@ -26,6 +26,7 @@ import {
   type SearchQuery,
   type SearchScalar,
   type SearchSettings,
+  type SearchHook,
 } from '@leyyo/search';
 import { SearchMeiliConfig, type SearchMeiliOptions } from './config/meili.config.ts';
 
@@ -76,7 +77,7 @@ export class SearchMeili extends SearchBase<Meilisearch, SearchMeiliOptions> {
   static create(name?: string): SearchMeiliSetup {
     return new SearchMeiliSetup(
       name,
-      (settings, n, library) => new SearchMeili(n, settings, library),
+      (settings, n, library, hooks) => new SearchMeili(n, settings, library, hooks),
       SearchMeiliConfig,
     );
   }
@@ -85,8 +86,9 @@ export class SearchMeili extends SearchBase<Meilisearch, SearchMeiliOptions> {
     name: string,
     settings: SearchSettings<SearchMeiliOptions, SearchMeiliOptions>,
     library: SearchMeiliNative | undefined,
+    hooks: HookSet<SearchHook> | undefined,
   ) {
-    super('meili', name, settings, library);
+    super('meili', name, settings, library, hooks);
     this._library = library ?? {};
   }
 

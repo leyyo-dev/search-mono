@@ -1,3 +1,4 @@
+import type { HookSet } from '@leyyo/core';
 import {
   algoliasearch,
   type Algoliasearch,
@@ -20,6 +21,7 @@ import {
   type SearchQuery,
   type SearchScalar,
   type SearchSettings,
+  type SearchHook,
 } from '@leyyo/search';
 import { SearchAlgoliaConfig, type SearchAlgoliaOptions } from './config/algolia.config.ts';
 
@@ -61,7 +63,7 @@ export class SearchAlgolia extends SearchBase<Algoliasearch, SearchAlgoliaOption
   static create(name?: string): SearchAlgoliaSetup {
     return new SearchAlgoliaSetup(
       name,
-      (settings, n, library) => new SearchAlgolia(n, settings, library),
+      (settings, n, library, hooks) => new SearchAlgolia(n, settings, library, hooks),
       SearchAlgoliaConfig,
     );
   }
@@ -70,8 +72,9 @@ export class SearchAlgolia extends SearchBase<Algoliasearch, SearchAlgoliaOption
     name: string,
     settings: SearchSettings<SearchAlgoliaOptions, SearchAlgoliaOptions>,
     library: SearchAlgoliaNative | undefined,
+    hooks: HookSet<SearchHook> | undefined,
   ) {
-    super('algolia', name, settings, library);
+    super('algolia', name, settings, library, hooks);
     this._library = library ?? {};
   }
 

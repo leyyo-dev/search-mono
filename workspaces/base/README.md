@@ -99,6 +99,18 @@ repo's driver (couchbase and mongo: `document`, postgres: `sql`, redis: `cache`)
 attached connection of it (`dsr.5.5`), `sharedWith`, its area and name. `closed` (`SourceClosed`)
 tells how long the connection was open.
 
+A hook is attached at three levels (section 1.1 of `docs/hooks.md` of leyyo/common-mono):
+`sourceHooks.hook(h)` of `@leyyo/core` for every data source of the process, `searches.hook(h)` for
+every search connection, and `.hook(h)` of a setup for that connection only. A connection with
+hooks of its own sends its events only to them and skips the defaults (every data source, the
+area); a default attached with `{ override: true }` takes its events too, and its own hooks are
+skipped then. `.hook(...)` is the one setup method that may be called several times; each call
+adds a hook:
+
+```ts
+SearchMeili.create('products').configure(SearchMeiliConfig).hook(auditHook).attach();
+```
+
 A hook runs after the work and is never awaited by it; a failing hook is logged and dropped, so it
 never fails `connect` or `close`. Nothing is built while no hook is attached. Only the application
 attaches.

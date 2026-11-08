@@ -1,4 +1,6 @@
+import type { HookSet } from '@leyyo/core';
 import { SearchQueryError, type SearchErrorClass } from './errors.ts';
+import type { SearchHook } from './hooks.ts';
 import { searchMatcher } from './matcher.ts';
 import { SearchSetup } from './setup.ts';
 import {
@@ -35,11 +37,19 @@ export class SearchMemorySetup extends SearchSetup<SearchMemory, SearchOptions> 
 export class SearchMemory extends SearchBase<MemorySearchData> {
   /** The setup of a memory engine. */
   static create(name?: string): SearchMemorySetup {
-    return new SearchMemorySetup(name, (settings, n) => new SearchMemory(n, settings), undefined);
+    return new SearchMemorySetup(
+      name,
+      (settings, n, _library, hooks) => new SearchMemory(n, settings, hooks),
+      undefined,
+    );
   }
 
-  protected constructor(name: string, settings: SearchSettings<SearchOptions, SearchOptions>) {
-    super('memory', name, settings);
+  protected constructor(
+    name: string,
+    settings: SearchSettings<SearchOptions, SearchOptions>,
+    hooks: HookSet<SearchHook> | undefined,
+  ) {
+    super('memory', name, settings, undefined, hooks);
   }
 
   protected open(): Promise<MemorySearchData> {

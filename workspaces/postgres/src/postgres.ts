@@ -1,4 +1,4 @@
-import { DeveloperError } from '@leyyo/core';
+import { DeveloperError, type HookSet } from '@leyyo/core';
 import {
   SearchAuthenticationError,
   SearchBase,
@@ -17,6 +17,7 @@ import {
   type SearchQuery,
   type SearchSettings,
   type SearchValue,
+  type SearchHook,
 } from '@leyyo/search';
 import {
   SqlAuthenticationError,
@@ -103,7 +104,7 @@ export class SearchPostgres extends SearchBase<PgPool, SearchPostgresOptions> {
   static create(name?: string): SearchPostgresSetup {
     return new SearchPostgresSetup(
       name,
-      (settings, n, library) => new SearchPostgres(n, settings, library),
+      (settings, n, library, hooks) => new SearchPostgres(n, settings, library, hooks),
       SearchPostgresConfig,
     );
   }
@@ -112,8 +113,9 @@ export class SearchPostgres extends SearchBase<PgPool, SearchPostgresOptions> {
     name: string,
     settings: SearchSettings<SearchPostgresOptions, SearchPostgresOptions>,
     library: SearchPostgresNative | undefined,
+    hooks: HookSet<SearchHook> | undefined,
   ) {
-    super('postgres', name, settings, library);
+    super('postgres', name, settings, library, hooks);
     this._library = library;
   }
 

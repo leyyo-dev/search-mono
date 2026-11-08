@@ -54,10 +54,18 @@ standard TC39 decorators, `@leyyo/core` imported first.
 - The base sends the hooks of `searches.hook(...)` (`docs/hooks.md` of leyyo/common-mono):
   `connect()` calls `sourceHookTool.opened` after a successful open and `close()` calls
   `sourceHookTool.closed`, with the settings and the `.native(...)` the base keeps; drivers, the
-  memory one included, do nothing for them. The hook set is `searchHooks` in `src/hooks.ts`, not
+  memory one included, only forward a connection's own hooks (below). The hook set is `searchHooks` in `src/hooks.ts`, not
   exported; `searches.$testReset()` forgets the hooks too. A driver built on another repo's driver
   gives `shareOf` the root's area (couchbase and mongo: `document`, postgres: `sql`, redis:
   `cache`); it records the shared connection, which `opened` sends as `sharedWith`.
+- A connection's own hooks: `.hook(...)` of `SearchSetup` collects them into a `HookSet` made for the
+  connection, which the factory gets as its fourth argument and the driver passes on to
+  `SearchBase`'s constructor after the library (`undefined` without one), as it passes `.native(...)`.
+  The base gives it as `own` to `sourceHookTool.opened` and `closed`; `searches.hook(...)` takes
+  `HookAddOptions` (`override`). A new driver forwards `hooks` the same way. A connection that
+  a driver built on another repo's driver opens for itself (`$leyyo.build()` of `DocumentCouchbase`,
+  `DocumentMongodb`, `SqlPostgres`, `CacheRedis`) gets none of the engine's own hooks: its events go
+  to the defaults (every data source, the root's area).
 - Every package registers itself with `packageGuard` in `src/guard.ts`, the first import of its
   `index.ts`.
 - Error and literal texts live in `src/assets/i18n/en.json` (the leyyo `txt` rule); a test checks

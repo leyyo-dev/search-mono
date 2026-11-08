@@ -1,5 +1,5 @@
 import MiniSearch, { type Options, type SearchOptions as MiniOptions } from 'minisearch';
-import { logger } from '@leyyo/core';
+import { logger, type HookSet } from '@leyyo/core';
 import {
   SearchBase,
   SearchQueryError,
@@ -11,6 +11,7 @@ import {
   type SearchPage,
   type SearchQuery,
   type SearchSettings,
+  type SearchHook,
 } from '@leyyo/search';
 import {
   SearchMinisearchConfig,
@@ -80,7 +81,7 @@ export class SearchMinisearch extends SearchBase<MiniSearchData, SearchMinisearc
   static create(name?: string): SearchMinisearchSetup {
     return new SearchMinisearchSetup(
       name,
-      (settings, n, library) => new SearchMinisearch(n, settings, library),
+      (settings, n, library, hooks) => new SearchMinisearch(n, settings, library, hooks),
       SearchMinisearchConfig,
     );
   }
@@ -89,8 +90,9 @@ export class SearchMinisearch extends SearchBase<MiniSearchData, SearchMinisearc
     name: string,
     settings: SearchSettings<SearchMinisearchOptions, SearchMinisearchOptions>,
     library: SearchMinisearchNative | undefined,
+    hooks: HookSet<SearchHook> | undefined,
   ) {
-    super('minisearch', name, settings, library);
+    super('minisearch', name, settings, library, hooks);
     this._library = library ?? {};
   }
 

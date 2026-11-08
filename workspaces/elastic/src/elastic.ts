@@ -1,4 +1,4 @@
-import { logger, type BaseError } from '@leyyo/core';
+import { logger, type BaseError, type HookSet } from '@leyyo/core';
 import { Client, errors, type ClientOptions, type estypes } from '@elastic/elasticsearch';
 import {
   SearchAuthenticationError,
@@ -15,6 +15,7 @@ import {
   type SearchPage,
   type SearchQuery,
   type SearchSettings,
+  type SearchHook,
 } from '@leyyo/search';
 import { SearchElasticConfig, type SearchElasticOptions } from './config/elastic.config.ts';
 
@@ -72,7 +73,7 @@ export class SearchElastic extends SearchBase<Client, SearchElasticOptions> {
   static create(name?: string): SearchElasticSetup {
     return new SearchElasticSetup(
       name,
-      (settings, n, library) => new SearchElastic(n, settings, library),
+      (settings, n, library, hooks) => new SearchElastic(n, settings, library, hooks),
       SearchElasticConfig,
     );
   }
@@ -81,8 +82,9 @@ export class SearchElastic extends SearchBase<Client, SearchElasticOptions> {
     name: string,
     settings: SearchSettings<SearchElasticOptions, SearchElasticOptions>,
     library: SearchElasticNative | undefined,
+    hooks: HookSet<SearchHook> | undefined,
   ) {
-    super('elastic', name, settings, library);
+    super('elastic', name, settings, library, hooks);
     this._library = library ?? {};
   }
 

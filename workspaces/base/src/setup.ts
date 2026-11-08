@@ -1,21 +1,29 @@
 import {
   attachGuard,
   DeveloperError,
+  HookSet,
   sourceSettings,
   type ConfigClass,
   type ConfigRef,
+  type HookTransport,
+  type TransportHookOptions,
 } from '@leyyo/core';
 import { SEARCH_DEFAULT_NAME, type SearchBase, type SearchSettings } from './base.ts';
+import type { SearchHook } from './hooks.ts';
 import { searches, type SearchPoolImpl } from './pool.ts';
 
 // The pool with the methods the package uses itself.
 const enginePool = searches as SearchPoolImpl;
 
-/** Creates a search engine from where its settings come from, its name and `.native(...)`. */
+/**
+ * Creates a search engine from where its settings come from, its name, `.native(...)` and its
+ * own hooks (`.hook(...)`), which the driver passes on to `SearchBase`.
+ */
 export type SearchFactory<D extends SearchBase, O extends object, C extends object, L> = (
   settings: SearchSettings<O, C>,
   name: string,
   native: L | undefined,
+  hooks: HookSet<SearchHook> | undefined,
 ) => D;
 
 /**
@@ -33,8 +41,8 @@ export interface SearchSetupLeyyo<D extends SearchBase> {
 }
 
 /**
- * The setup of a search engine: `.configure(...)` (required), `.native(...)` (optional), `.attach()`.
- * Each method is called at most once; a setup is attached once, and one never attached stops the
+ * The setup of a search engine: `.configure(...)` (required), `.native(...)` (optional),
+ * `.hook(...)` (optional), `.attach()`. Each method but `.hook(...)` is called at most once; a setup is attached once, and one never attached stops the
  * start. `L` is the type of the library's own options.
  */
 export class SearchSetup<D extends SearchBase, O extends object, C extends object = O, L = never> {
@@ -43,6 +51,7 @@ export class SearchSetup<D extends SearchBase, O extends object, C extends objec
   private readonly _own: ConfigClass<C> | undefined;
   private _given: { readonly value: O | ConfigRef<C> } | undefined;
   private _native: { readonly value: L } | undefined;
+  private _hooks: HookSet<SearchHook> | undefined;
   private _isUsed = false;
   private _leyyo: SearchSetupLeyyo<D> | undefined;
 
@@ -84,6 +93,23 @@ export class SearchSetup<D extends SearchBase, O extends object, C extends objec
     this._assertOpen();
     this._assertOnce(this._native, 'native');
     this._native = { value: options };
+    return this;
+  }
+
+  /**
+   * Attaches a hook of this connection only (`docs/hooks.md` of leyyo/common-mono, section 1.1):
+   * a `SearchHook`, or a transport whose `send` takes `search.opened` and `search.closed`. The only setup
+   * method that may be called several times; each call adds a hook. A connection with hooks of its
+   * own sends its events only to them, not to the defaults (`sourceHooks.hook` of `@leyyo/core`,
+   * `searches.hook`), unless a default was attached with `override`. Only the application attaches.
+   * @throws {DeveloperError} `leyyo.search.attached`, `leyyo.core.pool.attach-in-construction`,
+   * `leyyo.core.pool.attach-from-package`.
+   */
+  hook(value: SearchHook | HookTransport, options?: TransportHookOptions): this {
+    this._assertOpen();
+    const hooks = this._hooks ?? new HookSet<SearchHook>('search', '@leyyo/search');
+    hooks.add(value, options);
+    this._hooks = hooks;
     return this;
   }
 
@@ -138,7 +164,7 @@ export class SearchSetup<D extends SearchBase, O extends object, C extends objec
       { area: 'search', name: this._name },
       SEARCH_DEFAULT_NAME,
     );
-    return this._create(settings, this._name, this._native?.value);
+    return this._create(settings, this._name, this._native?.value, this._hooks);
   }
 
   private _assertOnce(value: unknown, method: string): void {

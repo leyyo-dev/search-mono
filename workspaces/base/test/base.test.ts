@@ -440,7 +440,11 @@ describe('[3.8] sharing (dsr.5.5)', () => {
   /** A driver built on the fake engine, which shares a matching attached one. */
   class SharingEngine extends FakeEngine {
     static override create(name?: string): FakeSetup {
-      return new FakeSetup(name, (settings, n) => new SharingEngine(n, settings), undefined);
+      return new FakeSetup(
+        name,
+        (settings, n, _library, hooks) => new SharingEngine(n, settings, hooks),
+        undefined,
+      );
     }
 
     pick(own: FakeEngine): FakeEngine | undefined {

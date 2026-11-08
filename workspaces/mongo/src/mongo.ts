@@ -1,4 +1,4 @@
-import { DeveloperError } from '@leyyo/core';
+import { DeveloperError, type HookSet } from '@leyyo/core';
 import { DocumentUnavailableError, documents } from '@leyyo/document';
 import {
   DocumentMongodb,
@@ -24,6 +24,7 @@ import {
   type SearchQuery,
   type SearchSettings,
   type SearchValue,
+  type SearchHook,
 } from '@leyyo/search';
 import { SearchMongoConfig, type SearchMongoOptions } from './config/mongo.config.ts';
 
@@ -103,7 +104,7 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
   static create(name?: string): SearchMongoSetup {
     return new SearchMongoSetup(
       name,
-      (settings, n, library) => new SearchMongo(n, settings, library),
+      (settings, n, library, hooks) => new SearchMongo(n, settings, library, hooks),
       SearchMongoConfig,
     );
   }
@@ -112,8 +113,9 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
     name: string,
     settings: SearchSettings<SearchMongoOptions, SearchMongoOptions>,
     library: SearchMongoNative | undefined,
+    hooks: HookSet<SearchHook> | undefined,
   ) {
-    super('mongo', name, settings, library);
+    super('mongo', name, settings, library, hooks);
     this._library = library;
   }
 

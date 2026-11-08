@@ -1,4 +1,4 @@
-import { BaseError, logger } from '@leyyo/core';
+import { BaseError, logger, type HookSet } from '@leyyo/core';
 import {
   HttpClient,
   HttpClientNetworkError,
@@ -27,6 +27,7 @@ import {
   type SearchQuery,
   type SearchScalar,
   type SearchSettings,
+  type SearchHook,
 } from '@leyyo/search';
 import { SearchSolrConfig, type SearchSolrOptions } from './config/solr.config.ts';
 
@@ -104,7 +105,7 @@ export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
   static create(name?: string): SearchSolrSetup {
     return new SearchSolrSetup(
       name,
-      (settings, n, library) => new SearchSolr(n, settings, library),
+      (settings, n, library, hooks) => new SearchSolr(n, settings, library, hooks),
       SearchSolrConfig,
     );
   }
@@ -113,8 +114,9 @@ export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
     name: string,
     settings: SearchSettings<SearchSolrOptions, SearchSolrOptions>,
     library: SearchSolrNative | undefined,
+    hooks: HookSet<SearchHook> | undefined,
   ) {
-    super('solr', name, settings, library);
+    super('solr', name, settings, library, hooks);
     this._library = library ?? {};
   }
 

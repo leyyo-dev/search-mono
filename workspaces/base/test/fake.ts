@@ -1,3 +1,4 @@
+import type { HookSet } from '@leyyo/core';
 import {
   SearchBase,
   SearchQuotaError,
@@ -10,6 +11,7 @@ import {
   type SearchQuery,
   type SearchOptions,
   type SearchSettings,
+  type SearchHook,
 } from '@leyyo/search';
 
 /** A fake native client: what was called, what it keeps, and what the next call throws. */
@@ -44,11 +46,19 @@ export class FakeEngine extends SearchBase<FakeClient> {
   /** When set, `open` fails with it. */
   failOpen: Error | undefined;
   static create(name?: string): FakeSetup {
-    return new FakeSetup(name, (settings, n) => new FakeEngine(n, settings), undefined);
+    return new FakeSetup(
+      name,
+      (settings, n, _library, hooks) => new FakeEngine(n, settings, hooks),
+      undefined,
+    );
   }
 
-  protected constructor(name: string, settings: SearchSettings<SearchOptions, SearchOptions>) {
-    super('fake', name, settings);
+  protected constructor(
+    name: string,
+    settings: SearchSettings<SearchOptions, SearchOptions>,
+    hooks: HookSet<SearchHook> | undefined,
+  ) {
+    super('fake', name, settings, undefined, hooks);
   }
 
   /** The options, as the driver reads them when it opens. */
@@ -160,6 +170,10 @@ export class FakeEngine extends SearchBase<FakeClient> {
 /** Another driver class, for the class checks of the pool. */
 export class OtherEngine extends FakeEngine {
   static override create(name?: string): FakeSetup {
-    return new FakeSetup(name, (settings, n) => new OtherEngine(n, settings), undefined);
+    return new FakeSetup(
+      name,
+      (settings, n, _library, hooks) => new OtherEngine(n, settings, hooks),
+      undefined,
+    );
   }
 }

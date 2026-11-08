@@ -1,4 +1,4 @@
-import { DeveloperError } from '@leyyo/core';
+import { DeveloperError, type HookSet } from '@leyyo/core';
 import { DocumentUnavailableError, documents } from '@leyyo/document';
 import {
   couchbase,
@@ -24,6 +24,7 @@ import {
   type SearchQuery,
   type SearchScalar,
   type SearchSettings,
+  type SearchHook,
 } from '@leyyo/search';
 import { SearchCouchbaseConfig, type SearchCouchbaseOptions } from './config/couchbase.config.ts';
 
@@ -129,7 +130,7 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
   static create(name?: string): SearchCouchbaseSetup {
     return new SearchCouchbaseSetup(
       name,
-      (settings, n, library) => new SearchCouchbase(n, settings, library),
+      (settings, n, library, hooks) => new SearchCouchbase(n, settings, library, hooks),
       SearchCouchbaseConfig,
     );
   }
@@ -138,8 +139,9 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
     name: string,
     settings: SearchSettings<SearchCouchbaseOptions, SearchCouchbaseOptions>,
     library: SearchCouchbaseNative | undefined,
+    hooks: HookSet<SearchHook> | undefined,
   ) {
-    super('couchbase', name, settings, library);
+    super('couchbase', name, settings, library, hooks);
     this._library = library;
   }
 

@@ -1,3 +1,4 @@
+import type { HookSet } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
 import { CacheRedis, type CacheRedisSetup, type RedisClient } from '@leyyo/cache-redis';
 import {
@@ -17,6 +18,7 @@ import {
   type SearchQuery,
   type SearchScalar,
   type SearchSettings,
+  type SearchHook,
 } from '@leyyo/search';
 import { SearchRedisConfig, type SearchRedisOptions } from './config/redis.config.ts';
 
@@ -80,7 +82,7 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
   static create(name?: string): SearchRedisSetup {
     return new SearchRedisSetup(
       name,
-      (settings, n, library) => new SearchRedis(n, settings, library),
+      (settings, n, library, hooks) => new SearchRedis(n, settings, library, hooks),
       SearchRedisConfig,
     );
   }
@@ -89,8 +91,9 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
     name: string,
     settings: SearchSettings<SearchRedisOptions, SearchRedisOptions>,
     library: RedisClientOptions | undefined,
+    hooks: HookSet<SearchHook> | undefined,
   ) {
-    super('redis', name, settings, library);
+    super('redis', name, settings, library, hooks);
     this._library = library;
   }
 

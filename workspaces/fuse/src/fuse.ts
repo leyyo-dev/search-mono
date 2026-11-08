@@ -1,5 +1,5 @@
 import Fuse, { type IFuseOptions } from 'fuse.js';
-import { logger } from '@leyyo/core';
+import { logger, type HookSet } from '@leyyo/core';
 import {
   SearchBase,
   SearchQueryError,
@@ -11,6 +11,7 @@ import {
   type SearchPage,
   type SearchQuery,
   type SearchSettings,
+  type SearchHook,
 } from '@leyyo/search';
 import { SearchFuseConfig, type SearchFuseOptions } from './config/fuse.config.ts';
 
@@ -89,7 +90,7 @@ export class SearchFuse extends SearchBase<FuseSearchData, SearchFuseOptions> {
   static create(name?: string): SearchFuseSetup {
     return new SearchFuseSetup(
       name,
-      (settings, n, library) => new SearchFuse(n, settings, library),
+      (settings, n, library, hooks) => new SearchFuse(n, settings, library, hooks),
       SearchFuseConfig,
     );
   }
@@ -98,8 +99,9 @@ export class SearchFuse extends SearchBase<FuseSearchData, SearchFuseOptions> {
     name: string,
     settings: SearchSettings<SearchFuseOptions, SearchFuseOptions>,
     library: SearchFuseNative | undefined,
+    hooks: HookSet<SearchHook> | undefined,
   ) {
-    super('fuse', name, settings, library);
+    super('fuse', name, settings, library, hooks);
     this._library = library ?? {};
   }
 

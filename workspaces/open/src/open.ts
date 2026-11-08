@@ -1,4 +1,4 @@
-import { logger, type BaseError } from '@leyyo/core';
+import { logger, type BaseError, type HookSet } from '@leyyo/core';
 import { Client, errors, type ClientOptions, type Types } from '@opensearch-project/opensearch';
 import {
   SearchAuthenticationError,
@@ -15,6 +15,7 @@ import {
   type SearchPage,
   type SearchQuery,
   type SearchSettings,
+  type SearchHook,
 } from '@leyyo/search';
 import { SearchOpenConfig, type SearchOpenOptions } from './config/open.config.ts';
 
@@ -72,7 +73,7 @@ export class SearchOpen extends SearchBase<Client, SearchOpenOptions> {
   static create(name?: string): SearchOpenSetup {
     return new SearchOpenSetup(
       name,
-      (settings, n, library) => new SearchOpen(n, settings, library),
+      (settings, n, library, hooks) => new SearchOpen(n, settings, library, hooks),
       SearchOpenConfig,
     );
   }
@@ -81,8 +82,9 @@ export class SearchOpen extends SearchBase<Client, SearchOpenOptions> {
     name: string,
     settings: SearchSettings<SearchOpenOptions, SearchOpenOptions>,
     library: SearchOpenNative | undefined,
+    hooks: HookSet<SearchHook> | undefined,
   ) {
-    super('open', name, settings, library);
+    super('open', name, settings, library, hooks);
     this._library = library ?? {};
   }
 

@@ -5,6 +5,7 @@ import {
   logger,
   sourceHookTool,
   sourceSettings,
+  type HookSet,
   type SourceSettings,
 } from '@leyyo/core';
 import {
@@ -15,7 +16,7 @@ import {
   SearchUnavailableError,
   type SearchErrorClass,
 } from './errors.ts';
-import { searchHooks } from './hooks.ts';
+import { searchHooks, type SearchHook } from './hooks.ts';
 import { searchMetrics } from './metrics.ts';
 import { SearchDirectionItems, type SearchDirection } from './search-direction.ts';
 import { SearchFieldTypeItems, type SearchFieldType } from './search-field-type.ts';
@@ -270,6 +271,8 @@ export abstract class SearchBase<
   private _native: N | undefined;
   private readonly _searchSettings: SearchSettings<O, C>;
   private readonly _searchLibrary: unknown;
+  /** The connection's own hooks, from `.hook(...)` of its setup. */
+  private readonly _searchHooks: HookSet<SearchHook> | undefined;
   private _searchResolved: O | undefined;
   private _searchLeyyo: SearchBaseLeyyo<O> | undefined;
   /** When the connection opened, epoch milliseconds, for the `closed` hook. */
@@ -279,7 +282,8 @@ export abstract class SearchBase<
   private readonly _shapes = new Map<string, SearchIndexShape>();
 
   /**
-   * Takes the driver, the name, where the settings come from and what `.native(...)` gave.
+   * Takes the driver, the name, where the settings come from and what `.native(...)` gave,
+   * and the hooks `.hook(...)` gave.
    * @throws {DeveloperError} `leyyo.search.invalid-name`.
    */
   protected constructor(
@@ -287,6 +291,7 @@ export abstract class SearchBase<
     name: string | undefined,
     settings: SearchSettings<O, C>,
     library?: unknown,
+    hooks?: HookSet<SearchHook>,
   ) {
     const given = name ?? SEARCH_DEFAULT_NAME;
     if (!NAME.test(given)) {
@@ -298,6 +303,7 @@ export abstract class SearchBase<
     this.name = given;
     this._searchSettings = settings;
     this._searchLibrary = library;
+    this._searchHooks = hooks;
   }
 
   /**
@@ -417,6 +423,7 @@ export abstract class SearchBase<
       options: this.resolved(),
       library: this._searchLibrary,
       ...(this._searchShared === undefined ? {} : { sharedWith: this._searchShared }),
+      own: this._searchHooks,
     });
   }
 
@@ -440,6 +447,7 @@ export abstract class SearchBase<
         tech: this.tech,
         name: this.name,
         openedAt: this._searchOpenedAt,
+        own: this._searchHooks,
       });
     }
   }

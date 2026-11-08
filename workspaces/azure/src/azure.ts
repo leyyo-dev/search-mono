@@ -6,7 +6,7 @@ import {
   type SearchIndexClientOptions,
   type SearchOptions as AzureSearchOptions,
 } from '@azure/search-documents';
-import { DeveloperError } from '@leyyo/core';
+import { DeveloperError, type HookSet } from '@leyyo/core';
 import {
   SearchAuthenticationError,
   SearchBase,
@@ -24,6 +24,7 @@ import {
   type SearchQuery,
   type SearchScalar,
   type SearchSettings,
+  type SearchHook,
 } from '@leyyo/search';
 import {
   SearchAzureConfig,
@@ -92,7 +93,7 @@ export class SearchAzure extends SearchBase<
   static create(name?: string): SearchAzureSetup {
     return new SearchAzureSetup(
       name,
-      (settings, n, library) => new SearchAzure(n, settings, library),
+      (settings, n, library, hooks) => new SearchAzure(n, settings, library, hooks),
       SearchAzureConfig,
     );
   }
@@ -101,8 +102,9 @@ export class SearchAzure extends SearchBase<
     name: string,
     settings: SearchSettings<SearchAzureOptions, SearchAzureConf>,
     library: SearchAzureNative | undefined,
+    hooks: HookSet<SearchHook> | undefined,
   ) {
-    super('azure', name, settings, library);
+    super('azure', name, settings, library, hooks);
     this._library = library ?? {};
   }
 

@@ -1,4 +1,4 @@
-import { logger } from '@leyyo/core';
+import { logger, type HookSet } from '@leyyo/core';
 import {
   Client,
   Errors,
@@ -24,6 +24,7 @@ import {
   type SearchQuery,
   type SearchScalar,
   type SearchSettings,
+  type SearchHook,
 } from '@leyyo/search';
 import { SearchTypesenseConfig, type SearchTypesenseOptions } from './config/typesense.config.ts';
 
@@ -76,7 +77,7 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
   static create(name?: string): SearchTypesenseSetup {
     return new SearchTypesenseSetup(
       name,
-      (settings, n, library) => new SearchTypesense(n, settings, library),
+      (settings, n, library, hooks) => new SearchTypesense(n, settings, library, hooks),
       SearchTypesenseConfig,
     );
   }
@@ -85,8 +86,9 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
     name: string,
     settings: SearchSettings<SearchTypesenseOptions, SearchTypesenseOptions>,
     library: SearchTypesenseNative | undefined,
+    hooks: HookSet<SearchHook> | undefined,
   ) {
-    super('typesense', name, settings, library);
+    super('typesense', name, settings, library, hooks);
     this._library = library ?? {};
   }
 

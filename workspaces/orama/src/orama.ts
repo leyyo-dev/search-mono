@@ -6,7 +6,7 @@ import {
   type AnyOrama,
   type SearchParamsFullText,
 } from '@orama/orama';
-import { logger } from '@leyyo/core';
+import { logger, type HookSet } from '@leyyo/core';
 import {
   SearchBase,
   SearchQueryError,
@@ -18,6 +18,7 @@ import {
   type SearchPage,
   type SearchQuery,
   type SearchSettings,
+  type SearchHook,
 } from '@leyyo/search';
 import { SearchOramaConfig, type SearchOramaOptions } from './config/orama.config.ts';
 
@@ -76,7 +77,7 @@ export class SearchOrama extends SearchBase<OramaSearchData, SearchOramaOptions>
   static create(name?: string): SearchOramaSetup {
     return new SearchOramaSetup(
       name,
-      (settings, n, library) => new SearchOrama(n, settings, library),
+      (settings, n, library, hooks) => new SearchOrama(n, settings, library, hooks),
       SearchOramaConfig,
     );
   }
@@ -85,8 +86,9 @@ export class SearchOrama extends SearchBase<OramaSearchData, SearchOramaOptions>
     name: string,
     settings: SearchSettings<SearchOramaOptions, SearchOramaOptions>,
     library: SearchOramaNative | undefined,
+    hooks: HookSet<SearchHook> | undefined,
   ) {
-    super('orama', name, settings, library);
+    super('orama', name, settings, library, hooks);
     this._library = library ?? {};
   }
 

@@ -1,5 +1,5 @@
 import { Index, type IndexOptions } from 'flexsearch';
-import { logger } from '@leyyo/core';
+import { logger, type HookSet } from '@leyyo/core';
 import {
   SearchBase,
   SearchQueryError,
@@ -11,6 +11,7 @@ import {
   type SearchPage,
   type SearchQuery,
   type SearchSettings,
+  type SearchHook,
 } from '@leyyo/search';
 import { SearchFlexConfig, type SearchFlexOptions } from './config/flex.config.ts';
 
@@ -63,7 +64,7 @@ export class SearchFlex extends SearchBase<FlexSearchData, SearchFlexOptions> {
   static create(name?: string): SearchFlexSetup {
     return new SearchFlexSetup(
       name,
-      (settings, n, library) => new SearchFlex(n, settings, library),
+      (settings, n, library, hooks) => new SearchFlex(n, settings, library, hooks),
       SearchFlexConfig,
     );
   }
@@ -72,8 +73,9 @@ export class SearchFlex extends SearchBase<FlexSearchData, SearchFlexOptions> {
     name: string,
     settings: SearchSettings<SearchFlexOptions, SearchFlexOptions>,
     library: SearchFlexNative | undefined,
+    hooks: HookSet<SearchHook> | undefined,
   ) {
-    super('flex', name, settings, library);
+    super('flex', name, settings, library, hooks);
     this._library = library ?? {};
   }
 
