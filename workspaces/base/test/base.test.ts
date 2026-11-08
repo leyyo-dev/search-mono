@@ -444,7 +444,7 @@ describe('[3.8] sharing (dsr.5.5)', () => {
     }
 
     pick(own: FakeEngine): FakeEngine | undefined {
-      return this.shareOf(own, searches.list() as FakeEngine[]);
+      return this.shareOf(own, searches.list() as FakeEngine[], 'search');
     }
   }
 

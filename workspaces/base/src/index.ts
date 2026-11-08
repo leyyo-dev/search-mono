@@ -32,6 +32,7 @@ export {
   type SearchErrorClass,
 } from './errors.ts';
 export { SearchHost } from './host.ts';
+export type { SearchHook } from './hooks.ts';
 export { InjectSearch } from './inject.ts';
 export { searchMatcher, type SearchMatcher } from './matcher.ts';
 export {

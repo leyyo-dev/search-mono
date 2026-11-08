@@ -132,7 +132,7 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
     const attached = documents
       .list()
       .filter((d): d is DocumentMongodb => d instanceof DocumentMongodb);
-    const shared = this.shareOf(own, attached);
+    const shared = this.shareOf(own, attached, 'document');
     const store = shared ?? own;
     try {
       // A shared store may not be open yet when this engine starts first; opening it again is

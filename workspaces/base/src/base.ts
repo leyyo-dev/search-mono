@@ -3,6 +3,7 @@ import {
   BaseError,
   DeveloperError,
   logger,
+  sourceHookTool,
   sourceSettings,
   type SourceSettings,
 } from '@leyyo/core';
@@ -14,6 +15,7 @@ import {
   SearchUnavailableError,
   type SearchErrorClass,
 } from './errors.ts';
+import { searchHooks } from './hooks.ts';
 import { searchMetrics } from './metrics.ts';
 import { SearchDirectionItems, type SearchDirection } from './search-direction.ts';
 import { SearchFieldTypeItems, type SearchFieldType } from './search-field-type.ts';
@@ -270,6 +272,10 @@ export abstract class SearchBase<
   private readonly _searchLibrary: unknown;
   private _searchResolved: O | undefined;
   private _searchLeyyo: SearchBaseLeyyo<O> | undefined;
+  /** When the connection opened, epoch milliseconds, for the `closed` hook. */
+  private _searchOpenedAt = 0;
+  /** The connection of another driver it shares (`dsr.5.5`), recorded by `shareOf`. */
+  private _searchShared: { readonly area: string; readonly name: string } | undefined;
   private readonly _shapes = new Map<string, SearchIndexShape>();
 
   /**
@@ -329,10 +335,16 @@ export abstract class SearchBase<
    * class as `own` (the connection the driver would open), with the same connection parameters
    * (its options, compared after the config is resolved) and the same `.native(...)`, both compared
    * deeply. `undefined` when none matches; the driver then opens `own`. The values never reach a
-   * log or an error; the start logs once which connection is shared, by name.
+   * log or an error; the start logs once which connection is shared, by name. `area` is the root
+   * driver's area (`sql`, `document`, `cache`); the shared connection is recorded for the `opened`
+   * hook (`sharedWith`).
    * @throws {DeveloperError} `leyyo.search.ambiguous-share` when several match.
    */
-  protected shareOf<R extends SearchRoot>(own: R, attached: readonly R[]): R | undefined {
+  protected shareOf<R extends SearchRoot>(
+    own: R,
+    attached: readonly R[],
+    area: string,
+  ): R | undefined {
     const wanted = plain(own.$leyyo.options());
     const matches = attached.filter(
       (r) =>
@@ -349,6 +361,7 @@ export abstract class SearchBase<
       );
     }
     const shared = matches[0];
+    this._searchShared = shared === undefined ? undefined : { area, name: shared.name };
     if (shared !== undefined) {
       log.info('a search engine shares a connection', {
         engine: this.name,
@@ -394,6 +407,17 @@ export abstract class SearchBase<
     } catch (e) {
       throw this.mapError(e, 'connect');
     }
+    this._searchOpenedAt = Date.now();
+    sourceHookTool.opened(searchHooks, {
+      area: 'search',
+      tech: this.tech,
+      name: this.name,
+      driver: this,
+      settings: this._searchSettings,
+      options: this.resolved(),
+      library: this._searchLibrary,
+      ...(this._searchShared === undefined ? {} : { sharedWith: this._searchShared }),
+    });
   }
 
   /**
@@ -410,6 +434,13 @@ export abstract class SearchBase<
       await this.shut(native);
     } catch (e) {
       throw this.mapError(e, 'close');
+    } finally {
+      sourceHookTool.closed(searchHooks, {
+        area: 'search',
+        tech: this.tech,
+        name: this.name,
+        openedAt: this._searchOpenedAt,
+      });
     }
   }
 

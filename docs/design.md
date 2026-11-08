@@ -175,3 +175,10 @@ driver written so far.
     on `@leyyo/sql-postgres`, mongo on `@leyyo/document-mongodb`, redis on `@leyyo/cache-redis`)
     fall back to the roots' keys and share an attached root connection with the same parameters,
     `.native(...)` included (`dsr.5.5`).
+12. **Hooks** (2026-11-08, `docs/hooks.md` of leyyo/common-mono). `searches.hook(...)` takes a hook
+    of the area (`opened`, `closed`) or a transport (`search.opened`, `search.closed`); the base
+    sends `opened` after a successful `connect()` and `closed` from `close()`, through
+    `sourceHookTool` of `@leyyo/core`, so every driver has them. Secrets of the driver's config go
+    out as HMAC digests; nothing is built without a hook; a hook never fails the work. The drivers
+    on other repos give `shareOf` the root's area; a shared root connection goes out as
+    `sharedWith`.

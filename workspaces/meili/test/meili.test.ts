@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { config, ConfigLoadError, envSource } from '@leyyo/core';
+import { config, ConfigLoadError, envSource, sourceHookTool, type SourceOpened } from '@leyyo/core';
 import {
   SearchAuthenticationError,
   SearchQueryError,
@@ -118,5 +118,39 @@ describe('[3.2] config', () => {
     const engine = SearchMeili.create().configure(SEARCH_MEILI_CONFIG).attach();
     config.load({ sources: [envSource()] });
     await expect(engine.connect()).rejects.toBeInstanceOf(ConfigLoadError);
+  });
+});
+
+describe('[3.3] hooks', () => {
+  afterEach(() => {
+    searches.$testReset();
+    vi.restoreAllMocks();
+  });
+
+  it('[3.3.1] a @Secret field given in options goes out as a digest, never in clear', async () => {
+    // No server: the client is not created, only the base's open and close run.
+    const proto = SearchMeili.prototype as unknown as {
+      open(): Promise<unknown>;
+      shut(): Promise<void>;
+    };
+    vi.spyOn(proto, 'open').mockResolvedValue({});
+    vi.spyOn(proto, 'shut').mockResolvedValue(undefined);
+    const key = { id: 'k1', secret: 'hook-key' };
+    const opened: SourceOpened[] = [];
+    searches.hook({ opened: (e) => void opened.push(e) }, { digestKey: key });
+    const engine = SearchMeili.create()
+      .configure({ url: 'http://meili:7700', apiKey: 'Fener77!!' })
+      .attach();
+    await engine.connect();
+    await engine.close();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(opened[0]).toMatchObject({
+      area: 'search',
+      tech: 'meili',
+      given: 'options',
+      fields: { url: 'http://meili:7700' },
+    });
+    expect(opened[0]?.fields['apiKey']).toEqual(sourceHookTool.digest('Fener77!!', key));
+    expect(JSON.stringify(opened)).not.toContain('Fener77');
   });
 });

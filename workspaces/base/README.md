@@ -78,6 +78,31 @@ The memory implementation is `SearchMemory`: it reads every document, matches ea
 the query as the start of a word, and has no typo tolerance or stemming. `searchMatcher` filters,
 sorts and pages documents in the process for the drivers that keep them there.
 
+## Hooks
+
+`searches.hook(...)` attaches a hook, so an application that comes later (a registry, a server of
+its own) learns which engine connections the service opens and closes (`docs/hooks.md` of
+leyyo/common-mono). It takes a `SearchHook` (`opened`, `closed`) or a `HookTransport` of
+`@leyyo/core`, whose `send` gets the channels `search.opened` and `search.closed`:
+
+```ts
+searches.hook({ opened: (e) => registry.opened(e), closed: (e) => registry.closed(e) });
+searches.hook(transport, { digestKey: { id: 'k1', secret: hookKey } }); // a HookTransport
+```
+
+`opened` (`SourceOpened` of `@leyyo/core`) tells the area, the driver, its class and the name;
+whether options or a config were given (with the config's section and where each key came from,
+never a value); the resolved options with every `@Secret()` field of the driver's config as an
+HMAC-SHA256 digest made with `digestKey` (left out without a key); the fields only code gives, named
+in `omitted`; whether `.native(...)` was given (never its values) and, for a driver built on another
+repo's driver (couchbase and mongo: `document`, postgres: `sql`, redis: `cache`) that shares an
+attached connection of it (`dsr.5.5`), `sharedWith`, its area and name. `closed` (`SourceClosed`)
+tells how long the connection was open.
+
+A hook runs after the work and is never awaited by it; a failing hook is logged and dropped, so it
+never fails `connect` or `close`. Nothing is built while no hook is attached. Only the application
+attaches.
+
 ## Health and metrics
 
 When the application has imported `@leyyo/app-infra`, `SearchHost` gives every engine a

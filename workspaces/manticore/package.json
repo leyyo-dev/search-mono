@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/search-manticore",
-  "version": "4.1.3",
+  "version": "4.1.4",
   "description": "The Manticore Search driver of the Leyyo search base, on manticoresearch",
   "keywords": [
     "leyyo",
@@ -55,11 +55,11 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^4.1.78",
+    "@leyyo/core": "^4.1.81",
     "@leyyo/search": "^4.1.0"
   },
   "devDependencies": {
-    "@leyyo/core": "^4.1.78",
+    "@leyyo/core": "^4.1.81",
     "@leyyo/search": "*"
   },
   "dependencies": {

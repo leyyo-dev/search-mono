@@ -131,7 +131,7 @@ export class SearchPostgres extends SearchBase<PgPool, SearchPostgresOptions> {
     const setup = SqlPostgres.create(this.name).configure(this._serverOf());
     const own = (this._library === undefined ? setup : setup.native(this._library)).$leyyo.build();
     const attached = sqls.list().filter((d): d is SqlPostgres => d instanceof SqlPostgres);
-    const shared = this.shareOf(own, attached);
+    const shared = this.shareOf(own, attached, 'sql');
     const database = shared ?? own;
     try {
       // A shared connection may not be open yet when this engine starts first; opening it again

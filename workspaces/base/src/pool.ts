@@ -1,5 +1,6 @@
-import { DeveloperError } from '@leyyo/core';
+import { DeveloperError, type HookTransport, type TransportHookOptions } from '@leyyo/core';
 import { SEARCH_DEFAULT_NAME, type SearchBase } from './base.ts';
+import { searchHooks, type SearchHook } from './hooks.ts';
 
 /**
  * A class of search engines, abstract ones included. Only its prototype and name are needed, so
@@ -29,7 +30,16 @@ export interface SearchPool {
   find(name?: string): SearchBase | undefined;
   /** Every connection, in the order they were attached. */
   list(): SearchBase[];
-  /** Only for tests: forgets every connection and setup without closing them. */
+  /**
+   * Attaches a hook (`docs/hooks.md` of leyyo/common-mono): a `SearchHook`, or a transport whose
+   * `send` takes `search.opened` and `search.closed`. Every hook gets every event; secrets of the
+   * driver's config go out as digests made with `options.digestKey`, else they are left out.
+   * Only the application attaches.
+   * @throws {DeveloperError} `leyyo.core.pool.attach-in-construction`,
+   * `leyyo.core.pool.attach-from-package`.
+   */
+  hook(hook: SearchHook | HookTransport, options?: TransportHookOptions): void;
+  /** Only for tests: forgets every connection, setup and hook without closing them. */
   $testReset(): void;
 }
 
@@ -72,9 +82,14 @@ export class SearchPoolImpl implements SearchPool {
     return [...this._engines.values()];
   }
 
+  hook(hook: SearchHook | HookTransport, options?: TransportHookOptions): void {
+    searchHooks.add(hook, options);
+  }
+
   $testReset(): void {
     this._engines.clear();
     this._pending.clear();
+    searchHooks.$testReset();
   }
 
   /** Remembers a setup until it is attached. */
