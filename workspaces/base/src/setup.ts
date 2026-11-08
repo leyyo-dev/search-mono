@@ -67,6 +67,12 @@ export class SearchSetup<D extends SearchBase, O extends object, C extends objec
     this._name = name ?? SEARCH_DEFAULT_NAME;
     this._create = create;
     this._own = own;
+    attachGuard.check({
+      kind: 'search engine',
+      name: this._name,
+      owner: '@leyyo/search',
+      skipCreator: true,
+    });
     enginePool.track(this);
   }
 

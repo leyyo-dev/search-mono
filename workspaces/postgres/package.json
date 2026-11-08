@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/search-postgres",
-  "version": "4.1.5",
+  "version": "4.1.6",
   "description": "The PostgreSQL (full-text search) driver of the Leyyo search base, on pg through @leyyo/sql-postgres",
   "keywords": [
     "leyyo",
@@ -56,13 +56,13 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^4.1.92",
+    "@leyyo/core": "^4.1.108",
     "@leyyo/search": "^4.1.0",
     "@leyyo/sql": "^4.1.20",
     "@leyyo/sql-postgres": "^4.1.20"
   },
   "devDependencies": {
-    "@leyyo/core": "^4.1.92",
+    "@leyyo/core": "^4.1.108",
     "@leyyo/search": "*",
     "@leyyo/sql": "^4.1.20",
     "@leyyo/sql-postgres": "^4.1.20"
