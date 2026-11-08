@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/search",
-  "version": "4.1.6",
+  "version": "4.1.7",
   "description": "The search base of the Leyyo platform for Node.js: named engines, indexes, documents, full-text search with filters, sorts and pages, one set of errors, a memory engine and the shared driver tests",
   "keywords": [
     "leyyo",

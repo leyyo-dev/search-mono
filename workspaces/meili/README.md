@@ -38,7 +38,7 @@ here (`meilisearch`) and never install it themselves.
 ```ts
 import { SEARCH_MEILI_CONFIG, SearchMeili } from '@leyyo/search-meili';
 
-SearchMeili.create().configure(SEARCH_MEILI_CONFIG).attach(); // reads SEARCH_MEILI_*
+SearchMeili.configure(SEARCH_MEILI_CONFIG); // reads SEARCH_MEILI_*
 SearchMeili.create('docs')
   .configure({ url: 'http://localhost:7700', apiKey, timeoutMs: 5_000 })
   .native({ timeout: 10_000 })

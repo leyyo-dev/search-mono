@@ -37,8 +37,8 @@ import the client from here (`azure`) and never install it themselves.
 ```ts
 import { SEARCH_AZURE_CONFIG, SearchAzure } from '@leyyo/search-azure';
 
-SearchAzure.create().configure(SEARCH_AZURE_CONFIG).attach(); // reads SEARCH_AZURE_*
-SearchAzure.create('docs').configure({ endpoint, apiKey: adminKey }).attach();
+SearchAzure.configure(SEARCH_AZURE_CONFIG); // reads SEARCH_AZURE_*
+SearchAzure.named('docs').configure({ endpoint, apiKey: adminKey });
 // or a token credential of @azure/identity, with the options of the clients
 SearchAzure.create('docs')
   .configure({ endpoint, credential: new DefaultAzureCredential() })

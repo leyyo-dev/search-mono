@@ -40,7 +40,7 @@ themselves.
 ```ts
 import { SEARCH_MANTICORE_CONFIG, SearchManticore } from '@leyyo/search-manticore';
 
-SearchManticore.create().configure(SEARCH_MANTICORE_CONFIG).attach(); // reads SEARCH_MANTICORE_*
+SearchManticore.configure(SEARCH_MANTICORE_CONFIG); // reads SEARCH_MANTICORE_*
 SearchManticore.create('catalog')
   .configure({ url: 'http://manticore:9308', username, password, timeoutMs: 5_000 })
   .native({ timeout: 10_000, defaultHeaders: { 'Request-Source': 'catalog' } })

@@ -38,7 +38,7 @@ import the client from here (`opensearch`) and never install it themselves.
 ```ts
 import { SEARCH_OPEN_CONFIG, SearchOpen } from '@leyyo/search-open';
 
-SearchOpen.create().configure(SEARCH_OPEN_CONFIG).attach(); // reads SEARCH_OPEN_*
+SearchOpen.configure(SEARCH_OPEN_CONFIG); // reads SEARCH_OPEN_*
 SearchOpen.create('catalog')
   .configure({ nodes: ['https://localhost:9200'], username, password, timeoutMs: 5_000 })
   .native({ ssl: { ca }, requestTimeout: 10_000 })

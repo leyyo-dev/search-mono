@@ -41,7 +41,7 @@ import { AxiosProvider } from '@leyyo/http-axios';
 import { SEARCH_SOLR_CONFIG, SearchSolr } from '@leyyo/search-solr';
 
 AxiosProvider.create().client({ timeoutMs: 60_000 }).attach();
-SearchSolr.create().configure(SEARCH_SOLR_CONFIG).attach(); // reads SEARCH_SOLR_*
+SearchSolr.configure(SEARCH_SOLR_CONFIG); // reads SEARCH_SOLR_*
 SearchSolr.create('catalog')
   .configure({ url: 'http://solr:8983/solr', username, password, timeoutMs: 30_000 })
   .native({ headers: { 'Request-Source': 'catalog' } })

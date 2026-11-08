@@ -38,8 +38,8 @@ MiniSearch from here (`MiniSearch`) and never install it themselves.
 ```ts
 import { SEARCH_MINISEARCH_CONFIG, SearchMinisearch } from '@leyyo/search-minisearch';
 
-SearchMinisearch.create().configure({}).attach(); // the defaults, no environment
-SearchMinisearch.create('docs').configure(SEARCH_MINISEARCH_CONFIG).attach(); // SEARCH_MINISEARCH_DOCS_*
+SearchMinisearch.configure({}); // the defaults, no environment
+SearchMinisearch.named('docs').configure(SEARCH_MINISEARCH_CONFIG); // SEARCH_MINISEARCH_DOCS_*
 // MiniSearch's search options that a value carries, and its other options through .native(...)
 SearchMinisearch.create('docs')
   .configure({ fuzzy: 0.2 })

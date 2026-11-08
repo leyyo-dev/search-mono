@@ -40,7 +40,7 @@ here (`algolia`) and never install it themselves.
 ```ts
 import { SEARCH_ALGOLIA_CONFIG, SearchAlgolia } from '@leyyo/search-algolia';
 
-SearchAlgolia.create().configure(SEARCH_ALGOLIA_CONFIG).attach(); // reads SEARCH_ALGOLIA_*
+SearchAlgolia.configure(SEARCH_ALGOLIA_CONFIG); // reads SEARCH_ALGOLIA_*
 SearchAlgolia.create('docs')
   .configure({ appId, apiKey })
   .native({ timeouts: { connect: 2000, read: 5000, write: 30000 } })

@@ -33,7 +33,7 @@ config, `SEARCH_{DRIVER}_*`) and injects them with `@InjectSearch`.
 ```ts
 import { InjectSearch, SearchMemory, type SearchBase } from '@leyyo/search';
 
-SearchMemory.create('catalog').configure({}).attach(); // `main` without a name
+SearchMemory.named('catalog').configure({}); // `main` without a name
 
 class ProductSearch {
   @InjectSearch('catalog') accessor catalog!: SearchBase;
@@ -108,7 +108,7 @@ skipped then. `.hook(...)` is the one setup method that may be called several ti
 adds a hook:
 
 ```ts
-SearchMeili.create('products').configure(SearchMeiliConfig).hook(auditHook).attach();
+SearchMeili.named('products').configure(SearchMeiliConfig).hook(auditHook);
 ```
 
 A hook runs after the work and is never awaited by it; a failing hook is logged and dropped, so it

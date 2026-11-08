@@ -38,8 +38,8 @@ import FlexSearch from here (`FlexSearch`) and never install it themselves.
 ```ts
 import { SEARCH_FLEX_CONFIG, SearchFlex } from '@leyyo/search-flex';
 
-SearchFlex.create().configure({}).attach(); // the defaults, no environment
-SearchFlex.create('docs').configure(SEARCH_FLEX_CONFIG).attach(); // reads SEARCH_FLEX_DOCS_*
+SearchFlex.configure({}); // the defaults, no environment
+SearchFlex.named('docs').configure(SEARCH_FLEX_CONFIG); // reads SEARCH_FLEX_DOCS_*
 // FlexSearch's options that a value carries, and its own objects through .native(...)
 SearchFlex.create('docs')
   .configure({ tokenize: 'full' })

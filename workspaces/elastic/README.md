@@ -38,7 +38,7 @@ the client from here (`elasticsearch`) and never install it themselves.
 ```ts
 import { SEARCH_ELASTIC_CONFIG, SearchElastic } from '@leyyo/search-elastic';
 
-SearchElastic.create().configure(SEARCH_ELASTIC_CONFIG).attach(); // reads SEARCH_ELASTIC_*
+SearchElastic.configure(SEARCH_ELASTIC_CONFIG); // reads SEARCH_ELASTIC_*
 SearchElastic.create('catalog')
   .configure({ nodes: ['https://localhost:9200'], apiKey, timeoutMs: 5_000 })
   .native({ tls: { ca }, requestTimeout: 10_000 })

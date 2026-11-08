@@ -40,7 +40,7 @@ The Typesense driver of `@leyyo/search`, on `typesense`. Applications import the
 ```ts
 import { SEARCH_TYPESENSE_CONFIG, SearchTypesense } from '@leyyo/search-typesense';
 
-SearchTypesense.create().configure(SEARCH_TYPESENSE_CONFIG).attach(); // reads SEARCH_TYPESENSE_*
+SearchTypesense.configure(SEARCH_TYPESENSE_CONFIG); // reads SEARCH_TYPESENSE_*
 SearchTypesense.create('docs')
   .configure({ nodes: ['http://localhost:8108'], apiKey, timeoutMs: 5_000 })
   .native({ connectionTimeoutSeconds: 10, logLevel: 'warn' })

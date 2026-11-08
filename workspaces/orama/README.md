@@ -36,8 +36,8 @@ Orama from here (`orama`) and never install it themselves.
 ```ts
 import { SEARCH_ORAMA_CONFIG, SearchOrama } from '@leyyo/search-orama';
 
-SearchOrama.create().configure({}).attach(); // the defaults, no environment
-SearchOrama.create('docs').configure(SEARCH_ORAMA_CONFIG).attach(); // reads SEARCH_ORAMA_DOCS_*
+SearchOrama.configure({}); // the defaults, no environment
+SearchOrama.named('docs').configure(SEARCH_ORAMA_CONFIG); // reads SEARCH_ORAMA_DOCS_*
 // Orama's options that a value carries, and its components, plugins, boost, relevance
 SearchOrama.create('docs')
   .configure({ language: 'english', tolerance: 1 })

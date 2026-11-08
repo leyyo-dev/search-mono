@@ -39,8 +39,8 @@ from here (`Fuse`) and never install it themselves.
 ```ts
 import { SEARCH_FUSE_CONFIG, SearchFuse } from '@leyyo/search-fuse';
 
-SearchFuse.create().configure({}).attach(); // the defaults, no environment
-SearchFuse.create('docs').configure(SEARCH_FUSE_CONFIG).attach(); // reads SEARCH_FUSE_DOCS_*
+SearchFuse.configure({}); // the defaults, no environment
+SearchFuse.named('docs').configure(SEARCH_FUSE_CONFIG); // reads SEARCH_FUSE_DOCS_*
 // Fuse's options that a value carries, and the others through .native(...)
 SearchFuse.create('docs')
   .configure({ threshold: 0.3, ignoreDiacritics: true })
