@@ -1,16 +1,23 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { config, ConfigLoadError, envSource } from '@leyyo/core';
 import { SearchQueryError, SearchUnavailableError, searches } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
-import { OpenSearchEngine } from '@leyyo/search-open';
+import { SEARCH_OPEN_CONFIG, SearchOpen } from '@leyyo/search-open';
 
-const url = process.env['OPENSEARCH_URL'];
+// Runs against a server when SEARCH_OPEN_NODES is set (`;` between the nodes, with
+// SEARCH_OPEN_USERNAME and SEARCH_OPEN_PASSWORD for a server with security); skipped otherwise.
+const url = process.env['SEARCH_OPEN_NODES'];
+const username = process.env['SEARCH_OPEN_USERNAME'];
+const password = process.env['SEARCH_OPEN_PASSWORD'];
+const server = {
+  nodes: (url ?? '').split(';'),
+  ...(username === undefined ? {} : { username }),
+  ...(password === undefined ? {} : { password }),
+};
 
 describe.skipIf(url === undefined)('[2] the shared suite on OpenSearch', () => {
   searchSuite(2, {
-    attach: (name) =>
-      OpenSearchEngine.create(name)
-        .opensearch({ node: url ?? '' })
-        .attach(),
+    attach: (name) => SearchOpen.create(name).configure(server).attach(),
   });
 });
 
@@ -21,8 +28,9 @@ describe('[3.1] OpenSearch', { timeout: 60_000 }, () => {
   });
 
   it('[3.1.1] a server that cannot be reached stops connect', async () => {
-    const engine = OpenSearchEngine.create('missing')
-      .opensearch({ node: 'http://127.0.0.1:1', maxRetries: 0, requestTimeout: 1000 })
+    const engine = SearchOpen.create('missing')
+      .configure({ nodes: ['http://127.0.0.1:1'] })
+      .native({ maxRetries: 0, requestTimeout: 1000 })
       .attach();
     await expect(engine.connect()).rejects.toThrow(SearchUnavailableError);
     expect(engine.isConnected).toBe(false);
@@ -31,9 +39,7 @@ describe('[3.1] OpenSearch', { timeout: 60_000 }, () => {
   it.skipIf(url === undefined)(
     '[3.1.2] maps the declared fields, keeps undeclared ones out of the mapping',
     async () => {
-      const engine = OpenSearchEngine.create('mapping')
-        .opensearch({ node: url ?? '' })
-        .attach();
+      const engine = SearchOpen.create('mapping').configure(server).attach();
       await engine.connect();
       const index = `leyyo_mapping_${String(process.pid)}`;
       try {
@@ -63,9 +69,7 @@ describe('[3.1] OpenSearch', { timeout: 60_000 }, () => {
   it.skipIf(url === undefined)(
     '[3.1.3] a write to an index that does not exist is SearchQueryError and makes none',
     async () => {
-      const engine = OpenSearchEngine.create('no-index')
-        .opensearch({ node: url ?? '' })
-        .attach();
+      const engine = SearchOpen.create('no-index').configure(server).attach();
       await engine.connect();
       const index = `leyyo_missing_${String(process.pid)}`;
       engine.define(index, { fields: { title: 'text' } });
@@ -86,9 +90,7 @@ describe('[3.1] OpenSearch', { timeout: 60_000 }, () => {
   it.skipIf(url === undefined)(
     '[3.1.4] the words of a query may be spread over several text fields',
     async () => {
-      const engine = OpenSearchEngine.create('fields')
-        .opensearch({ node: url ?? '' })
-        .attach();
+      const engine = SearchOpen.create('fields').configure(server).attach();
       await engine.connect();
       const index = `leyyo_fields_${String(process.pid)}`;
       try {
@@ -111,4 +113,37 @@ describe('[3.1] OpenSearch', { timeout: 60_000 }, () => {
       }
     },
   );
+});
+
+describe('[3.2] config', () => {
+  afterEach(() => {
+    searches.$testReset();
+    config.$testReset();
+    vi.unstubAllEnvs();
+  });
+
+  it('[3.2.1] reads SEARCH_OPEN_*, and SEARCH_OPEN_<NAME>_* for a named engine', () => {
+    vi.stubEnv('SEARCH_OPEN_NODES', 'http://a:9200;http://b:9200');
+    vi.stubEnv('SEARCH_OPEN_USERNAME', 'user');
+    vi.stubEnv('SEARCH_OPEN_PASSWORD', 'secret');
+    vi.stubEnv('SEARCH_OPEN_TIMEOUT_MS', '5000');
+    vi.stubEnv('SEARCH_OPEN_DOCS_NODES', 'http://docs:9200');
+    const main = SearchOpen.create().configure(SEARCH_OPEN_CONFIG).attach();
+    const docs = SearchOpen.create('docs').configure(SEARCH_OPEN_CONFIG).attach();
+    config.load({ sources: [envSource()] });
+    expect(main.$leyyo.options()).toMatchObject({
+      nodes: ['http://a:9200', 'http://b:9200'],
+      username: 'user',
+      password: 'secret',
+      timeoutMs: 5000,
+    });
+    expect(docs.$leyyo.options()).toMatchObject({ nodes: ['http://docs:9200'] });
+  });
+
+  it('[3.2.2] a missing config stops connect with the config error', async () => {
+    vi.stubEnv('SEARCH_OPEN_NODES', undefined);
+    const engine = SearchOpen.create().configure(SEARCH_OPEN_CONFIG).attach();
+    config.load({ sources: [envSource()] });
+    await expect(engine.connect()).rejects.toBeInstanceOf(ConfigLoadError);
+  });
 });

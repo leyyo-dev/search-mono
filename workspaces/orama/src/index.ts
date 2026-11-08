@@ -1,12 +1,16 @@
 import './guard.ts';
 
 export {
-  OramaSearchEngine,
-  OramaSearchSetup,
+  SEARCH_ORAMA_CONFIG,
+  SearchOramaConfig,
+  type SearchOramaOptions,
+} from './config/orama.config.ts';
+export {
+  SearchOrama,
+  SearchOramaSetup,
   type OramaSearchData,
   type OramaSearchIndex,
-  type OramaSearchIndexOptions,
-  type OramaSearchSetupOptions,
+  type SearchOramaNative,
 } from './orama.ts';
 // The only Orama of the process; applications import it from here.
 export * as orama from '@orama/orama';

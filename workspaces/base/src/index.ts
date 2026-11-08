@@ -2,7 +2,12 @@ import './guard.ts';
 import './literals.ts';
 
 export {
-  SearchEngine,
+  SEARCH_DEFAULT_NAME,
+  SearchBase,
+  type SearchBaseLeyyo,
+  type SearchOptions,
+  type SearchRoot,
+  type SearchSettings,
   type SearchClause,
   type SearchCondition,
   type SearchDocument,
@@ -17,7 +22,7 @@ export {
   type SearchResult,
   type SearchScalar,
   type SearchValue,
-} from './engine.ts';
+} from './base.ts';
 export {
   SearchAuthenticationError,
   SearchEngineError,
@@ -36,19 +41,13 @@ export {
   type SearchMetrics,
 } from './metrics.ts';
 export {
-  MemorySearchEngine,
-  MemorySearchSetup,
+  SearchMemory,
+  SearchMemorySetup,
   type MemorySearchData,
   type MemorySearchIndex,
-  type MemorySearchSetupOptions,
 } from './memory.ts';
-export { searches, type SearchEngineClass, type SearchPool } from './pool.ts';
+export { searches, type SearchBaseClass, type SearchPool } from './pool.ts';
 export { SearchDirectionItems, type SearchDirection } from './search-direction.ts';
 export { SearchFieldTypeItems, type SearchFieldType } from './search-field-type.ts';
 export { SearchFilterOpItems, type SearchFilterOp } from './search-filter-op.ts';
-export {
-  SearchSetup,
-  type SearchFactory,
-  type SearchOptions,
-  type SearchSetupOptions,
-} from './setup.ts';
+export { SearchSetup, type SearchFactory, type SearchSetupLeyyo } from './setup.ts';

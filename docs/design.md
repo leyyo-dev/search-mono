@@ -33,19 +33,19 @@ Search engines are remote systems (`prv.6.1`): several of a kind, each owning co
 in-process ones (FlexSearch, Fuse.js, the memory engine) take the same shape, like the in-process
 vector stores.
 
-| sql-mono      | search-mono     | Role                                                        |
-| ------------- | --------------- | ----------------------------------------------------------- |
-| `SqlDatabase` | `SearchEngine`  | abstract base of an engine; drivers extend it               |
-| `SqlSetup`    | `SearchSetup`   | the setup chain, ending with `.attach()`                    |
-| `sqls`        | `searches`      | the pool of attached engines, by name (`prv.6.4`)           |
-| `SqlHost`     | `SearchHost`    | joins the lifecycle: opens at bootstrap, closes at shutdown |
-| `@InjectSql`  | `@InjectSearch` | lazy accessor over the pool                                 |
+| sql-mono     | search-mono     | Role                                                        |
+| ------------ | --------------- | ----------------------------------------------------------- |
+| `SqlBase`    | `SearchBase`    | abstract base of an engine; drivers extend it               |
+| `SqlSetup`   | `SearchSetup`   | the setup chain, ending with `.attach()`                    |
+| `sqls`       | `searches`      | the pool of attached engines, by name (`prv.6.4`)           |
+| `SqlHost`    | `SearchHost`    | joins the lifecycle: opens at bootstrap, closes at shutdown |
+| `@InjectSql` | `@InjectSearch` | lazy accessor over the pool                                 |
 
 ## 3. Packages
 
 | Folder                 | Package                   | Library                          | Runs                |
 | ---------------------- | ------------------------- | -------------------------------- | ------------------- |
-| `workspaces/base`      | `@leyyo/search`           | none; `MemorySearchEngine`       | in process          |
+| `workspaces/base`      | `@leyyo/search`           | none; `SearchMemory`             | in process          |
 | `workspaces/elastic`   | `@leyyo/search-elastic`   | `@elastic/elasticsearch`         | server, HTTP        |
 | `workspaces/open`      | `@leyyo/search-open`      | `@opensearch-project/opensearch` | server, HTTP; AWS   |
 | `workspaces/meili`     | `@leyyo/search-meili`     | `meilisearch`                    | server, HTTP; cloud |
@@ -57,9 +57,9 @@ vector stores.
 ## 4. The API
 
 ```ts
-const catalog = MeiliSearchEngine.create('catalog')
-  .search({ timeoutMs: 5_000 })
-  .meilisearch({ host, apiKey })
+SearchMeili.create().configure(SEARCH_MEILI_CONFIG).attach(); // SEARCH_MEILI_*
+const catalog = SearchMeili.create('catalog')
+  .configure({ url, apiKey, timeoutMs: 5_000 }) // or SEARCH_MEILI_CONFIG: SEARCH_MEILI_CATALOG_*
   .attach();
 
 await catalog.ensureIndex('products', {
@@ -167,4 +167,11 @@ driver written so far.
 8. **A window of 1000** for `offset + limit` and a page of at most 250.
 9. **A subset of the list operators** that every engine can run; the rest is in `todo.md`.
 10. **The package names of `workspaces.md`** (`search-open` for OpenSearch, `search-meili`,
-    `search-flex`, `search-fuse`), each driver class `<Tech>SearchEngine`.
+    `search-flex`, `search-fuse`); the classes follow `dsr.2.2` since 2026-11-08 (`SearchOpen`,
+    `SearchMeili`, `SEARCH_OPEN_*`).
+11. **The dsr rule** (2026-11-08). `SearchBase`, `Search{Driver}` with one `.configure(...)` and
+    `.native(...)`, on-demand configs `SEARCH_{DRIVER}_*`, `main` as the default name,
+    `SearchMemory`. The drivers on other repos (couchbase on `@leyyo/document-couchbase`, postgres
+    on `@leyyo/sql-postgres`, mongo on `@leyyo/document-mongodb`, redis on `@leyyo/cache-redis`)
+    fall back to the roots' keys and share an attached root connection with the same parameters,
+    `.native(...)` included (`dsr.5.5`).

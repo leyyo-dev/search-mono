@@ -1,10 +1,18 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { config, ConfigLoadError, envSource } from '@leyyo/core';
 import { SearchQueryError, searches } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
-import { FlexSearch, FlexSearchEngine } from '@leyyo/search-flex';
+import {
+  FlexPresetItems,
+  FlexSearch,
+  FlexTokenizeItems,
+  SEARCH_FLEX_CONFIG,
+  SearchFlex,
+} from '@leyyo/search-flex';
+import en from '../src/assets/i18n/en.json' with { type: 'json' };
 
 // FlexSearch runs in the process, so the shared suite always runs.
-searchSuite(2, { attach: (name) => FlexSearchEngine.create(name).flexsearch({}).attach() });
+searchSuite(2, { attach: (name) => SearchFlex.create(name).configure({}).attach() });
 
 describe('[3.1] FlexSearch', () => {
   afterEach(() => {
@@ -12,8 +20,8 @@ describe('[3.1] FlexSearch', () => {
   });
 
   /** An open engine with one index of a title and notes. */
-  const open = async (name: string): Promise<FlexSearchEngine> => {
-    const engine = FlexSearchEngine.create(name).flexsearch({}).attach();
+  const open = async (name: string): Promise<SearchFlex> => {
+    const engine = SearchFlex.create(name).configure({}).attach();
     await engine.connect();
     await engine.ensureIndex('docs', {
       fields: { title: 'text', notes: { type: 'text', isArray: true }, lang: 'keyword' },
@@ -22,7 +30,7 @@ describe('[3.1] FlexSearch', () => {
   };
 
   /** The ids a query finds, in order. */
-  const ids = async (engine: FlexSearchEngine, query: string): Promise<string[]> =>
+  const ids = async (engine: SearchFlex, query: string): Promise<string[]> =>
     (await engine.search('docs', { query })).items.map((d) => d.id);
 
   it('[3.1.1] matches the words of a query across the text fields and array items', async () => {
@@ -63,7 +71,7 @@ describe('[3.1] FlexSearch', () => {
   });
 
   it('[3.1.4] takes the options of FlexSearch: strict words match no prefixes', async () => {
-    const engine = FlexSearchEngine.create('strict').flexsearch({ tokenize: 'strict' }).attach();
+    const engine = SearchFlex.create('strict').configure({ tokenize: 'strict' }).attach();
     await engine.connect();
     await engine.ensureIndex('docs', { fields: { title: 'text' } });
     await engine.upsert('docs', [{ id: 'a', title: 'Lighthouse' }]);
@@ -84,12 +92,83 @@ describe('[3.1] FlexSearch', () => {
   });
 
   it('[3.1.6] a query on an index without text fields finds nothing', async () => {
-    const engine = FlexSearchEngine.create('textless').flexsearch({}).attach();
+    const engine = SearchFlex.create('textless').configure({}).attach();
     await engine.connect();
     await engine.ensureIndex('codes', { fields: { code: 'keyword' } });
     await engine.upsert('codes', [{ id: 'a', code: 'harbor' }]);
     expect(await engine.search('codes', { query: 'harbor' })).toEqual({ items: [], total: 0 });
     expect((await engine.search('codes')).total).toBe(1);
     await engine.close();
+  });
+});
+
+describe('[3.2] config', () => {
+  afterEach(() => {
+    searches.$testReset();
+    config.$testReset();
+    vi.unstubAllEnvs();
+  });
+
+  it('[3.2.1] reads SEARCH_FLEX_*', () => {
+    vi.stubEnv('SEARCH_FLEX_PRESET', 'match');
+    vi.stubEnv('SEARCH_FLEX_TOKENIZE', 'full');
+    vi.stubEnv('SEARCH_FLEX_RESOLUTION', '5');
+    vi.stubEnv('SEARCH_FLEX_RTL', 'true');
+    vi.stubEnv('SEARCH_FLEX_TIMEOUT_MS', '500');
+    const engine = SearchFlex.create().configure(SEARCH_FLEX_CONFIG).attach();
+    config.load({ sources: [envSource()] });
+    expect(engine.$leyyo.options()).toMatchObject({
+      preset: 'match',
+      tokenize: 'full',
+      resolution: 5,
+      rtl: true,
+      timeoutMs: 500,
+    });
+  });
+
+  it('[3.2.2] a named engine reads SEARCH_FLEX_<NAME>_*', () => {
+    vi.stubEnv('SEARCH_FLEX_TOKENIZE', 'full');
+    vi.stubEnv('SEARCH_FLEX_DOCS_TOKENIZE', 'strict');
+    const engine = SearchFlex.create('docs').configure(SEARCH_FLEX_CONFIG).attach();
+    config.load({ sources: [envSource()] });
+    expect(engine.$leyyo.options()).toMatchObject({ tokenize: 'strict' });
+  });
+
+  it('[3.2.3] a tokenizer FlexSearch does not know stops connect with the config error', async () => {
+    vi.stubEnv('SEARCH_FLEX_TOKENIZE', 'sideways');
+    const engine = SearchFlex.create().configure(SEARCH_FLEX_CONFIG).attach();
+    config.load({ sources: [envSource()] });
+    await expect(engine.connect()).rejects.toBeInstanceOf(ConfigLoadError);
+    expect(engine.isConnected).toBe(false);
+  });
+
+  it('[3.2.4] takes the encoder from .native(...); the options win over it', async () => {
+    // tokenize is no option of .native(...); given anyway, the one of the options wins.
+    const engine = SearchFlex.create('native')
+      .configure({ tokenize: 'strict' })
+      .native({ encoder: 'Exact', tokenize: 'full' } as never)
+      .attach();
+    await engine.connect();
+    await engine.ensureIndex('docs', { fields: { title: 'text' } });
+    await engine.upsert('docs', [{ id: 'a', title: 'Lighthouse' }]);
+    // strict, not full: no part of a word matches.
+    expect((await engine.search('docs', { query: 'Lighth' })).total).toBe(0);
+    expect((await engine.search('docs', { query: 'Lighthouse' })).total).toBe(1);
+    // the encoder Exact keeps the case.
+    expect((await engine.search('docs', { query: 'lighthouse' })).total).toBe(0);
+    await engine.close();
+  });
+});
+
+describe('[3.3] en texts', () => {
+  const texts = en as Record<string, Record<string, string> | undefined>;
+
+  it('[3.3.1] every value of every literal has a text', () => {
+    expect(Object.keys(texts['leyyo.search.flex.FlexPreset'] ?? {}).sort()).toEqual(
+      [...FlexPresetItems].sort(),
+    );
+    expect(Object.keys(texts['leyyo.search.flex.FlexTokenize'] ?? {}).sort()).toEqual(
+      [...FlexTokenizeItems].sort(),
+    );
   });
 });

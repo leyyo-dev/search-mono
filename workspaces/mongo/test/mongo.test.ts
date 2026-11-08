@@ -1,6 +1,7 @@
-import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { config, envSource } from '@leyyo/core';
 import { documents } from '@leyyo/document';
-import { MongoStore } from '@leyyo/document-mongodb';
+import { DocumentMongodb, type DocumentMongodbOptions } from '@leyyo/document-mongodb';
 import {
   SearchAuthenticationError,
   SearchQueryError,
@@ -9,37 +10,55 @@ import {
   searches,
 } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
-import { MongoSearchEngine } from '@leyyo/search-mongo';
+import { SEARCH_MONGO_CONFIG, SearchMongo } from '@leyyo/search-mongo';
 
 // Runs against a MongoDB with Atlas Search (Atlas, `mongodb/mongodb-atlas-local`) when
-// MONGO_SEARCH_URL is set (mongodb://host:27017/database?directConnection=true); skipped otherwise.
-const url = process.env['MONGO_SEARCH_URL'];
+// SEARCH_MONGO_URL is set (mongodb://host:27017/?directConnection=true, with SEARCH_MONGO_DATABASE
+// or DOCUMENT_MONGODB_DATABASE); skipped otherwise.
+const url = process.env['SEARCH_MONGO_URL'];
 
-/** The store's options from a connection URL. */
-function storeOf(value: string): { url: string; database: string } {
-  const parsed = new URL(value);
-  return {
-    url: `${parsed.protocol}//${parsed.host}/${parsed.search}`,
-    database: parsed.pathname.slice(1),
-  };
-}
+/** The server of the tests; the URL is a secret of the config, so it has no fallback. */
+const server: DocumentMongodbOptions = {
+  url: url ?? 'mongodb://127.0.0.1:1',
+  database:
+    process.env['SEARCH_MONGO_DATABASE'] ??
+    process.env['DOCUMENT_MONGODB_DATABASE'] ??
+    'leyyo_test',
+};
+
+/** A server nobody listens on. */
+const NOWHERE: DocumentMongodbOptions = { url: 'mongodb://127.0.0.1:1', database: 'x' };
+
+/** The keys of the configs, cleared for the config tests. */
+const KEYS = [
+  'URL',
+  'DATABASE',
+  'USERNAME',
+  'PASSWORD',
+  'SCAN_LIMIT',
+  'INDEX_WAIT_MS',
+  'TIMEOUT_MS',
+];
 
 /** An error of the driver, by its name and code. */
 const mongoError = (name: string, code?: number): Error =>
   Object.assign(new Error('mongo failed'), { name, code });
 
 describe.skipIf(url === undefined)('[2] the shared suite on MongoDB Atlas Search', () => {
-  const store = MongoStore.create('search-suite')
-    .mongo(storeOf(url ?? 'mongodb://127.0.0.1:1/x'))
-    .attach();
+  // The engines share this attached store (dsr.5.5); attached when the suite runs, so a skipped
+  // suite leaves the pool empty.
+  let store: DocumentMongodb | undefined;
+  beforeAll(() => {
+    store = DocumentMongodb.create('search-suite').configure(server).attach();
+  });
 
   // Registered before the suite's own afterAll, so it runs after it: the suite drops first.
   afterAll(async () => {
-    await store.close();
+    await store?.close();
   });
 
   searchSuite(2, {
-    attach: (name) => MongoSearchEngine.create(name).store(store).attach(),
+    attach: (name) => SearchMongo.create(name).configure(server).attach(),
   });
 });
 
@@ -51,35 +70,32 @@ describe('[3.1] MongoDB Atlas Search', { timeout: 60_000 }, () => {
     for (const store of documents.list()) {
       await store.close();
     }
+    vi.restoreAllMocks();
     searches.$testReset();
     documents.$testReset();
   });
 
-  /** A store on the server of the tests, and an open engine on it. */
-  const open = async (): Promise<{ store: MongoStore; engine: MongoSearchEngine }> => {
-    const store = MongoStore.create('mongo')
-      .mongo(storeOf(url ?? ''))
-      .attach();
-    const engine = MongoSearchEngine.create('mongo-search').store(store).attach();
+  /** A store on the server of the tests, and an open engine sharing it. */
+  const open = async (): Promise<{ store: DocumentMongodb; engine: SearchMongo }> => {
+    const store = DocumentMongodb.create('mongo').configure(server).attach();
+    const engine = SearchMongo.create('mongo-search').configure(server).attach();
     await engine.connect();
+    expect(engine.store).toBe(store);
     return { store, engine };
   };
 
   it('[3.1.1] a server that cannot be reached stops connect', async () => {
-    const store = MongoStore.create()
-      .mongo({ url: 'mongodb://127.0.0.1:1', database: 'x', serverSelectionTimeoutMS: 500 })
+    const engine = SearchMongo.create()
+      .configure(NOWHERE)
+      .native({ serverSelectionTimeoutMS: 500 })
       .attach();
-    const engine = MongoSearchEngine.create().store(store).attach();
     await expect(engine.connect()).rejects.toThrow(SearchUnavailableError);
-  });
-
-  it('[3.1.2] a missing store stops connect with a developer error', async () => {
-    const engine = MongoSearchEngine.create().store('missing').attach();
-    await expect(engine.connect()).rejects.toMatchObject({ code: 'leyyo.document.not-found' });
+    expect(engine.isConnected).toBe(false);
+    expect(engine.store).toBeUndefined();
   });
 
   it('[3.1.3] maps the errors of the driver', () => {
-    const engine = MongoSearchEngine.create().attach();
+    const engine = SearchMongo.create().configure(NOWHERE).attach();
     expect(engine.mapError(mongoError('MongoNetworkTimeoutError'))).toBeInstanceOf(
       SearchUnavailableError,
     );
@@ -149,4 +165,139 @@ describe('[3.1] MongoDB Atlas Search', { timeout: 60_000 }, () => {
       }
     },
   );
+
+  it('[3.1.6] shares an attached store with the same parameters, else opens its own', async () => {
+    const root = DocumentMongodb.create('app').configure(NOWHERE).attach();
+    const opened = vi.spyOn(root, 'connect').mockResolvedValue();
+    // The wait and the timeout are the engine's own fields: they don't keep it from sharing.
+    const shared = SearchMongo.create('shared')
+      .configure({ ...NOWHERE, indexWaitMs: 1000, timeoutMs: 5000 })
+      .attach();
+    // Shared: the root is opened (the stub leaves it closed, so its client is not there yet).
+    await expect(shared.connect()).rejects.toMatchObject({ code: 'leyyo.document.not-open' });
+    expect(opened).toHaveBeenCalledOnce();
+    // Another database, or other options of the client: a store of its own.
+    const own = vi.spyOn(DocumentMongodb.prototype, 'connect').mockResolvedValue();
+    const other = SearchMongo.create('other')
+      .configure({ ...NOWHERE, database: 'y' })
+      .attach();
+    await expect(other.connect()).rejects.toMatchObject({ code: 'leyyo.document.not-open' });
+    const native = SearchMongo.create('native')
+      .configure(NOWHERE)
+      .native({ appName: 'search' })
+      .attach();
+    await expect(native.connect()).rejects.toMatchObject({ code: 'leyyo.document.not-open' });
+    expect(own).toHaveBeenCalledTimes(2);
+    const stores = own.mock.contexts as DocumentMongodb[];
+    expect(stores).not.toContain(root);
+    expect(stores[1]?.$leyyo.library).toEqual({ appName: 'search' });
+    expect(opened).toHaveBeenCalledOnce();
+  });
+
+  it('[3.1.7] several matching stores stop connect with a developer error', async () => {
+    DocumentMongodb.create('one').configure(NOWHERE).attach();
+    DocumentMongodb.create('two').configure(NOWHERE).attach();
+    const engine = SearchMongo.create().configure(NOWHERE).attach();
+    await expect(engine.connect()).rejects.toMatchObject({ code: 'leyyo.search.ambiguous-share' });
+  });
+});
+
+describe('[3.2] config', () => {
+  beforeAll(() => {
+    // The keys of the machine never reach these tests.
+    for (const field of KEYS) {
+      for (const prefix of ['SEARCH_MONGO', 'DOCUMENT_MONGODB', 'SEARCH_MONGO_REPORTS']) {
+        vi.stubEnv(`${prefix}_${field}`, undefined);
+      }
+    }
+  });
+
+  afterEach(() => {
+    searches.$testReset();
+    documents.$testReset();
+    config.$testReset();
+  });
+
+  afterAll(() => {
+    vi.unstubAllEnvs();
+  });
+
+  /** Runs a test with keys stubbed, cleared again after it. */
+  const withKeys = (values: Readonly<Record<string, string>>, run: () => void): void => {
+    for (const [key, value] of Object.entries(values)) {
+      vi.stubEnv(key, value);
+    }
+    try {
+      run();
+    } finally {
+      for (const key of Object.keys(values)) {
+        vi.stubEnv(key, undefined);
+      }
+    }
+  };
+
+  it('[3.2.1] the main name reads SEARCH_MONGO_*', () => {
+    withKeys(
+      {
+        SEARCH_MONGO_URL: 'mongodb://search:27017',
+        SEARCH_MONGO_DATABASE: 'docs',
+        SEARCH_MONGO_USERNAME: 'reader',
+        SEARCH_MONGO_PASSWORD: 'secret',
+        SEARCH_MONGO_INDEX_WAIT_MS: '5000',
+        SEARCH_MONGO_TIMEOUT_MS: '2000',
+      },
+      () => {
+        const engine = SearchMongo.create().configure(SEARCH_MONGO_CONFIG).attach();
+        config.load({ sources: [envSource()] });
+        expect(engine.$leyyo.options()).toMatchObject({
+          url: 'mongodb://search:27017',
+          database: 'docs',
+          username: 'reader',
+          password: 'secret',
+          indexWaitMs: 5000,
+          timeoutMs: 2000,
+        });
+      },
+    );
+  });
+
+  it('[3.2.2] falls back to DOCUMENT_MONGODB_*, except the secret URL and password', () => {
+    withKeys(
+      {
+        DOCUMENT_MONGODB_URL: 'mongodb://not-read',
+        DOCUMENT_MONGODB_DATABASE: 'app',
+        DOCUMENT_MONGODB_USERNAME: 'app',
+        DOCUMENT_MONGODB_PASSWORD: 'not-read',
+        SEARCH_MONGO_URL: 'mongodb://search:27017',
+      },
+      () => {
+        const engine = SearchMongo.create().configure(SEARCH_MONGO_CONFIG).attach();
+        config.load({ sources: [envSource()] });
+        const options = engine.$leyyo.options();
+        expect(options).toMatchObject({
+          url: 'mongodb://search:27017',
+          database: 'app',
+          username: 'app',
+        });
+        expect(options.password).toBeUndefined();
+      },
+    );
+  });
+
+  it('[3.2.3] another name reads SEARCH_MONGO_<NAME>_*, without the fallback', () => {
+    withKeys(
+      {
+        SEARCH_MONGO_REPORTS_URL: 'mongodb://reports:27017',
+        SEARCH_MONGO_REPORTS_DATABASE: 'reports',
+        DOCUMENT_MONGODB_USERNAME: 'not-read',
+      },
+      () => {
+        const engine = SearchMongo.create('reports').configure(SEARCH_MONGO_CONFIG).attach();
+        config.load({ sources: [envSource()] });
+        const options = engine.$leyyo.options();
+        expect(options).toMatchObject({ url: 'mongodb://reports:27017', database: 'reports' });
+        expect(options.username).toBeUndefined();
+      },
+    );
+  });
 });

@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { MemorySearchEngine, SearchQueryError, searches, searchMatcher } from '@leyyo/search';
+import { SearchMemory, SearchQueryError, searches, searchMatcher } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
 
 // The memory engine is the reference of the suite.
-searchSuite(6, { attach: (name) => MemorySearchEngine.create(name).memory().attach() });
+searchSuite(6, { attach: (name) => SearchMemory.create(name).configure({}).attach() });
 
 describe('[6.8] memory engine', () => {
   afterEach(() => {
@@ -11,7 +11,7 @@ describe('[6.8] memory engine', () => {
   });
 
   it('[6.8.1] ranks documents with more whole words of the query first', async () => {
-    const engine = MemorySearchEngine.create('rank').memory().attach();
+    const engine = SearchMemory.create('rank').configure({}).attach();
     await engine.connect();
     await engine.ensureIndex('docs', {
       fields: { title: 'text', notes: { type: 'text', isArray: true } },
@@ -30,7 +30,7 @@ describe('[6.8] memory engine', () => {
   });
 
   it('[6.8.2] a missing index is SearchQueryError, and documents are gone after close', async () => {
-    const engine = MemorySearchEngine.create('gone').memory().attach();
+    const engine = SearchMemory.create('gone').configure({}).attach();
     await engine.connect();
     await engine.ensureIndex('docs', { fields: { title: 'text' } });
     await engine.upsert('docs', [{ id: 'a', title: 'x' }]);

@@ -1,3 +1,23 @@
+<!-- prettier-ignore-start -->
+<!-- banner:start -->
+```text
+                                              ░██
+                                              ░██
+ ░███████  ░███████ ░██████  ░██░████░███████ ░████████
+░██       ░██    ░██     ░██ ░███   ░██    ░██░██    ░██
+ ░███████ ░█████████░███████ ░██    ░██       ░██    ░██
+       ░██░██      ░██   ░██ ░██    ░██    ░██░██    ░██
+ ░███████  ░███████ ░█████░██░██     ░███████ ░██    ░██
+
+ ░██████  ░█████████░██    ░██░██░████░███████
+      ░██      ░███ ░██    ░██░███   ░██    ░██
+ ░███████    ░███   ░██    ░██░██    ░█████████
+░██   ░██  ░███     ░██   ░███░██    ░██
+ ░█████░██░█████████ ░█████░██░██     ░███████
+```
+<!-- banner:end -->
+<!-- prettier-ignore-end -->
+
 🟩 leyyo
 🟩 search
 🟩 full-text-search
@@ -15,16 +35,29 @@ The Azure AI Search driver of `@leyyo/search`, on `@azure/search-documents` 13. 
 import the client from here (`azure`) and never install it themselves.
 
 ```ts
-import { AzureSearchEngine, azure } from '@leyyo/search-azure';
+import { SEARCH_AZURE_CONFIG, SearchAzure } from '@leyyo/search-azure';
 
-AzureSearchEngine.create('docs')
-  .azure({ endpoint, credential: new azure.AzureKeyCredential(adminKey) })
-  .attach();
+SearchAzure.create().configure(SEARCH_AZURE_CONFIG).attach(); // reads SEARCH_AZURE_*
+SearchAzure.create('docs').configure({ endpoint, apiKey: adminKey }).attach();
 // or a token credential of @azure/identity, with the options of the clients
-AzureSearchEngine.create('docs')
-  .azure({ endpoint, credential: new DefaultAzureCredential(), retryOptions: { maxRetries: 2 } })
+SearchAzure.create('docs')
+  .configure({ endpoint, credential: new DefaultAzureCredential() })
+  .native({ retryOptions: { maxRetries: 2 } })
   .attach();
 ```
+
+| Key                       | Field       | Notes                       |
+| ------------------------- | ----------- | --------------------------- |
+| `SEARCH_AZURE_ENDPOINT`   | `endpoint`  | required                    |
+| `SEARCH_AZURE_API_KEY`    | `apiKey`    | required, secret; admin key |
+| `SEARCH_AZURE_TIMEOUT_MS` | `timeoutMs` | how long a call may take    |
+
+An engine named other than `main` reads `SEARCH_AZURE_<NAME>_*`. The Azure library reads no
+environment variable of its own, so there are no aliases. A credential object (`credential`, a
+token credential of `@azure/identity` or a key credential) comes only from code, instead of
+`apiKey`: the options take one of the two, never both (`SearchAzureConf` is what the config
+carries, `SearchAzureOptions` adds `credential`). `.native(...)` takes the options of the clients
+(retries, proxy, user agent, the API version, an HTTP client of its own).
 
 The credential needs the rights to read the service statistics, make, change and delete indexes,
 and read and write documents (an admin key, or the roles Search Service Contributor and Search
@@ -67,5 +100,37 @@ keeps its fields and adds the new ones (Azure never drops a field; a changed typ
   4xx and a batch with a failed document (207) `SearchQueryError`.
 - An index name with two `_` in a row becomes a name Azure refuses (two dashes in a row).
 
-The shared suite runs when `AZURE_SEARCH_ENDPOINT` and `AZURE_SEARCH_KEY` (an admin key) are set;
-without them the unit tests run on a fake HTTP client of the SDK.
+The shared suite runs when `SEARCH_AZURE_ENDPOINT` and `SEARCH_AZURE_API_KEY` (an admin key) are
+set (Azure AI Search has no local server); without them the unit tests run on a fake HTTP
+client of the SDK.
+
+<!-- lists:start -->
+
+## Environment variables
+
+| Key                       | Type                 | Default    | Secret | Aliases |
+| ------------------------- | -------------------- | ---------- | ------ | ------- |
+| `SEARCH_AZURE_ENDPOINT`   | text                 | (required) |        |         |
+| `SEARCH_AZURE_API_KEY`    | text                 | (required) | secret |         |
+| `SEARCH_AZURE_TIMEOUT_MS` | integer \| undefined | (optional) |        |         |
+
+Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
+
+## Errors
+
+The package defines no error classes.
+
+## Developer error codes
+
+The codes of the `DeveloperError`s the package throws: a mistake in the code or its setup, never a runtime failure.
+
+| Code                                     | Message                                                        |
+| ---------------------------------------- | -------------------------------------------------------------- |
+| `leyyo.search.azure.missing-credential`  | An Azure AI Search engine needs apiKey or credential           |
+| `leyyo.search.azure.repeated-credential` | An Azure AI Search engine takes apiKey or credential, not both |
+
+## Literals
+
+The package defines no literals.
+
+<!-- lists:end -->

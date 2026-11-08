@@ -1,4 +1,4 @@
-import { BaseError } from '@leyyo/core';
+import { BaseError, logger } from '@leyyo/core';
 import {
   HttpClient,
   HttpClientNetworkError,
@@ -10,7 +10,7 @@ import {
 } from '@leyyo/http';
 import {
   SearchAuthenticationError,
-  SearchEngine,
+  SearchBase,
   SearchEngineError,
   SearchQueryError,
   SearchQuotaError,
@@ -26,33 +26,32 @@ import {
   type SearchPage,
   type SearchQuery,
   type SearchScalar,
-  type SearchSetupOptions,
+  type SearchSettings,
 } from '@leyyo/search';
+import { SearchSolrConfig, type SearchSolrOptions } from './config/solr.config.ts';
 
-/** The options of `.solr(...)`. */
-export interface SolrOptions {
-  /** The address of Solr, with its context path: `http://solr:8983/solr`. */
-  readonly url: string;
-  /** Gives the bearer token of every request, when Solr takes one; or `basicAuth`. */
-  readonly tokenProvider?: TokenProvider;
+/**
+ * The options of `.native(...)`: what the environment cannot carry. The `username`, `password` and
+ * `token` of the options win over the credentials given here.
+ */
+export interface SearchSolrNative {
+  /** Gives the bearer token of every request, read late; or `basicAuth`. */
+  readonly tokenProvider?: TokenProvider | undefined;
   /** The user and password of Basic auth, or a function that gives them; or `tokenProvider`. */
-  readonly basicAuth?: BasicCredentials | BasicAuthProvider;
+  readonly basicAuth?: BasicCredentials | BasicAuthProvider | undefined;
   /** Headers of every request; never `Authorization`. */
-  readonly headers?: Readonly<Record<string, string>>;
+  readonly headers?: Readonly<Record<string, string>> | undefined;
 }
 
-/** Options a Solr setup collects, by setup method. */
-export interface SolrSearchSetupOptions extends SearchSetupOptions {
-  readonly solr?: SolrOptions;
-}
+/** The setup of `SearchSolr`: `.configure(...)`, `.native(...)`, `.attach()`. */
+export class SearchSolrSetup extends SearchSetup<
+  SearchSolr,
+  SearchSolrOptions,
+  SearchSolrOptions,
+  SearchSolrNative
+> {}
 
-/** The setup of `SolrSearchEngine`: `.search(...)`, `.solr({ url })`, `.attach()`. */
-export class SolrSearchSetup extends SearchSetup<SolrSearchEngine, SolrSearchSetupOptions> {
-  /** Where Solr is and how to reach it; required. */
-  solr(options: SolrOptions): this {
-    return this.set('solr', options);
-  }
-}
+const log = logger.named('leyyo.search.solr');
 
 /** The documents part of an answer of Solr. */
 interface SolrDocuments {
@@ -90,31 +89,52 @@ const JSON_HEADERS = { Accept: 'application/json' };
 
 /**
  * Apache Solr in SolrCloud mode, through the `HttpClient` of `@leyyo/http`:
- * `SolrSearchEngine.create('docs').solr({ url }).attach()`. The application attaches an
- * http-client provider (`@leyyo/http-axios`). An index is a collection of one shard and one
- * replica on a copy of the `_default` configset, with the field guessing turned off: the declared
- * fields are added with the Schema API (indexed, not stored), and the document as written is kept
- * in the stored field `_src` and given back from there. Writes end with a soft commit, so they are
- * visible to searches when they return.
+ * `SearchSolr.create().configure(SEARCH_SOLR_CONFIG).attach()` reads `SEARCH_SOLR_*`,
+ * `.configure({ url })` takes the options. The application attaches an http-client provider
+ * (`@leyyo/http-axios`). An index is a collection of one shard and one replica on a copy of the
+ * `_default` configset, with the field guessing turned off: the declared fields are added with the
+ * Schema API (indexed, not stored), and the document as written is kept in the stored field `_src`
+ * and given back from there. Writes end with a soft commit, so they are visible to searches when
+ * they return.
  */
-export class SolrSearchEngine extends SearchEngine<HttpClient> {
-  private readonly _options: SolrOptions;
-  private readonly _requestTimeoutMs: number | undefined;
+export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
+  private readonly _library: SearchSolrNative;
 
   /** The setup of a Solr engine. */
-  static create(name?: string): SolrSearchSetup {
-    return new SolrSearchSetup(name, (o, n) => new SolrSearchEngine(n, o), ['solr']);
+  static create(name?: string): SearchSolrSetup {
+    return new SearchSolrSetup(
+      name,
+      (settings, n, library) => new SearchSolr(n, settings, library),
+      SearchSolrConfig,
+    );
   }
 
-  protected constructor(name: string | undefined, options: Readonly<SolrSearchSetupOptions>) {
-    super('solr', name, options.search?.timeoutMs);
-    // attach() checks that .solr(...) was called.
-    this._options = options.solr ?? { url: '' };
-    this._requestTimeoutMs = options.search?.timeoutMs;
+  protected constructor(
+    name: string,
+    settings: SearchSettings<SearchSolrOptions, SearchSolrOptions>,
+    library: SearchSolrNative | undefined,
+  ) {
+    super('solr', name, settings, library);
+    this._library = library ?? {};
   }
 
+  /** Creates the client; the credentials of the options win over those of `.native(...)`. */
   protected async open(): Promise<HttpClient> {
-    const { url, tokenProvider, basicAuth, headers } = this._options;
+    const { url, username, password, token, timeoutMs } = this.resolved();
+    const { headers } = this._library;
+    let { tokenProvider, basicAuth } = this._library;
+    if (token !== undefined || username !== undefined) {
+      if (tokenProvider !== undefined || basicAuth !== undefined) {
+        log.warn('the credentials of .native(...) are overridden by the options', {
+          engine: this.name,
+        });
+      }
+      tokenProvider = token === undefined ? undefined : () => token;
+      basicAuth =
+        token !== undefined || username === undefined
+          ? undefined
+          : { user: username, password: password ?? '' };
+    }
     const client = new HttpClient({
       name: 'solr',
       baseUrl: url,
@@ -122,7 +142,7 @@ export class SolrSearchEngine extends SearchEngine<HttpClient> {
       shouldSendCorrelationId: false,
       shouldPropagate: false,
       shouldSendToken: tokenProvider !== undefined || basicAuth !== undefined,
-      ...(this._requestTimeoutMs === undefined ? {} : { timeoutMs: this._requestTimeoutMs }),
+      ...(timeoutMs === undefined ? {} : { timeoutMs }),
       ...(tokenProvider === undefined ? {} : { tokenProvider }),
       ...(basicAuth === undefined ? {} : { basicAuth }),
       ...(headers === undefined ? {} : { headers }),

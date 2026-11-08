@@ -36,12 +36,28 @@ The Elasticsearch driver of `@leyyo/search`, on `@elastic/elasticsearch` 9. Appl
 the client from here (`elasticsearch`) and never install it themselves.
 
 ```ts
-import { ElasticSearchEngine } from '@leyyo/search-elastic';
+import { SEARCH_ELASTIC_CONFIG, SearchElastic } from '@leyyo/search-elastic';
 
-ElasticSearchEngine.create('catalog')
-  .elasticsearch({ node: 'http://localhost:9200', auth: { apiKey } })
+SearchElastic.create().configure(SEARCH_ELASTIC_CONFIG).attach(); // reads SEARCH_ELASTIC_*
+SearchElastic.create('catalog')
+  .configure({ nodes: ['https://localhost:9200'], apiKey, timeoutMs: 5_000 })
+  .native({ tls: { ca }, requestTimeout: 10_000 })
   .attach();
 ```
+
+| Key                         | Field       | Notes                                             |
+| --------------------------- | ----------- | ------------------------------------------------- |
+| `SEARCH_ELASTIC_NODES`      | `nodes`     | required; the addresses of the nodes, `;` between |
+| `SEARCH_ELASTIC_API_KEY`    | `apiKey`    | secret; wins over the user                        |
+| `SEARCH_ELASTIC_USERNAME`   | `username`  | the user of Basic auth; missing without security  |
+| `SEARCH_ELASTIC_PASSWORD`   | `password`  | secret; the password of the user                  |
+| `SEARCH_ELASTIC_TIMEOUT_MS` | `timeoutMs` | how long a call may take                          |
+
+An engine named other than `main` reads `SEARCH_ELASTIC_<NAME>_*`. The client reads no
+environment variable for its connection, so there are no aliases. `.native(...)` takes the rest of
+the client's options (TLS, its request timeout and retries, headers, sniffing, the connection
+pool); the nodes and the credentials of the options win (`node`, `nodes`, `auth` and `cloud` of
+`.native(...)` are dropped with a warning). Elastic Cloud is reached by its endpoint URL.
 
 An index is an Elasticsearch index with `dynamic: false`: the declared fields are mapped, other
 fields are only kept in `_source` and given back as they were.
@@ -61,3 +77,31 @@ when they return (after up to the index's refresh interval, 1 s by default); a w
 that does not exist fails instead of making one. A query matches the documents that have every
 word of it in some `text` field, the last word also as a prefix; without a sort the best matches
 come first, then by `id`.
+
+<!-- lists:start -->
+
+## Environment variables
+
+| Key                         | Type                 | Default    | Secret | Aliases |
+| --------------------------- | -------------------- | ---------- | ------ | ------- |
+| `SEARCH_ELASTIC_NODES`      | List<text>           | (required) |        |         |
+| `SEARCH_ELASTIC_API_KEY`    | text \| undefined    | (optional) | secret |         |
+| `SEARCH_ELASTIC_USERNAME`   | text \| undefined    | (optional) |        |         |
+| `SEARCH_ELASTIC_PASSWORD`   | text \| undefined    | (optional) | secret |         |
+| `SEARCH_ELASTIC_TIMEOUT_MS` | integer \| undefined | (optional) |        |         |
+
+Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
+
+## Errors
+
+The package defines no error classes.
+
+## Developer error codes
+
+The package defines no developer error codes.
+
+## Literals
+
+The package defines no literals.
+
+<!-- lists:end -->

@@ -1,8 +1,8 @@
 import './guard.ts';
 
 export {
-  PostgresSearchEngine,
-  PostgresSearchSetup,
-  type PostgresSearchOptions,
-  type PostgresSearchSetupOptions,
-} from './postgres.ts';
+  SEARCH_POSTGRES_CONFIG,
+  SearchPostgresConfig,
+  type SearchPostgresOptions,
+} from './config/postgres.config.ts';
+export { SearchPostgres, SearchPostgresSetup, type SearchPostgresNative } from './postgres.ts';

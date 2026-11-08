@@ -1,3 +1,25 @@
+<!-- prettier-ignore-start -->
+<!-- banner:start -->
+```text
+                                              ░██
+                                              ░██
+ ░███████  ░███████ ░██████  ░██░████░███████ ░████████
+░██       ░██    ░██     ░██ ░███   ░██    ░██░██    ░██
+ ░███████ ░█████████░███████ ░██    ░██       ░██    ░██
+       ░██░██      ░██   ░██ ░██    ░██    ░██░██    ░██
+ ░███████  ░███████ ░█████░██░██     ░███████ ░██    ░██
+
+               ░██          ░██                                              ░██
+                                                                             ░██
+░█████████████ ░██░████████ ░██ ░███████  ░███████ ░██████  ░██░████░███████ ░████████
+░██   ░██   ░██░██░██    ░██░██░██       ░██    ░██     ░██ ░███   ░██    ░██░██    ░██
+░██   ░██   ░██░██░██    ░██░██ ░███████ ░█████████░███████ ░██    ░██       ░██    ░██
+░██   ░██   ░██░██░██    ░██░██       ░██░██      ░██   ░██ ░██    ░██    ░██░██    ░██
+░██   ░██   ░██░██░██    ░██░██ ░███████  ░███████ ░█████░██░██     ░███████ ░██    ░██
+```
+<!-- banner:end -->
+<!-- prettier-ignore-end -->
+
 🟩 leyyo
 🟩 search
 🟩 full-text-search
@@ -14,14 +36,29 @@ The MiniSearch driver of `@leyyo/search`, on `minisearch` 7, in the process. App
 MiniSearch from here (`MiniSearch`) and never install it themselves.
 
 ```ts
-import { MiniSearchEngine } from '@leyyo/search-minisearch';
+import { SEARCH_MINISEARCH_CONFIG, SearchMinisearch } from '@leyyo/search-minisearch';
 
-MiniSearchEngine.create('docs').minisearch({}).attach();
-// or with MiniSearch's own options: tokenize, processTerm, searchOptions, autoVacuum, ...
-MiniSearchEngine.create('docs')
-  .minisearch({ searchOptions: { fuzzy: 0.2, boost: { title: 2 } } })
+SearchMinisearch.create().configure({}).attach(); // the defaults, no environment
+SearchMinisearch.create('docs').configure(SEARCH_MINISEARCH_CONFIG).attach(); // SEARCH_MINISEARCH_DOCS_*
+// MiniSearch's search options that a value carries, and its other options through .native(...)
+SearchMinisearch.create('docs')
+  .configure({ fuzzy: 0.2 })
+  .native({ searchOptions: { boost: { title: 2 } }, processTerm: (term) => term.toLowerCase() })
   .attach();
 ```
+
+| Key                            | Field       | Notes                                               |
+| ------------------------------ | ----------- | --------------------------------------------------- |
+| `SEARCH_MINISEARCH_FUZZY`      | `fuzzy`     | below `1` a share of the length, else edits; none   |
+| `SEARCH_MINISEARCH_MAX_FUZZY`  | `maxFuzzy`  | the most edits `fuzzy` allows                       |
+| `SEARCH_MINISEARCH_PREFIX`     | `prefix`    | every word a prefix (`true`) or none; the last only |
+| `SEARCH_MINISEARCH_TIMEOUT_MS` | `timeoutMs` | how long a call may take                            |
+
+An engine named other than `main` reads `SEARCH_MINISEARCH_<NAME>_*`. MiniSearch reads no
+environment variable of its own, so there are no aliases. `.native(...)` takes the options of
+MiniSearch that no value carries (`tokenize`, `processTerm`, `autoVacuum`, `searchOptions` such as
+`boost` and `weights`, ...); where it sets what the options set, the options win and a warning is
+logged.
 
 Every index keeps its documents in a `Map` in the process, next to a MiniSearch instance whose
 `fields` are the `text` fields (array items joined), its `idField` the Leyyo `id`. MiniSearch
@@ -34,9 +71,9 @@ sets and data rebuilt at start.
   (`combineWith: 'AND'`, always, whatever `searchOptions` say).
 - Only the last word also matches as the start of a longer one (`desert carav` finds _desert
   caravan_, `lighth keeper` does not find _lighthouse keeper_).
-- No fuzzy matching by default; `searchOptions.fuzzy` and `searchOptions.prefix` of the setup
-  replace the driver's defaults. MiniSearch's tokenizer splits on spaces and punctuation and
-  lowercases; no stemming or stop words unless `processTerm` adds them.
+- No fuzzy matching by default; the options `fuzzy` and `prefix` replace the driver's defaults.
+  MiniSearch's tokenizer splits on spaces and punctuation and lowercases; no stemming or stop
+  words unless `processTerm` adds them.
 - Without a sort, the highest MiniSearch (BM25+) scores first; ties by `id`.
 - The conditions, the sort and the page run in the process over the matches (`searchMatcher`), so
   every operator and sort of `@leyyo/search` works, and `total` is exact.
@@ -45,3 +82,30 @@ sets and data rebuilt at start.
 - A changed set of `text` fields (`ensureIndex` with more fields) builds the MiniSearch instance
   again from the documents.
 - `fields`, `idField`, `storeFields` and `extractField` belong to the driver.
+
+<!-- lists:start -->
+
+## Environment variables
+
+| Key                            | Type                 | Default    | Secret | Aliases |
+| ------------------------------ | -------------------- | ---------- | ------ | ------- |
+| `SEARCH_MINISEARCH_FUZZY`      | number \| undefined  | (optional) |        |         |
+| `SEARCH_MINISEARCH_MAX_FUZZY`  | integer \| undefined | (optional) |        |         |
+| `SEARCH_MINISEARCH_PREFIX`     | boolean \| undefined | (optional) |        |         |
+| `SEARCH_MINISEARCH_TIMEOUT_MS` | integer \| undefined | (optional) |        |         |
+
+Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
+
+## Errors
+
+The package defines no error classes.
+
+## Developer error codes
+
+The package defines no developer error codes.
+
+## Literals
+
+The package defines no literals.
+
+<!-- lists:end -->

@@ -1,3 +1,25 @@
+<!-- prettier-ignore-start -->
+<!-- banner:start -->
+```text
+                                              ░██
+                                              ░██
+ ░███████  ░███████ ░██████  ░██░████░███████ ░████████
+░██       ░██    ░██     ░██ ░███   ░██    ░██░██    ░██
+ ░███████ ░█████████░███████ ░██    ░██       ░██    ░██
+       ░██░██      ░██   ░██ ░██    ░██    ░██░██    ░██
+ ░███████  ░███████ ░█████░██░██     ░███████ ░██    ░██
+
+                    ░██
+                    ░██
+ ░███████  ░███████ ░██░██░████
+░██       ░██    ░██░██░███
+ ░███████ ░██    ░██░██░██
+       ░██░██    ░██░██░██
+ ░███████  ░███████ ░██░██
+```
+<!-- banner:end -->
+<!-- prettier-ignore-end -->
+
 🟩 leyyo
 🟩 search
 🟩 full-text-search
@@ -16,17 +38,31 @@ attaches an http-client provider (`@leyyo/http-axios`).
 
 ```ts
 import { AxiosProvider } from '@leyyo/http-axios';
-import { SolrSearchEngine } from '@leyyo/search-solr';
+import { SEARCH_SOLR_CONFIG, SearchSolr } from '@leyyo/search-solr';
 
 AxiosProvider.create().client({ timeoutMs: 60_000 }).attach();
-SolrSearchEngine.create('catalog')
-  .solr({ url: 'http://solr:8983/solr', basicAuth: { user, password } })
+SearchSolr.create().configure(SEARCH_SOLR_CONFIG).attach(); // reads SEARCH_SOLR_*
+SearchSolr.create('catalog')
+  .configure({ url: 'http://solr:8983/solr', username, password, timeoutMs: 30_000 })
+  .native({ headers: { 'Request-Source': 'catalog' } })
   .attach();
 ```
 
-Solr is a third party: no correlation id, no baggage, credentials only from `tokenProvider`
-(Bearer) or `basicAuth` (Basic). `.search({ timeoutMs })` is also the timeout of every request;
-otherwise the provider's. `native` is the `HttpClient`.
+| Key                      | Field       | Notes                                               |
+| ------------------------ | ----------- | --------------------------------------------------- |
+| `SEARCH_SOLR_URL`        | `url`       | required; the address of Solr with its context path |
+| `SEARCH_SOLR_USERNAME`   | `username`  | the user of Basic auth; missing without it          |
+| `SEARCH_SOLR_PASSWORD`   | `password`  | secret; the password of the user                    |
+| `SEARCH_SOLR_TOKEN`      | `token`     | secret; the bearer token, instead (wins)            |
+| `SEARCH_SOLR_TIMEOUT_MS` | `timeoutMs` | how long a call, and every request, may take        |
+
+An engine named other than `main` reads `SEARCH_SOLR_<NAME>_*`; there are no aliases.
+`.native(...)` takes what the environment cannot carry: `tokenProvider` (a bearer token read
+late), `basicAuth` (credentials or a function giving them) and `headers` of every request. The
+`username`, `password` and `token` of the options win over its credentials, with a warning.
+
+Solr is a third party: no correlation id, no baggage, credentials only when given. `timeoutMs` is
+also the timeout of every request; otherwise the provider's. `native` is the `HttpClient`.
 
 ## Indexes
 
@@ -70,6 +106,34 @@ A timeout or no answer is `SearchUnavailableError`; 401 and 403 `SearchAuthentic
 
 ## Tests
 
-`SOLR_URL=http://localhost:8983/solr npm test` runs the shared suite with `@leyyo/http-axios`;
+`SEARCH_SOLR_URL=http://localhost:8983/solr npm test` runs the shared suite with `@leyyo/http-axios`;
 without it, it is skipped. A fake server checks the status mapping either way. Solr makes a
 collection in seconds (tens of seconds on a slow Docker), so the tests have long timeouts.
+
+<!-- lists:start -->
+
+## Environment variables
+
+| Key                      | Type                 | Default    | Secret | Aliases |
+| ------------------------ | -------------------- | ---------- | ------ | ------- |
+| `SEARCH_SOLR_URL`        | text                 | (required) |        |         |
+| `SEARCH_SOLR_USERNAME`   | text \| undefined    | (optional) |        |         |
+| `SEARCH_SOLR_PASSWORD`   | text \| undefined    | (optional) | secret |         |
+| `SEARCH_SOLR_TOKEN`      | text \| undefined    | (optional) | secret |         |
+| `SEARCH_SOLR_TIMEOUT_MS` | integer \| undefined | (optional) |        |         |
+
+Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
+
+## Errors
+
+The package defines no error classes.
+
+## Developer error codes
+
+The package defines no developer error codes.
+
+## Literals
+
+The package defines no literals.
+
+<!-- lists:end -->

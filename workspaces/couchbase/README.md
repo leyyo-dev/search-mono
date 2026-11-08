@@ -1,3 +1,25 @@
+<!-- prettier-ignore-start -->
+<!-- banner:start -->
+```text
+                                              ░██
+                                              ░██
+ ░███████  ░███████ ░██████  ░██░████░███████ ░████████
+░██       ░██    ░██     ░██ ░███   ░██    ░██░██    ░██
+ ░███████ ░█████████░███████ ░██    ░██       ░██    ░██
+       ░██░██      ░██   ░██ ░██    ░██    ░██░██    ░██
+ ░███████  ░███████ ░█████░██░██     ░███████ ░██    ░██
+
+                                        ░██       ░██
+                                        ░██       ░██
+ ░███████  ░███████ ░██    ░██ ░███████ ░████████ ░████████  ░██████  ░███████  ░███████
+░██    ░██░██    ░██░██    ░██░██    ░██░██    ░██░██    ░██      ░██░██       ░██    ░██
+░██       ░██    ░██░██    ░██░██       ░██    ░██░██    ░██ ░███████ ░███████ ░█████████
+░██    ░██░██    ░██░██   ░███░██    ░██░██    ░██░███   ░██░██   ░██       ░██░██
+ ░███████  ░███████  ░█████░██ ░███████ ░██    ░██░██░█████  ░█████░██░███████  ░███████
+```
+<!-- banner:end -->
+<!-- prettier-ignore-end -->
+
 🟩 leyyo
 🟩 search
 🟩 full-text-search
@@ -15,17 +37,30 @@ later, over a store of `@leyyo/document-couchbase`. Applications install no Couc
 themselves.
 
 ```ts
-import { CouchbaseStore } from '@leyyo/document-couchbase';
-import { CouchbaseSearchEngine } from '@leyyo/search-couchbase';
+import { SEARCH_COUCHBASE_CONFIG, SearchCouchbase } from '@leyyo/search-couchbase';
 
-CouchbaseStore.create('main').couchbase({ url, bucket: 'app', username, password }).attach();
-CouchbaseSearchEngine.create('docs').store('main').couchbase({ scope: 'search' }).attach();
+// SEARCH_COUCHBASE_*, or DOCUMENT_COUCHBASE_* (except the password)
+const docs = SearchCouchbase.create().configure(SEARCH_COUCHBASE_CONFIG).attach();
+
+// or the options in code, and the SDK's connect options
+SearchCouchbase.create('docs')
+  .configure({ url, username, password, bucket: 'app', scope: 'search', waitMs: 30_000 })
+  .native({ timeouts: { searchTimeout: 30_000 } })
+  .attach();
 ```
 
-`.store(...)` takes the store's name, a DI token or the store itself (`default` when left out);
-the cluster belongs to the store, so closing the engine leaves it open. `.couchbase(...)` names the
-scope of the indexes (`search` by default, made when missing) and how long the engine waits for the
-Search service (`waitMs`, 60 s by default). The native client is that scope.
+`SEARCH_COUCHBASE_*` (`SearchCouchbaseConfig`) is the config of `@leyyo/document-couchbase` under
+its own prefix: a key that is not set falls back to `DOCUMENT_COUCHBASE_*`, except the password,
+which is set on its own (`SEARCH_COUCHBASE_PASSWORD`). An engine named other than `main` reads
+`SEARCH_COUCHBASE_<NAME>_*`, without the fallback. The indexes live in the bucket and the scope of
+the options (`_default` when missing; another scope is made when missing). The engine's own keys
+are `SEARCH_COUCHBASE_WAIT_MS`, how long it waits for the Search service (60 s when missing), and
+`SEARCH_COUCHBASE_TIMEOUT_MS`, how long a call may take.
+
+At bootstrap the engine shares an attached `DocumentCouchbase` with the same parameters and the
+same `.native(...)` (`waitMs` and `timeoutMs` don't count), or opens one of its own, which it closes
+with itself; a shared one stays its own host's. `store` gives that store once the engine is open;
+the native client is the scope.
 
 ## Mapping
 
@@ -43,16 +78,19 @@ was given (dates as epoch milliseconds, undeclared fields stored, never indexed)
 | `boolean`        | `boolean`                                                        |
 
 Arrays are mapped like their items, without doc values. A new field of the spec is added to the
-mapping and the service builds the index again; a field of another type fails with
-`SearchQueryError`.
+mapping and the service builds the index again in the background: until it is done, searches may
+miss documents. A field of another type fails with `SearchQueryError`. The Search service learns of
+a new collection a moment after the data service; making an index tries again until it does, within
+`waitMs`.
 
 ## Consistency
 
 The Search service indexes in the background. Every write and delete waits until the search index
 has taken it in: a search at the sequence numbers of its mutations (`at_plus`), so the write is
 visible when the call returns. The SDK's `consistentWith` names a scoped index by its short name,
-which the service ignores; the engine sends the vectors under the full name itself. Documents
-written before a field was added are indexed again in the background.
+which the service ignores; the engine sends the vectors under the full name itself. While a search
+index is built again after a change of its fields, the wait tries again until it answers, within
+`waitMs`. Documents written before a field was added are indexed again in the background.
 
 ## Searching
 
@@ -65,3 +103,28 @@ written before a field was added are indexed again in the background.
   without the field last; without a sort the service's score. `skip` and `limit` cut the page,
   `total_rows` is the total, and the documents come from KV in the order of the hits.
 - `count` is the total of `match_all`.
+
+<!-- lists:start -->
+
+## Environment variables
+
+| Key                           | Type                 | Default    | Secret | Aliases |
+| ----------------------------- | -------------------- | ---------- | ------ | ------- |
+| `SEARCH_COUCHBASE_WAIT_MS`    | integer \| undefined | (optional) |        |         |
+| `SEARCH_COUCHBASE_TIMEOUT_MS` | integer \| undefined | (optional) |        |         |
+
+Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
+
+## Errors
+
+The package defines no error classes.
+
+## Developer error codes
+
+The package defines no developer error codes.
+
+## Literals
+
+The package defines no literals.
+
+<!-- lists:end -->

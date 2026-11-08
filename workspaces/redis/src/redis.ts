@@ -1,8 +1,8 @@
-import { logger } from '@leyyo/core';
-import { createClient, type RedisSetupOptions } from '@leyyo/cache-redis';
+import { cache } from '@leyyo/cache';
+import { CacheRedis, type CacheRedisSetup, type RedisClient } from '@leyyo/cache-redis';
 import {
   SearchAuthenticationError,
-  SearchEngine,
+  SearchBase,
   SearchQueryError,
   SearchQuotaError,
   SearchSetup,
@@ -16,36 +16,26 @@ import {
   type SearchPage,
   type SearchQuery,
   type SearchScalar,
-  type SearchSetupOptions,
+  type SearchSettings,
 } from '@leyyo/search';
+import { SearchRedisConfig, type SearchRedisOptions } from './config/redis.config.ts';
 
-/** The options of node-redis's `createClient`. */
-export type RedisClientOptions = NonNullable<RedisSetupOptions['redis']>;
+/** The options of node-redis's `createClient`, as `@leyyo/cache-redis` takes them. */
+export type RedisClientOptions = Parameters<CacheRedisSetup['native']>[0];
 
 /** The node-redis client of a Redis search engine. */
-export type RedisSearchClient = ReturnType<typeof createClient>;
+export type RedisSearchClient = RedisClient;
 
-/** The options of `.redis(...)`. */
-export interface RedisSearchOptions extends RedisClientOptions {
-  /** The start of every key and index of the engine; `search:` when missing. */
-  readonly keyPrefix?: string;
-}
-
-/** Options a Redis search setup collects, by setup method. */
-export interface RedisSearchSetupOptions extends SearchSetupOptions {
-  readonly redis?: RedisSearchOptions;
-}
-
-/** The setup of `RedisSearchEngine`: `.search(...)`, `.redis({ url })`, `.attach()`. */
-export class RedisSearchSetup extends SearchSetup<RedisSearchEngine, RedisSearchSetupOptions> {
-  /**
-   * The options of node-redis's `createClient`, passed through, and the key prefix; required.
-   * Leyyo sets `disableOfflineQueue`.
-   */
-  redis(options: RedisSearchOptions): this {
-    return this.set('redis', options);
-  }
-}
+/**
+ * The setup of `SearchRedis`: `.configure(...)`, `.native(...)` with the options of node-redis for
+ * a connection of its own, `.attach()`.
+ */
+export class SearchRedisSetup extends SearchSetup<
+  SearchRedis,
+  SearchRedisOptions,
+  SearchRedisOptions,
+  RedisClientOptions
+> {}
 
 /** A reply of FT.SEARCH and FT.AGGREGATE (RESP3). */
 interface SearchReply {
@@ -70,53 +60,82 @@ const DIALECT = '2';
 /** The shortest prefix the query engine expands (`MINPREFIX`). */
 const MIN_PREFIX = 2;
 
-const log = logger.named('leyyo.search.redis');
-
 /**
- * A search engine on Redis with its query engine (Redis 8, or Redis Stack), on the node-redis of
- * `@leyyo/cache-redis`: `RedisSearchEngine.create('docs').redis({ url }).attach()`. A document is
- * the JSON `search:<index>:<id>`, kept as it was given; the index is the query engine index
- * `search:<index>` on those keys. Writes are indexed before they return. Redis keeps data in
- * memory: use a Redis kept for search, with persistence, never the cache one.
+ * A search engine on Redis with its query engine (Redis 8, or Redis Stack), on a connection of
+ * `@leyyo/cache-redis`: `SearchRedis.create().configure(SEARCH_REDIS_CONFIG).attach()` reads
+ * `SEARCH_REDIS_*`, `.configure({ url })` takes the options. At bootstrap it shares an attached
+ * `CacheRedis` with the same `url` and `prefix` and `.native(...)`, or opens one of its own, which
+ * it closes with itself. A document is the JSON `search:<index>:<id>`, kept as it was given; the
+ * index is the query engine index `search:<index>` on those keys. Writes are indexed before they
+ * return. Redis keeps data in memory: use a Redis kept for search, with persistence, never the
+ * cache one.
  */
-export class RedisSearchEngine extends SearchEngine<RedisSearchClient> {
-  private readonly _options: RedisClientOptions;
-  private readonly _prefix: string;
+export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOptions> {
+  private readonly _library: RedisClientOptions | undefined;
   private readonly _known = new Set<string>();
+  private _connection: CacheRedis | undefined;
+  private _isOwned = false;
 
   /** The setup of a Redis search engine. */
-  static create(name?: string): RedisSearchSetup {
-    return new RedisSearchSetup(name, (o, n) => new RedisSearchEngine(n, o), ['redis']);
+  static create(name?: string): SearchRedisSetup {
+    return new SearchRedisSetup(
+      name,
+      (settings, n, library) => new SearchRedis(n, settings, library),
+      SearchRedisConfig,
+    );
   }
 
-  protected constructor(name: string | undefined, options: Readonly<RedisSearchSetupOptions>) {
-    super('redis', name, options.search?.timeoutMs);
-    // attach() checks that .redis(...) was called.
-    const { keyPrefix, ...client } = options.redis ?? {};
-    this._options = client;
-    this._prefix = keyPrefix ?? 'search:';
+  protected constructor(
+    name: string,
+    settings: SearchSettings<SearchRedisOptions, SearchRedisOptions>,
+    library: RedisClientOptions | undefined,
+  ) {
+    super('redis', name, settings, library);
+    this._library = library;
   }
 
+  /** The connection of `@leyyo/cache-redis` it works on, its own or a shared one, once it is open. */
+  get connection(): CacheRedis | undefined {
+    return this._connection;
+  }
+
+  /**
+   * Shares an attached cache connection with the same parameters, or opens one of its own.
+   * @throws {DeveloperError} `leyyo.search.ambiguous-share` when several attached connections
+   * match.
+   */
   protected async open(): Promise<RedisSearchClient> {
-    const client = createClient({ ...this._options, disableOfflineQueue: true });
-    client.on('error', (e: unknown) => {
-      log.warn('redis connection failed', e instanceof Error ? e : undefined, {
-        engine: this.name,
-      });
-    });
+    const { url, prefix } = this.resolved();
+    const setup = CacheRedis.create(this.name).configure({ url, prefix });
+    const own = (this._library === undefined ? setup : setup.native(this._library)).$leyyo.build();
+    const attached = cache.list().filter((c): c is CacheRedis => c instanceof CacheRedis);
+    const shared = this.shareOf(own, attached);
+    const connection = shared ?? own;
     try {
-      await client.connect();
-      await client.ping();
-      return client;
+      // A shared connection may not be open yet when this engine starts first; opening it again
+      // is nothing, and its own host closes it.
+      await connection.connect();
+      await connection.native.ping();
     } catch (e) {
-      client.destroy();
+      if (shared === undefined) {
+        await own.close();
+      }
       throw e;
     }
+    this._connection = connection;
+    this._isOwned = shared === undefined;
+    return connection.native;
   }
 
-  protected async shut(native: RedisSearchClient): Promise<void> {
+  protected async shut(): Promise<void> {
+    const connection = this._connection;
+    const isOwned = this._isOwned;
+    this._connection = undefined;
+    this._isOwned = false;
     this._known.clear();
-    await native.close();
+    if (isOwned) {
+      await connection?.close();
+    }
   }
 
   protected async check(native: RedisSearchClient): Promise<void> {
@@ -327,7 +346,7 @@ export class RedisSearchEngine extends SearchEngine<RedisSearchClient> {
 
   /** The query engine index of an index. */
   private _indexOf(index: string): string {
-    return `${this._prefix}${index}`;
+    return `${this.resolved().keyPrefix ?? 'search:'}${index}`;
   }
 
   /** The key of a document. */

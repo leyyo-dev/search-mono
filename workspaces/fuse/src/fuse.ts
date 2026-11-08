@@ -1,6 +1,7 @@
 import Fuse, { type IFuseOptions } from 'fuse.js';
+import { logger } from '@leyyo/core';
 import {
-  SearchEngine,
+  SearchBase,
   SearchQueryError,
   SearchSetup,
   searchMatcher,
@@ -9,34 +10,43 @@ import {
   type SearchIndexShape,
   type SearchPage,
   type SearchQuery,
-  type SearchSetupOptions,
+  type SearchSettings,
 } from '@leyyo/search';
+import { SearchFuseConfig, type SearchFuseOptions } from './config/fuse.config.ts';
+
+/** The keys of the options of Fuse.js that the options of the engine set. */
+const OWN_KEYS = [
+  'threshold',
+  'distance',
+  'location',
+  'ignoreLocation',
+  'isCaseSensitive',
+  'ignoreDiacritics',
+  'minMatchCharLength',
+] as const;
+
+/** The options of Fuse.js. */
+type FuseOptions = IFuseOptions<SearchDocument>;
 
 /**
- * The options of Fuse.js that `.fuse(...)` passes through: how close a word must be and how
- * matches are scored. The keys are the `text` fields of the index and the score is always
- * included; both belong to Leyyo.
+ * The library's own options of `.native(...)`: the options of Fuse.js that no value carries (the
+ * tokenizer, `tokenMatch`, a sort function, `useExtendedSearch`, ...). The keys, the score and
+ * `getFn` belong to the driver; the options of `SearchFuseOptions` are the options'.
  */
-export type FuseSearchIndexOptions = Omit<
-  IFuseOptions<SearchDocument>,
-  'keys' | 'includeScore' | 'getFn'
+export type SearchFuseNative = Omit<
+  FuseOptions,
+  'keys' | 'includeScore' | 'getFn' | (typeof OWN_KEYS)[number]
 >;
 
-/** Options a Fuse.js setup collects, by setup method. */
-export interface FuseSearchSetupOptions extends SearchSetupOptions {
-  readonly fuse?: FuseSearchIndexOptions;
-}
+/** The setup of `SearchFuse`: `.configure(...)`, `.native(...)` with the options of Fuse.js, `.attach()`. */
+export class SearchFuseSetup extends SearchSetup<
+  SearchFuse,
+  SearchFuseOptions,
+  SearchFuseOptions,
+  SearchFuseNative
+> {}
 
-/** The setup of `FuseSearchEngine`: `.search(...)`, `.fuse({ threshold })`, `.attach()`. */
-export class FuseSearchSetup extends SearchSetup<FuseSearchEngine, FuseSearchSetupOptions> {
-  /**
-   * The options of Fuse.js, passed through over the defaults of the driver; required, `{}` for
-   * them.
-   */
-  fuse(options: FuseSearchIndexOptions): this {
-    return this.set('fuse', options);
-  }
-}
+const log = logger.named('leyyo.search.fuse');
 
 /** An index of the Fuse.js engine: its shape, its documents and the Fuse instance over them. */
 export interface FuseSearchIndex {
@@ -48,7 +58,7 @@ export interface FuseSearchIndex {
   fuse: Fuse<SearchDocument>;
 }
 
-/** The indexes of a Fuse.js engine, by name; the `native` of `FuseSearchEngine`. */
+/** The indexes of a Fuse.js engine, by name; the `native` of `SearchFuse`. */
 export type FuseSearchData = Map<string, FuseSearchIndex>;
 
 /**
@@ -56,7 +66,7 @@ export type FuseSearchData = Map<string, FuseSearchIndex>;
  * the `text` fields, each word compared to each word of the document, wherever it stands, with
  * about one typo in five letters.
  */
-const DEFAULTS: FuseSearchIndexOptions = {
+const DEFAULTS: FuseOptions = {
   useTokenSearch: true,
   tokenMatch: 'all',
   ignoreLocation: true,
@@ -64,28 +74,50 @@ const DEFAULTS: FuseSearchIndexOptions = {
 };
 
 /**
- * Fuse.js in the process: `FuseSearchEngine.create('docs').fuse({}).attach()`. Every index keeps
- * its documents in the process with a Fuse instance over their `text` fields. A query matches
- * the documents that have every word of it, each word fuzzily: a word of the document that
- * starts with it, contains it or is a few letters off. The best matches come first; the
- * conditions, the sort and the page run over the matches in the process. Its documents are gone
- * when it closes.
+ * Fuse.js in the process: `SearchFuse.create().configure({}).attach()` takes the options,
+ * `.configure(SEARCH_FUSE_CONFIG)` reads `SEARCH_FUSE_*`. Every index keeps its documents in the
+ * process with a Fuse instance over their `text` fields. A query matches the documents that have
+ * every word of it, each word fuzzily: a word of the document that starts with it, contains it or
+ * is a few letters off. The best matches come first; the conditions, the sort and the page run
+ * over the matches in the process. Its documents are gone when it closes.
  */
-export class FuseSearchEngine extends SearchEngine<FuseSearchData> {
-  private readonly _options: FuseSearchIndexOptions;
+export class SearchFuse extends SearchBase<FuseSearchData, SearchFuseOptions> {
+  private readonly _library: SearchFuseNative;
+  private _fuse: FuseOptions = DEFAULTS;
 
   /** The setup of a Fuse.js engine. */
-  static create(name?: string): FuseSearchSetup {
-    return new FuseSearchSetup(name, (o, n) => new FuseSearchEngine(n, o), ['fuse']);
+  static create(name?: string): SearchFuseSetup {
+    return new SearchFuseSetup(
+      name,
+      (settings, n, library) => new SearchFuse(n, settings, library),
+      SearchFuseConfig,
+    );
   }
 
-  protected constructor(name: string | undefined, options: Readonly<FuseSearchSetupOptions>) {
-    super('fuse', name, options.search?.timeoutMs);
-    // attach() checks that .fuse(...) was called.
-    this._options = options.fuse ?? {};
+  protected constructor(
+    name: string,
+    settings: SearchSettings<SearchFuseOptions, SearchFuseOptions>,
+    library: SearchFuseNative | undefined,
+  ) {
+    super('fuse', name, settings, library);
+    this._library = library ?? {};
   }
 
+  /** Takes the options of Fuse.js: the defaults, `.native(...)`, then the options. */
   protected open(): Promise<FuseSearchData> {
+    const options = this.resolved();
+    const own: FuseOptions = {};
+    for (const key of OWN_KEYS) {
+      const value = options[key];
+      if (value === undefined) {
+        continue;
+      }
+      if ((this._library as FuseOptions)[key] !== undefined) {
+        log.warn(`${key} of .native(...) is overridden by the options`, { engine: this.name });
+      }
+      Object.assign(own, { [key]: value });
+    }
+    this._fuse = { ...DEFAULTS, ...this._library, ...own };
     return Promise.resolve(new Map<string, FuseSearchIndex>());
   }
 
@@ -207,8 +239,7 @@ export class FuseSearchEngine extends SearchEngine<FuseSearchData> {
     documents: readonly SearchDocument[],
   ): Fuse<SearchDocument> {
     return new Fuse<SearchDocument>(documents, {
-      ...DEFAULTS,
-      ...this._options,
+      ...this._fuse,
       keys: this._textFieldsOf(shape),
       includeScore: true,
     });

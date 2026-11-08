@@ -1,8 +1,8 @@
-import type { BaseError } from '@leyyo/core';
+import { logger, type BaseError } from '@leyyo/core';
 import { Client, errors, type ClientOptions, type estypes } from '@elastic/elasticsearch';
 import {
   SearchAuthenticationError,
-  SearchEngine,
+  SearchBase,
   SearchQueryError,
   SearchQuotaError,
   SearchSetup,
@@ -14,27 +14,32 @@ import {
   type SearchIndexShape,
   type SearchPage,
   type SearchQuery,
-  type SearchSetupOptions,
+  type SearchSettings,
 } from '@leyyo/search';
-
-/** Options an Elasticsearch setup collects, by setup method. */
-export interface ElasticSearchSetupOptions extends SearchSetupOptions {
-  readonly elasticsearch?: ClientOptions;
-}
+import { SearchElasticConfig, type SearchElasticOptions } from './config/elastic.config.ts';
 
 /**
- * The setup of `ElasticSearchEngine`: `.search(...)`, `.elasticsearch({ node, auth })`,
+ * The library's own options of `.native(...)`: TLS, the request timeout and retries,
+ * headers, sniffing, the connection pool. The nodes and the credentials
+ * are the options'.
+ */
+export type SearchElasticNative = Omit<ClientOptions, 'node' | 'nodes' | 'auth' | 'cloud'>;
+
+/**
+ * The setup of `SearchElastic`: `.configure(...)`, `.native(...)` with the options of the client,
  * `.attach()`.
  */
-export class ElasticSearchSetup extends SearchSetup<
-  ElasticSearchEngine,
-  ElasticSearchSetupOptions
-> {
-  /** The options of Elasticsearch's `Client`, passed through; required. */
-  elasticsearch(options: ClientOptions): this {
-    return this.set('elasticsearch', options);
-  }
-}
+export class SearchElasticSetup extends SearchSetup<
+  SearchElastic,
+  SearchElasticOptions,
+  SearchElasticOptions,
+  SearchElasticNative
+> {}
+
+const log = logger.named('leyyo.search.elastic');
+
+/** The keys of the client's options that the options of the engine set. */
+const OWN_KEYS = ['node', 'nodes', 'auth', 'cloud'] as const;
 
 /** A query of Elasticsearch's DSL. */
 type Dsl = NonNullable<estypes.QueryDslQueryContainer>;
@@ -54,28 +59,55 @@ const PROPERTIES: Readonly<Record<SearchFieldType, estypes.MappingProperty>> = {
 };
 
 /**
- * An Elasticsearch engine: `ElasticSearchEngine.create('docs').elasticsearch({ node }).attach()`.
- * An index is an Elasticsearch index mapped with `dynamic: false`: the declared
+ * An Elasticsearch engine: `SearchElastic.create().configure(SEARCH_ELASTIC_CONFIG).attach()`
+ * reads `SEARCH_ELASTIC_*`, `.configure({ nodes, apiKey })` takes the options. An index is an Elasticsearch index mapped with `dynamic: false`: the declared
  * fields are mapped, undeclared ones only kept in `_source`. The id is the document's `_id` and
  * a `keyword` field `id`; dates are `date` fields of epoch milliseconds. Writes wait for the
  * refresh, so they are visible to searches when they return.
  */
-export class ElasticSearchEngine extends SearchEngine<Client> {
-  private readonly _options: ClientOptions;
+export class SearchElastic extends SearchBase<Client, SearchElasticOptions> {
+  private readonly _library: SearchElasticNative;
 
   /** The setup of an Elasticsearch engine. */
-  static create(name?: string): ElasticSearchSetup {
-    return new ElasticSearchSetup(name, (o, n) => new ElasticSearchEngine(n, o), ['elasticsearch']);
+  static create(name?: string): SearchElasticSetup {
+    return new SearchElasticSetup(
+      name,
+      (settings, n, library) => new SearchElastic(n, settings, library),
+      SearchElasticConfig,
+    );
   }
 
-  protected constructor(name: string | undefined, options: Readonly<ElasticSearchSetupOptions>) {
-    super('elastic', name, options.search?.timeoutMs);
-    // attach() checks that .elasticsearch(...) was called.
-    this._options = options.elasticsearch ?? {};
+  protected constructor(
+    name: string,
+    settings: SearchSettings<SearchElasticOptions, SearchElasticOptions>,
+    library: SearchElasticNative | undefined,
+  ) {
+    super('elastic', name, settings, library);
+    this._library = library ?? {};
   }
 
+  /** Creates the client; the nodes and the credentials of the options win over `.native(...)`. */
   protected async open(): Promise<Client> {
-    const client = new Client(this._options);
+    const { nodes, apiKey, username, password } = this.resolved();
+    for (const key of OWN_KEYS) {
+      if ((this._library as ClientOptions)[key] !== undefined) {
+        log.warn(`${key} of .native(...) is overridden by the options`, { engine: this.name });
+      }
+    }
+    const library = Object.fromEntries(
+      Object.entries(this._library).filter(([k]) => !(OWN_KEYS as readonly string[]).includes(k)),
+    ) as SearchElasticNative;
+    const auth =
+      apiKey === undefined
+        ? username === undefined
+          ? undefined
+          : { username, password: password ?? '' }
+        : { apiKey };
+    const client = new Client({
+      ...library,
+      nodes: [...nodes],
+      ...(auth === undefined ? {} : { auth }),
+    });
     try {
       await client.info();
     } catch (e) {

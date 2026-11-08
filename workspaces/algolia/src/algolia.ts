@@ -6,7 +6,7 @@ import {
 } from 'algoliasearch';
 import {
   SearchAuthenticationError,
-  SearchEngine,
+  SearchBase,
   SearchQueryError,
   SearchQuotaError,
   SearchSetup,
@@ -19,41 +19,34 @@ import {
   type SearchPage,
   type SearchQuery,
   type SearchScalar,
-  type SearchSetupOptions,
+  type SearchSettings,
 } from '@leyyo/search';
+import { SearchAlgoliaConfig, type SearchAlgoliaOptions } from './config/algolia.config.ts';
 
-/** The options of `algoliasearch(appId, apiKey, options)`. */
-type ClientOptions = NonNullable<Parameters<typeof algoliasearch>[2]>;
+/**
+ * The library's own options of `.native(...)`: the options of `algoliasearch(appId, apiKey,
+ * options)` (timeouts, hosts, a requester of its own, ...). The application and its key are the
+ * options'.
+ */
+export type SearchAlgoliaNative = NonNullable<Parameters<typeof algoliasearch>[2]>;
 
-/** The options of `.algolia(...)`: the application, its key and the options of the client. */
-export interface AlgoliaSearchClientOptions extends ClientOptions {
-  /** The id of the Algolia application. */
-  readonly appId: string;
-  /** An API key with the rights to search, write, list, change settings of and delete indexes. */
-  readonly apiKey: string;
-}
-
-/** Options an Algolia setup collects, by setup method. */
-export interface AlgoliaSearchSetupOptions extends SearchSetupOptions {
-  readonly algolia?: AlgoliaSearchClientOptions;
-}
-
-/** The setup of `AlgoliaSearchEngine`: `.search(...)`, `.algolia({ appId, apiKey })`, `.attach()`. */
-export class AlgoliaSearchSetup extends SearchSetup<
-  AlgoliaSearchEngine,
-  AlgoliaSearchSetupOptions
-> {
-  /** The application, its key and the options of `algoliasearch(...)`, passed through; required. */
-  algolia(options: AlgoliaSearchClientOptions): this {
-    return this.set('algolia', options);
-  }
-}
+/**
+ * The setup of `SearchAlgolia`: `.configure(...)`, `.native(...)` with the options of the client,
+ * `.attach()`.
+ */
+export class SearchAlgoliaSetup extends SearchSetup<
+  SearchAlgolia,
+  SearchAlgoliaOptions,
+  SearchAlgoliaOptions,
+  SearchAlgoliaNative
+> {}
 
 /** The most hits Algolia gives for one search (its `paginationLimitedTo`). */
 const WINDOW = 1000;
 
 /**
- * An Algolia engine: `AlgoliaSearchEngine.create('docs').algolia({ appId, apiKey }).attach()`.
+ * An Algolia engine: `SearchAlgolia.create().configure(SEARCH_ALGOLIA_CONFIG).attach()` reads
+ * `SEARCH_ALGOLIA_*`, `.configure({ appId, apiKey })` takes the options.
  * An index is an Algolia index: the `text` fields are its searchable attributes, the keyword,
  * boolean and array fields filter-only facets, numbers and dates (epoch milliseconds) numeric
  * attributes, the id its `objectID`. A query finds the records with every word of it, the last
@@ -61,23 +54,31 @@ const WINDOW = 1000;
  * visible when the call returns. Algolia sorts only by relevance per query: a search with a
  * sort takes the first 1000 matches and sorts and pages them in the process.
  */
-export class AlgoliaSearchEngine extends SearchEngine<Algoliasearch> {
-  private readonly _options: AlgoliaSearchClientOptions;
+export class SearchAlgolia extends SearchBase<Algoliasearch, SearchAlgoliaOptions> {
+  private readonly _library: SearchAlgoliaNative;
 
   /** The setup of an Algolia engine. */
-  static create(name?: string): AlgoliaSearchSetup {
-    return new AlgoliaSearchSetup(name, (o, n) => new AlgoliaSearchEngine(n, o), ['algolia']);
+  static create(name?: string): SearchAlgoliaSetup {
+    return new SearchAlgoliaSetup(
+      name,
+      (settings, n, library) => new SearchAlgolia(n, settings, library),
+      SearchAlgoliaConfig,
+    );
   }
 
-  protected constructor(name: string | undefined, options: Readonly<AlgoliaSearchSetupOptions>) {
-    super('algolia', name, options.search?.timeoutMs);
-    // attach() checks that .algolia(...) was called.
-    this._options = options.algolia ?? { appId: '', apiKey: '' };
+  protected constructor(
+    name: string,
+    settings: SearchSettings<SearchAlgoliaOptions, SearchAlgoliaOptions>,
+    library: SearchAlgoliaNative | undefined,
+  ) {
+    super('algolia', name, settings, library);
+    this._library = library ?? {};
   }
 
+  /** Creates the client with the application and the key of the options and `.native(...)`. */
   protected async open(): Promise<Algoliasearch> {
-    const { appId, apiKey, ...options } = this._options;
-    const client = algoliasearch(appId, apiKey, options);
+    const { appId, apiKey } = this.resolved();
+    const client = algoliasearch(appId, apiKey, this._library);
     await client.listIndices({ hitsPerPage: 1 });
     return client;
   }

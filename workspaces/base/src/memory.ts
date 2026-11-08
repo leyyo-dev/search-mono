@@ -1,13 +1,15 @@
 import { SearchQueryError, type SearchErrorClass } from './errors.ts';
 import { searchMatcher } from './matcher.ts';
-import { SearchSetup, type SearchSetupOptions } from './setup.ts';
+import { SearchSetup } from './setup.ts';
 import {
-  SearchEngine,
+  SearchBase,
+  type SearchOptions,
+  type SearchSettings,
   type SearchDocument,
   type SearchIndexShape,
   type SearchPage,
   type SearchQuery,
-} from './engine.ts';
+} from './base.ts';
 
 /** An index of the memory engine: its shape and its documents by id. */
 export interface MemorySearchIndex {
@@ -17,36 +19,27 @@ export interface MemorySearchIndex {
   readonly documents: Map<string, SearchDocument>;
 }
 
-/** The indexes of a memory engine, by name; the `native` of `MemorySearchEngine`. */
+/** The indexes of a memory engine, by name; the `native` of `SearchMemory`. */
 export type MemorySearchData = Map<string, MemorySearchIndex>;
 
-/** Options a memory setup collects, by setup method. */
-export interface MemorySearchSetupOptions extends SearchSetupOptions {
-  readonly memory?: true;
-}
-
-/** The setup of `MemorySearchEngine`: `.search(...)`, `.memory()`, `.attach()`. */
-export class MemorySearchSetup extends SearchSetup<MemorySearchEngine, MemorySearchSetupOptions> {
-  /** Keeps the documents in the process; required. */
-  memory(): this {
-    return this.set('memory', true);
-  }
-}
+/** The setup of `SearchMemory`: `.configure({})`, `.attach()`. */
+export class SearchMemorySetup extends SearchSetup<SearchMemory, SearchOptions> {}
 
 /**
- * A search engine in the process, for tests and small sets: `MemorySearchEngine.create().memory()
- * .attach()`. It reads every document: a query matches a document when each of its words starts
- * a word of the document's `text` fields, and the documents with more whole words first. No
- * typo tolerance, stemming or language rules. Its documents are gone when it closes.
+ * A search engine in the process, for tests and small sets (`prv.6.8`):
+ * `SearchMemory.create().configure({}).attach()`. It has no config: `.configure(...)` takes only
+ * options. It reads every document: a query matches a document when each of its words starts a
+ * word of the document's `text` fields, and the documents with more whole words first. No typo
+ * tolerance, stemming or language rules. Its documents are gone when it closes.
  */
-export class MemorySearchEngine extends SearchEngine<MemorySearchData> {
+export class SearchMemory extends SearchBase<MemorySearchData> {
   /** The setup of a memory engine. */
-  static create(name?: string): MemorySearchSetup {
-    return new MemorySearchSetup(name, (o, n) => new MemorySearchEngine(n, o), ['memory']);
+  static create(name?: string): SearchMemorySetup {
+    return new SearchMemorySetup(name, (settings, n) => new SearchMemory(n, settings), undefined);
   }
 
-  protected constructor(name: string | undefined, options: Readonly<MemorySearchSetupOptions>) {
-    super('memory', name, options.search?.timeoutMs);
+  protected constructor(name: string, settings: SearchSettings<SearchOptions, SearchOptions>) {
+    super('memory', name, settings);
   }
 
   protected open(): Promise<MemorySearchData> {

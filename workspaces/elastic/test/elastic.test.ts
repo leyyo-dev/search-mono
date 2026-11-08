@@ -1,16 +1,23 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { config, ConfigLoadError, envSource } from '@leyyo/core';
 import { SearchQueryError, SearchUnavailableError, searches } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
-import { ElasticSearchEngine } from '@leyyo/search-elastic';
+import { SEARCH_ELASTIC_CONFIG, SearchElastic } from '@leyyo/search-elastic';
 
-const url = process.env['ELASTIC_URL'];
+// Runs against a server when SEARCH_ELASTIC_NODES is set (`;` between the nodes, with
+// SEARCH_ELASTIC_USERNAME and SEARCH_ELASTIC_PASSWORD for a server with security); skipped otherwise.
+const url = process.env['SEARCH_ELASTIC_NODES'];
+const username = process.env['SEARCH_ELASTIC_USERNAME'];
+const password = process.env['SEARCH_ELASTIC_PASSWORD'];
+const server = {
+  nodes: (url ?? '').split(';'),
+  ...(username === undefined ? {} : { username }),
+  ...(password === undefined ? {} : { password }),
+};
 
 describe.skipIf(url === undefined)('[2] the shared suite on Elasticsearch', () => {
   searchSuite(2, {
-    attach: (name) =>
-      ElasticSearchEngine.create(name)
-        .elasticsearch({ node: url ?? '' })
-        .attach(),
+    attach: (name) => SearchElastic.create(name).configure(server).attach(),
   });
 });
 
@@ -21,8 +28,9 @@ describe('[3.1] Elasticsearch', { timeout: 60_000 }, () => {
   });
 
   it('[3.1.1] a server that cannot be reached stops connect', async () => {
-    const engine = ElasticSearchEngine.create('missing')
-      .elasticsearch({ node: 'http://127.0.0.1:1', maxRetries: 0, requestTimeout: 1000 })
+    const engine = SearchElastic.create('missing')
+      .configure({ nodes: ['http://127.0.0.1:1'] })
+      .native({ maxRetries: 0, requestTimeout: 1000 })
       .attach();
     await expect(engine.connect()).rejects.toThrow(SearchUnavailableError);
     expect(engine.isConnected).toBe(false);
@@ -31,9 +39,7 @@ describe('[3.1] Elasticsearch', { timeout: 60_000 }, () => {
   it.skipIf(url === undefined)(
     '[3.1.2] maps the declared fields, keeps undeclared ones out of the mapping',
     async () => {
-      const engine = ElasticSearchEngine.create('mapping')
-        .elasticsearch({ node: url ?? '' })
-        .attach();
+      const engine = SearchElastic.create('mapping').configure(server).attach();
       await engine.connect();
       const index = `leyyo_mapping_${String(process.pid)}`;
       try {
@@ -63,9 +69,7 @@ describe('[3.1] Elasticsearch', { timeout: 60_000 }, () => {
   it.skipIf(url === undefined)(
     '[3.1.3] a write to an index that does not exist is SearchQueryError and makes none',
     async () => {
-      const engine = ElasticSearchEngine.create('no-index')
-        .elasticsearch({ node: url ?? '' })
-        .attach();
+      const engine = SearchElastic.create('no-index').configure(server).attach();
       await engine.connect();
       const index = `leyyo_missing_${String(process.pid)}`;
       engine.define(index, { fields: { title: 'text' } });
@@ -86,9 +90,7 @@ describe('[3.1] Elasticsearch', { timeout: 60_000 }, () => {
   it.skipIf(url === undefined)(
     '[3.1.4] the words of a query may be spread over several text fields',
     async () => {
-      const engine = ElasticSearchEngine.create('fields')
-        .elasticsearch({ node: url ?? '' })
-        .attach();
+      const engine = SearchElastic.create('fields').configure(server).attach();
       await engine.connect();
       const index = `leyyo_fields_${String(process.pid)}`;
       try {
@@ -111,4 +113,39 @@ describe('[3.1] Elasticsearch', { timeout: 60_000 }, () => {
       }
     },
   );
+});
+
+describe('[3.2] config', () => {
+  afterEach(() => {
+    searches.$testReset();
+    config.$testReset();
+    vi.unstubAllEnvs();
+  });
+
+  it('[3.2.1] reads SEARCH_ELASTIC_*, and SEARCH_ELASTIC_<NAME>_* for a named engine', () => {
+    vi.stubEnv('SEARCH_ELASTIC_NODES', 'http://a:9200;http://b:9200');
+    vi.stubEnv('SEARCH_ELASTIC_API_KEY', 'key');
+    vi.stubEnv('SEARCH_ELASTIC_USERNAME', 'user');
+    vi.stubEnv('SEARCH_ELASTIC_PASSWORD', 'secret');
+    vi.stubEnv('SEARCH_ELASTIC_TIMEOUT_MS', '5000');
+    vi.stubEnv('SEARCH_ELASTIC_DOCS_NODES', 'http://docs:9200');
+    const main = SearchElastic.create().configure(SEARCH_ELASTIC_CONFIG).attach();
+    const docs = SearchElastic.create('docs').configure(SEARCH_ELASTIC_CONFIG).attach();
+    config.load({ sources: [envSource()] });
+    expect(main.$leyyo.options()).toMatchObject({
+      nodes: ['http://a:9200', 'http://b:9200'],
+      apiKey: 'key',
+      username: 'user',
+      password: 'secret',
+      timeoutMs: 5000,
+    });
+    expect(docs.$leyyo.options()).toMatchObject({ nodes: ['http://docs:9200'] });
+  });
+
+  it('[3.2.2] a missing config stops connect with the config error', async () => {
+    vi.stubEnv('SEARCH_ELASTIC_NODES', undefined);
+    const engine = SearchElastic.create().configure(SEARCH_ELASTIC_CONFIG).attach();
+    config.load({ sources: [envSource()] });
+    await expect(engine.connect()).rejects.toBeInstanceOf(ConfigLoadError);
+  });
 });

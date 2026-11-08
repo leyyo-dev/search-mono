@@ -1,0 +1,33 @@
+import { Config, Field } from '@leyyo/core';
+import { CacheRedisConfig, type CacheRedisOptions } from '@leyyo/cache-redis';
+import type { SearchOptions } from '@leyyo/search';
+
+/** The FQN of `SearchRedisConfig`, its token in `.configure(...)`. */
+export const SEARCH_REDIS_CONFIG = 'leyyo.search.redis.SearchRedisConfig';
+
+/**
+ * The options of a Redis search engine: those of the connection of `@leyyo/cache-redis` it runs on
+ * (`url`, `prefix`; the keys of the engine use `keyPrefix` instead), and the start of its keys.
+ */
+export interface SearchRedisOptions extends CacheRedisOptions, SearchOptions {
+  /** The start of every key and index of the engine; `search:` when missing. */
+  readonly keyPrefix?: string | undefined;
+}
+
+/**
+ * The config of a Redis search engine, `SEARCH_REDIS_*`, read only when an engine uses it
+ * (`.configure(SEARCH_REDIS_CONFIG)`). It is `CacheRedisConfig` under its own prefix: a key that is
+ * not set falls back to `CACHE_REDIS_*`, except the URL, which is a secret (`SEARCH_REDIS_URL` is
+ * set on its own).
+ */
+@Config(SEARCH_REDIS_CONFIG, {
+  prefix: 'SEARCH_REDIS',
+  onDemand: true,
+  fallback: 'CACHE_REDIS',
+})
+export class SearchRedisConfig extends CacheRedisConfig implements SearchRedisOptions {
+  /** `SEARCH_REDIS_KEY_PREFIX`: the start of every key and index; `search:` when missing. */
+  @Field('text | undefined') keyPrefix: string | undefined;
+  /** `SEARCH_REDIS_TIMEOUT_MS`: how long a call may take; no limit when missing. */
+  @Field('integer | undefined') timeoutMs: number | undefined;
+}

@@ -36,12 +36,28 @@ The OpenSearch driver of `@leyyo/search`, on `@opensearch-project/opensearch` 3.
 import the client from here (`opensearch`) and never install it themselves.
 
 ```ts
-import { OpenSearchEngine } from '@leyyo/search-open';
+import { SEARCH_OPEN_CONFIG, SearchOpen } from '@leyyo/search-open';
 
-OpenSearchEngine.create('catalog')
-  .opensearch({ node: 'http://localhost:9200', auth: { username, password } })
+SearchOpen.create().configure(SEARCH_OPEN_CONFIG).attach(); // reads SEARCH_OPEN_*
+SearchOpen.create('catalog')
+  .configure({ nodes: ['https://localhost:9200'], username, password, timeoutMs: 5_000 })
+  .native({ ssl: { ca }, requestTimeout: 10_000 })
   .attach();
 ```
+
+| Key                      | Field       | Notes                                             |
+| ------------------------ | ----------- | ------------------------------------------------- |
+| `SEARCH_OPEN_NODES`      | `nodes`     | required; the addresses of the nodes, `;` between |
+| `SEARCH_OPEN_USERNAME`   | `username`  | the user of Basic auth; missing without security  |
+| `SEARCH_OPEN_PASSWORD`   | `password`  | secret; the password of the user                  |
+| `SEARCH_OPEN_TIMEOUT_MS` | `timeoutMs` | how long a call may take                          |
+
+An engine named other than `main` reads `SEARCH_OPEN_<NAME>_*`. The client reads no environment
+variable for its connection, so there are no aliases. `.native(...)` takes the rest of the
+client's options (TLS, its request timeout and retries, headers, sniffing); the nodes and the
+credentials of the options win (`node`, `nodes` and `auth` of `.native(...)` are dropped with a
+warning). Amazon OpenSearch Service with IAM: spread `AwsSigv4Signer({ region, getCredentials })`
+of `opensearch` into `.native(...)` and leave the user out.
 
 An index is an OpenSearch index with `dynamic: false`: the declared fields are mapped, other
 fields are only kept in `_source` and given back as they were.
@@ -61,3 +77,30 @@ when they return (after up to the index's refresh interval, 1 s by default); a w
 that does not exist fails instead of making one. A query matches the documents that have every
 word of it in some `text` field, the last word also as a prefix; without a sort the best matches
 come first, then by `id`.
+
+<!-- lists:start -->
+
+## Environment variables
+
+| Key                      | Type                 | Default    | Secret | Aliases |
+| ------------------------ | -------------------- | ---------- | ------ | ------- |
+| `SEARCH_OPEN_NODES`      | List<text>           | (required) |        |         |
+| `SEARCH_OPEN_USERNAME`   | text \| undefined    | (optional) |        |         |
+| `SEARCH_OPEN_PASSWORD`   | text \| undefined    | (optional) | secret |         |
+| `SEARCH_OPEN_TIMEOUT_MS` | integer \| undefined | (optional) |        |         |
+
+Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
+
+## Errors
+
+The package defines no error classes.
+
+## Developer error codes
+
+The package defines no developer error codes.
+
+## Literals
+
+The package defines no literals.
+
+<!-- lists:end -->

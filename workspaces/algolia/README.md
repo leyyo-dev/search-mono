@@ -38,14 +38,24 @@ The Algolia driver of `@leyyo/search`, on `algoliasearch` 5. Applications import
 here (`algolia`) and never install it themselves.
 
 ```ts
-import { AlgoliaSearchEngine } from '@leyyo/search-algolia';
+import { SEARCH_ALGOLIA_CONFIG, SearchAlgolia } from '@leyyo/search-algolia';
 
-AlgoliaSearchEngine.create('docs').algolia({ appId, apiKey }).attach();
-// with the options of the client: timeouts, hosts, requester, ...
-AlgoliaSearchEngine.create('docs')
-  .algolia({ appId, apiKey, timeouts: { connect: 2000, read: 5000, write: 30000 } })
+SearchAlgolia.create().configure(SEARCH_ALGOLIA_CONFIG).attach(); // reads SEARCH_ALGOLIA_*
+SearchAlgolia.create('docs')
+  .configure({ appId, apiKey })
+  .native({ timeouts: { connect: 2000, read: 5000, write: 30000 } })
   .attach();
 ```
+
+| Key                         | Field       | Notes                    |
+| --------------------------- | ----------- | ------------------------ |
+| `SEARCH_ALGOLIA_APP_ID`     | `appId`     | required                 |
+| `SEARCH_ALGOLIA_API_KEY`    | `apiKey`    | required, secret         |
+| `SEARCH_ALGOLIA_TIMEOUT_MS` | `timeoutMs` | how long a call may take |
+
+An engine named other than `main` reads `SEARCH_ALGOLIA_<NAME>_*`. The Algolia client reads no
+environment variable of its own, so there are no aliases. `.native(...)` takes the options of the
+client (`timeouts`, `hosts`, a `requester` of its own, ...).
 
 The key needs the rights to search, add and delete records, list indexes, change settings and
 delete indexes. An index is an Algolia index:
@@ -76,3 +86,32 @@ delete indexes. An index is an Algolia index:
   `SearchAuthenticationError`, 429 `SearchQuotaError`, 404 (an index that does not exist) and other
   4xx `SearchQueryError`. Algolia makes an index on its first write, so `upsert` on an index that
   does not exist makes it instead of failing.
+
+The shared suite runs when `SEARCH_ALGOLIA_APP_ID` and `SEARCH_ALGOLIA_API_KEY` are set (Algolia
+has no local server); without them the unit tests run on a fake requester of the client.
+
+<!-- lists:start -->
+
+## Environment variables
+
+| Key                         | Type                 | Default    | Secret | Aliases |
+| --------------------------- | -------------------- | ---------- | ------ | ------- |
+| `SEARCH_ALGOLIA_APP_ID`     | text                 | (required) |        |         |
+| `SEARCH_ALGOLIA_API_KEY`    | text                 | (required) | secret |         |
+| `SEARCH_ALGOLIA_TIMEOUT_MS` | integer \| undefined | (optional) |        |         |
+
+Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
+
+## Errors
+
+The package defines no error classes.
+
+## Developer error codes
+
+The package defines no developer error codes.
+
+## Literals
+
+The package defines no literals.
+
+<!-- lists:end -->

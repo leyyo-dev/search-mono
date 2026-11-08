@@ -8,10 +8,10 @@ import {
   SearchQuotaError,
   SearchUnavailableError,
   searches,
-  type SearchEngine,
+  type SearchBase,
   type SearchIndexSpec,
 } from '@leyyo/search';
-import { FakeEngine, FakeLibraryError, OtherEngine } from './fake.ts';
+import { FakeEngine, FakeSetup, FakeLibraryError, OtherEngine } from './fake.ts';
 
 /** The key of a developer error, or `undefined` for anything else. */
 function codeOf(call: () => unknown): string | undefined {
@@ -51,7 +51,7 @@ const SPEC: SearchIndexSpec = {
 
 /** An open fake engine with the `items` index declared. */
 async function opened(name?: string): Promise<FakeEngine> {
-  const engine = FakeEngine.create(name).fake({}).attach();
+  const engine = FakeEngine.create(name).configure({}).attach();
   await engine.connect();
   engine.define('items', SPEC);
   return engine;
@@ -62,13 +62,15 @@ afterEach(() => {
 });
 
 describe('[3.1] pool', () => {
-  it('[3.1.1] finds an attached engine by its name, `default` without one', () => {
-    const main = FakeEngine.create('main').fake({}).attach();
-    const unnamed = FakeEngine.create().fake({}).attach();
+  it('[3.1.1] finds an attached engine by its name, `main` without one', () => {
+    const main = FakeEngine.create().configure({}).attach();
+    const docs = FakeEngine.create('docs').configure({}).attach();
+    expect(main.name).toBe('main');
     expect(searches.get('main')).toBe(main);
-    expect(searches.get()).toBe(unnamed);
+    expect(searches.get()).toBe(main);
+    expect(searches.get('docs')).toBe(docs);
     expect(searches.find('other')).toBeUndefined();
-    expect(searches.list()).toEqual([main, unnamed]);
+    expect(searches.list()).toEqual([main, docs]);
   });
 
   it('[3.1.2] get throws for a missing name', () => {
@@ -76,14 +78,14 @@ describe('[3.1] pool', () => {
   });
 
   it('[3.1.3] gets an engine typed by its class, and checks the class', () => {
-    const main = FakeEngine.create('main').fake({}).attach();
+    const main = FakeEngine.create('main').configure({}).attach();
     expect(searches.get(FakeEngine, 'main')).toBe(main);
     expect(codeOf(() => searches.get(OtherEngine, 'main'))).toBe('leyyo.search.wrong-class');
   });
 
   it('[3.1.4] refuses a second engine of the same name', () => {
-    FakeEngine.create('main').fake({}).attach();
-    expect(codeOf(() => FakeEngine.create('main').fake({}).attach())).toBe(
+    FakeEngine.create('main').configure({}).attach();
+    expect(codeOf(() => FakeEngine.create('main').configure({}).attach())).toBe(
       'leyyo.search.duplicate-name',
     );
   });
@@ -91,33 +93,26 @@ describe('[3.1] pool', () => {
 
 describe('[3.2] setup', () => {
   it('[3.2.1] a setup is attached once', () => {
-    const setup = FakeEngine.create('a').fake({});
+    const setup = FakeEngine.create('a').configure({});
     setup.attach();
     expect(codeOf(() => setup.attach())).toBe('leyyo.search.attached');
   });
 
-  it('[3.2.2] each method is called once', () => {
-    expect(codeOf(() => FakeEngine.create('a').fake({}).fake({}))).toBe(
+  it('[3.2.2] .configure() is called once and is required', () => {
+    expect(codeOf(() => FakeEngine.create('a').configure({}).configure({}))).toBe(
       'leyyo.search.repeated-option',
     );
-    expect(codeOf(() => FakeEngine.create('b').search({}).search({}))).toBe(
-      'leyyo.search.repeated-option',
-    );
+    expect(codeOf(() => FakeEngine.create('b').attach())).toBe('leyyo.search.missing-options');
   });
 
-  it("[3.2.3] exactly one of the driver's methods is required", () => {
-    expect(codeOf(() => FakeEngine.create('a').search({}).attach())).toBe(
-      'leyyo.search.missing-options',
-    );
-    expect(codeOf(() => FakeEngine.create('b').fake({}).other({}).attach())).toBe(
-      'leyyo.search.conflicting-options',
-    );
-    const engine = FakeEngine.create('c').other({}).search({ timeoutMs: 5 }).attach();
-    expect(engine.options).toEqual({ other: {}, search: { timeoutMs: 5 } });
+  it('[3.2.3] the options are read when the engine opens', async () => {
+    const engine = FakeEngine.create('c').configure({ timeoutMs: 5 }).attach();
+    await engine.connect();
+    expect(engine.options).toEqual({ timeoutMs: 5 });
   });
 
   it('[3.2.4] a name is kebab-case', () => {
-    expect(codeOf(() => FakeEngine.create('Main').fake({}).attach())).toBe(
+    expect(codeOf(() => FakeEngine.create('Main').configure({}).attach())).toBe(
       'leyyo.search.invalid-name',
     );
   });
@@ -125,8 +120,8 @@ describe('[3.2] setup', () => {
 
 describe('[3.3] host', () => {
   it('[3.3.1] opens every engine at bootstrap and closes them at shutdown', async () => {
-    const one = FakeEngine.create('one').fake({}).attach();
-    const two = FakeEngine.create('two').fake({}).attach();
+    const one = FakeEngine.create('one').configure({}).attach();
+    const two = FakeEngine.create('two').configure({}).attach();
     const host = new SearchHost();
     await host.connect();
     expect([one.isConnected, two.isConnected]).toEqual([true, true]);
@@ -142,7 +137,7 @@ describe('[3.3] host', () => {
   });
 
   it('[3.3.3] an engine that cannot open stops the bootstrap with a mapped error', async () => {
-    const engine = FakeEngine.create('broken').fake({}).attach();
+    const engine = FakeEngine.create('broken').configure({}).attach();
     engine.failOpen = new FakeLibraryError('other', 'refused');
     const error = await errorOf(new SearchHost().connect());
     expect(error).toBeInstanceOf(SearchEngineError);
@@ -177,11 +172,11 @@ describe('[3.4] calls and errors', () => {
   });
 
   it('[3.4.3] runs nothing before connect', async () => {
-    const engine = FakeEngine.create().fake({}).attach();
+    const engine = FakeEngine.create().configure({}).attach();
     engine.define('items', SPEC);
     await expect(engine.count('items')).rejects.toThrow(SearchUnavailableError);
     await expect(engine.hasIndex('items')).rejects.toThrow(SearchUnavailableError);
-    expect(codeOf(() => engine.native)).toBe('leyyo.search.not-connected');
+    expect(codeOf(() => engine.native)).toBe('leyyo.search.not-open');
   });
 
   it('[3.4.4] maps the errors of the library, the original as the cause', async () => {
@@ -190,12 +185,12 @@ describe('[3.4] calls and errors', () => {
     engine.native.next = original;
     const error = await errorOf(engine.count('items'));
     expect(error).toBeInstanceOf(SearchQuotaError);
-    expect((error as SearchQuotaError).params).toMatchObject({ engine: 'default', op: 'count' });
+    expect((error as SearchQuotaError).params).toMatchObject({ engine: 'main', op: 'count' });
     expect((error as SearchQuotaError).$causes).toContain(original);
   });
 
   it('[3.4.5] an unknown error is SearchEngineError; an error of the platform stays', () => {
-    const engine = FakeEngine.create().fake({}).attach();
+    const engine = FakeEngine.create().configure({}).attach();
     expect(engine.mapError(new FakeLibraryError('other'))).toBeInstanceOf(SearchEngineError);
     const own = new SearchQueryError({ engine: 'x', op: 'y' });
     expect(engine.mapError(own)).toBe(own);
@@ -204,7 +199,7 @@ describe('[3.4] calls and errors', () => {
   });
 
   it('[3.4.6] a call longer than timeoutMs is SearchUnavailableError', async () => {
-    const engine = FakeEngine.create('slow').search({ timeoutMs: 20 }).fake({}).attach();
+    const engine = FakeEngine.create('slow').configure({ timeoutMs: 20 }).attach();
     await engine.connect();
     engine.define('items', SPEC);
     engine.native.hold = new Promise(() => undefined);
@@ -333,7 +328,7 @@ describe('[3.6] checks of the arguments', () => {
   });
 
   it('[3.6.2] a spec has named fields of known types; only some may be arrays', () => {
-    const engine = FakeEngine.create().fake({}).attach();
+    const engine = FakeEngine.create().configure({}).attach();
     const define = (fields: object): string | undefined =>
       codeOf(() => {
         engine.define('items', { fields } as SearchIndexSpec);
@@ -426,17 +421,52 @@ describe('[3.7] injection', () => {
   it('[3.7.1] injects an engine by its name and by its class', () => {
     @Injectable()
     class CatalogService {
-      @InjectSearch() accessor main!: SearchEngine;
-      @InjectSearch('docs') accessor docs!: SearchEngine;
+      @InjectSearch() accessor main!: SearchBase;
+      @InjectSearch('docs') accessor docs!: SearchBase;
       @InjectSearch(FakeEngine, 'docs') accessor typed!: FakeEngine;
       @InjectSearch(OtherEngine, 'docs') accessor wrong!: OtherEngine;
     }
     const service = new CatalogService();
-    const main = FakeEngine.create().fake({}).attach();
-    const docs = FakeEngine.create('docs').fake({}).attach();
+    const main = FakeEngine.create().configure({}).attach();
+    const docs = FakeEngine.create('docs').configure({}).attach();
     expect(service.main).toBe(main);
     expect(service.docs).toBe(docs);
     expect(service.typed).toBe(docs);
     expect(codeOf(() => service.wrong)).toBe('leyyo.search.wrong-class');
+  });
+});
+
+describe('[3.8] sharing (dsr.5.5)', () => {
+  /** A driver built on the fake engine, which shares a matching attached one. */
+  class SharingEngine extends FakeEngine {
+    static override create(name?: string): FakeSetup {
+      return new FakeSetup(name, (settings, n) => new SharingEngine(n, settings), undefined);
+    }
+
+    pick(own: FakeEngine): FakeEngine | undefined {
+      return this.shareOf(own, searches.list() as FakeEngine[]);
+    }
+  }
+
+  it('[3.8.1] an attached connection with the same parameters is shared, another one is not', async () => {
+    const same = FakeEngine.create('same').configure({ timeoutMs: 5 }).attach();
+    FakeEngine.create('other').configure({ timeoutMs: 9 }).attach();
+    const own = FakeEngine.create('own').configure({ timeoutMs: 5 }).$leyyo.build();
+    const driver = SharingEngine.create('driver').configure({}).$leyyo.build() as SharingEngine;
+    await same.connect();
+    await own.connect();
+    expect(driver.pick(own)).toBe(same);
+    const lone = FakeEngine.create('lone').configure({ timeoutMs: 1 }).$leyyo.build();
+    await lone.connect();
+    expect(driver.pick(lone)).toBeUndefined();
+  });
+
+  it('[3.8.2] several matching connections stop the start', async () => {
+    const a = FakeEngine.create('a').configure({ timeoutMs: 5 }).attach();
+    const b = FakeEngine.create('b').configure({ timeoutMs: 5 }).attach();
+    const own = FakeEngine.create('own').configure({ timeoutMs: 5 }).$leyyo.build();
+    const driver = SharingEngine.create('driver').configure({}).$leyyo.build() as SharingEngine;
+    await Promise.all([a.connect(), b.connect(), own.connect()]);
+    expect(codeOf(() => driver.pick(own))).toBe('leyyo.search.ambiguous-share');
   });
 });

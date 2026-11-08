@@ -1,8 +1,8 @@
-import type { BaseError } from '@leyyo/core';
+import { logger, type BaseError } from '@leyyo/core';
 import { Client, errors, type ClientOptions, type Types } from '@opensearch-project/opensearch';
 import {
   SearchAuthenticationError,
-  SearchEngine,
+  SearchBase,
   SearchQueryError,
   SearchQuotaError,
   SearchSetup,
@@ -14,24 +14,32 @@ import {
   type SearchIndexShape,
   type SearchPage,
   type SearchQuery,
-  type SearchSetupOptions,
+  type SearchSettings,
 } from '@leyyo/search';
-
-/** Options an OpenSearch setup collects, by setup method. */
-export interface OpenSearchSetupOptions extends SearchSetupOptions {
-  readonly opensearch?: ClientOptions;
-}
+import { SearchOpenConfig, type SearchOpenOptions } from './config/open.config.ts';
 
 /**
- * The setup of `OpenSearchEngine`: `.search(...)`, `.opensearch({ node, auth })`,
+ * The library's own options of `.native(...)`: TLS, the request timeout and retries,
+ * headers, sniffing, the AWS SigV4 signer (`AwsSigv4Signer`). The nodes and the credentials
+ * are the options'.
+ */
+export type SearchOpenNative = Omit<ClientOptions, 'node' | 'nodes' | 'auth'>;
+
+/**
+ * The setup of `SearchOpen`: `.configure(...)`, `.native(...)` with the options of the client,
  * `.attach()`.
  */
-export class OpenSearchSetup extends SearchSetup<OpenSearchEngine, OpenSearchSetupOptions> {
-  /** The options of OpenSearch's `Client`, passed through; required. */
-  opensearch(options: ClientOptions): this {
-    return this.set('opensearch', options);
-  }
-}
+export class SearchOpenSetup extends SearchSetup<
+  SearchOpen,
+  SearchOpenOptions,
+  SearchOpenOptions,
+  SearchOpenNative
+> {}
+
+const log = logger.named('leyyo.search.open');
+
+/** The keys of the client's options that the options of the engine set. */
+const OWN_KEYS = ['node', 'nodes', 'auth'] as const;
 
 /** A query of OpenSearch's DSL. */
 type Dsl = Types.Common_QueryDsl.QueryContainer;
@@ -51,28 +59,50 @@ const PROPERTIES: Readonly<Record<SearchFieldType, Types.Common_Mapping.Property
 };
 
 /**
- * An OpenSearch engine: `OpenSearchEngine.create('docs').opensearch({ node }).attach()`.
- * An index is an OpenSearch index mapped with `dynamic: false`: the declared
+ * An OpenSearch engine: `SearchOpen.create().configure(SEARCH_OPEN_CONFIG).attach()` reads
+ * `SEARCH_OPEN_*`, `.configure({ nodes, username, password })` takes the options. An index is an OpenSearch index mapped with `dynamic: false`: the declared
  * fields are mapped, undeclared ones only kept in `_source`. The id is the document's `_id` and
  * a `keyword` field `id`; dates are `date` fields of epoch milliseconds. Writes wait for the
  * refresh, so they are visible to searches when they return.
  */
-export class OpenSearchEngine extends SearchEngine<Client> {
-  private readonly _options: ClientOptions;
+export class SearchOpen extends SearchBase<Client, SearchOpenOptions> {
+  private readonly _library: SearchOpenNative;
 
   /** The setup of an OpenSearch engine. */
-  static create(name?: string): OpenSearchSetup {
-    return new OpenSearchSetup(name, (o, n) => new OpenSearchEngine(n, o), ['opensearch']);
+  static create(name?: string): SearchOpenSetup {
+    return new SearchOpenSetup(
+      name,
+      (settings, n, library) => new SearchOpen(n, settings, library),
+      SearchOpenConfig,
+    );
   }
 
-  protected constructor(name: string | undefined, options: Readonly<OpenSearchSetupOptions>) {
-    super('open', name, options.search?.timeoutMs);
-    // attach() checks that .opensearch(...) was called.
-    this._options = options.opensearch ?? {};
+  protected constructor(
+    name: string,
+    settings: SearchSettings<SearchOpenOptions, SearchOpenOptions>,
+    library: SearchOpenNative | undefined,
+  ) {
+    super('open', name, settings, library);
+    this._library = library ?? {};
   }
 
+  /** Creates the client; the nodes and the credentials of the options win over `.native(...)`. */
   protected async open(): Promise<Client> {
-    const client = new Client(this._options);
+    const { nodes, username, password } = this.resolved();
+    for (const key of OWN_KEYS) {
+      if ((this._library as ClientOptions)[key] !== undefined) {
+        log.warn(`${key} of .native(...) is overridden by the options`, { engine: this.name });
+      }
+    }
+    const library = Object.fromEntries(
+      Object.entries(this._library).filter(([k]) => !(OWN_KEYS as readonly string[]).includes(k)),
+    ) as SearchOpenNative;
+    const auth = username === undefined ? undefined : { username, password: password ?? '' };
+    const client = new Client({
+      ...library,
+      nodes: [...nodes],
+      ...(auth === undefined ? {} : { auth }),
+    });
     try {
       await client.info();
     } catch (e) {

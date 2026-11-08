@@ -1,10 +1,11 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { config, envSource } from '@leyyo/core';
 import { SearchQueryError, searches } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
-import { Fuse, FuseSearchEngine } from '@leyyo/search-fuse';
+import { Fuse, SEARCH_FUSE_CONFIG, SearchFuse } from '@leyyo/search-fuse';
 
 // Fuse.js runs in the process, so the shared suite always runs.
-searchSuite(2, { attach: (name) => FuseSearchEngine.create(name).fuse({}).attach() });
+searchSuite(2, { attach: (name) => SearchFuse.create(name).configure({}).attach() });
 
 describe('[3.1] Fuse.js', () => {
   afterEach(() => {
@@ -12,9 +13,9 @@ describe('[3.1] Fuse.js', () => {
   });
 
   /** An open engine with one index of a title and notes. */
-  const open = async (name: string, threshold?: number): Promise<FuseSearchEngine> => {
-    const engine = FuseSearchEngine.create(name)
-      .fuse(threshold === undefined ? {} : { threshold })
+  const open = async (name: string, threshold?: number): Promise<SearchFuse> => {
+    const engine = SearchFuse.create(name)
+      .configure(threshold === undefined ? {} : { threshold })
       .attach();
     await engine.connect();
     await engine.ensureIndex('docs', {
@@ -24,7 +25,7 @@ describe('[3.1] Fuse.js', () => {
   };
 
   /** The ids a query finds, in order. */
-  const ids = async (engine: FuseSearchEngine, query: string): Promise<string[]> =>
+  const ids = async (engine: SearchFuse, query: string): Promise<string[]> =>
     (await engine.search('docs', { query })).items.map((d) => d.id);
 
   it('[3.1.1] matches the words of a query across the text fields and array items', async () => {
@@ -99,12 +100,70 @@ describe('[3.1] Fuse.js', () => {
   });
 
   it('[3.1.7] a query on an index without text fields finds nothing', async () => {
-    const engine = FuseSearchEngine.create('textless').fuse({}).attach();
+    const engine = SearchFuse.create('textless').configure({}).attach();
     await engine.connect();
     await engine.ensureIndex('codes', { fields: { code: 'keyword' } });
     await engine.upsert('codes', [{ id: 'a', code: 'harbor' }]);
     expect(await engine.search('codes', { query: 'harbor' })).toEqual({ items: [], total: 0 });
     expect((await engine.search('codes')).total).toBe(1);
+    await engine.close();
+  });
+});
+
+describe('[3.2] config', () => {
+  afterEach(() => {
+    searches.$testReset();
+    config.$testReset();
+    vi.unstubAllEnvs();
+  });
+
+  it('[3.2.1] reads SEARCH_FUSE_*', () => {
+    vi.stubEnv('SEARCH_FUSE_THRESHOLD', '0.35');
+    vi.stubEnv('SEARCH_FUSE_DISTANCE', '50');
+    vi.stubEnv('SEARCH_FUSE_LOCATION', '2');
+    vi.stubEnv('SEARCH_FUSE_IGNORE_LOCATION', 'false');
+    vi.stubEnv('SEARCH_FUSE_IS_CASE_SENSITIVE', 'true');
+    vi.stubEnv('SEARCH_FUSE_IGNORE_DIACRITICS', 'true');
+    vi.stubEnv('SEARCH_FUSE_MIN_MATCH_CHAR_LENGTH', '3');
+    vi.stubEnv('SEARCH_FUSE_TIMEOUT_MS', '500');
+    const engine = SearchFuse.create().configure(SEARCH_FUSE_CONFIG).attach();
+    config.load({ sources: [envSource()] });
+    expect(engine.$leyyo.options()).toMatchObject({
+      threshold: 0.35,
+      distance: 50,
+      location: 2,
+      ignoreLocation: false,
+      isCaseSensitive: true,
+      ignoreDiacritics: true,
+      minMatchCharLength: 3,
+      timeoutMs: 500,
+    });
+  });
+
+  it('[3.2.2] a named engine reads SEARCH_FUSE_<NAME>_*', () => {
+    vi.stubEnv('SEARCH_FUSE_THRESHOLD', '0.5');
+    vi.stubEnv('SEARCH_FUSE_DOCS_THRESHOLD', '0.1');
+    const engine = SearchFuse.create('docs').configure(SEARCH_FUSE_CONFIG).attach();
+    config.load({ sources: [envSource()] });
+    expect(engine.$leyyo.options()).toMatchObject({ threshold: 0.1 });
+  });
+
+  it('[3.2.3] takes the options of Fuse.js from .native(...); the options win over it', async () => {
+    const engine = SearchFuse.create('native')
+      .configure({ threshold: 0 })
+      // threshold is no option of .native(...); given anyway, the one of the options wins.
+      .native({ tokenMatch: 'any', threshold: 0.6 } as never)
+      .attach();
+    await engine.connect();
+    await engine.ensureIndex('docs', { fields: { title: 'text' } });
+    await engine.upsert('docs', [
+      { id: 'a', title: 'Mountain lake' },
+      { id: 'b', title: 'Desert road' },
+    ]);
+    // tokenMatch any: one word of the query is enough.
+    expect((await engine.search('docs', { query: 'lake road' })).total).toBe(2);
+    // threshold 0: a word a letter off does not match.
+    expect((await engine.search('docs', { query: 'mountan' })).total).toBe(0);
     await engine.close();
   });
 });

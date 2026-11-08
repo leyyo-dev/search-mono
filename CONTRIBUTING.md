@@ -33,11 +33,15 @@ The code rules of leyyo/common-mono's `CONTRIBUTING.md` apply here as they are: 
 every export, `.ts` extensions in relative imports, `import type`, full strictness, no `any`,
 standard TC39 decorators, `@leyyo/core` imported first.
 
-- Search engines are not providers (`prv.6.1`): a driver extends `SearchEngine`, its setup
-  `SearchSetup`; `.attach()` adds the engine to the pool (`searches.get(name)`, `@InjectSearch`),
-  and `SearchHost` opens and closes them with the lifecycle.
-- A driver's own setup method (`.elasticsearch(...)`, `.meilisearch(...)`) is required and takes
-  the library's own options as they are.
+- Search engines are data sources (the leyyo `dsr` rule), not providers (`prv.6.1`): a driver
+  `Search{Driver}` extends `SearchBase`, its setup `SearchSetup` (`.configure(...)`,
+  `.native(...)`, `.attach()`); its config `Search{Driver}Config` (`SEARCH_{DRIVER}_*`) is on
+  demand. `.attach()` adds the engine to the pool (`searches.get(name)`, `main` by default,
+  `@InjectSearch`), and `SearchHost` opens and closes them with the lifecycle. A driver reads its
+  options when it opens, never in its constructor.
+- The drivers on another repo's driver (`dsr.5`: couchbase, postgres, mongo, redis) fork the root's
+  config with a fallback to its keys (secrets excepted) and share an attached root connection with
+  the same parameters (`SearchBase.shareOf`), else open their own and close it.
 - The base checks every argument before a driver sees it and hands it documents and conditions
   with dates as epoch milliseconds; a driver implements the protected methods (`makeIndex`,
   `updateIndex`, `upsertDocuments`, `searchDocuments`, ...), gives documents back exactly as it got
@@ -56,24 +60,24 @@ standard TC39 decorators, `@leyyo/core` imported first.
 
 - Vitest; tests live in each package's `test/` folder as `*.test.ts`, with hierarchical ids.
 - Test runs are quiet: console output shows only for failing tests.
-- The memory implementation of the base (`prv.6.8`) is `MemorySearchEngine`; the shared suite of
+- The memory implementation of the base (`prv.6.8`) is `SearchMemory`; the shared suite of
   `@leyyo/search/testing` (`searchSuite`) runs against it, and every driver runs it too. The
   in-process drivers (FlexSearch, Fuse.js, Orama, MiniSearch) run it always; the others when their
-  address is set:
-  | Variable                                                | Value                                                                                      |
-  | ------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-  | `ELASTIC_URL`                                           | `http://localhost:9201` (`my-elasticsearch`), security off                                 |
-  | `OPENSEARCH_URL`                                        | `http://localhost:9200`, security plugin off                                               |
-  | `MEILI_URL`, `MEILI_KEY`                                | `http://localhost:7700` and its master key                                                 |
-  | `TYPESENSE_URL`, `TYPESENSE_KEY`                        | `http://localhost:8108` and its API key                                                    |
-  | `ALGOLIA_APP_ID`, `ALGOLIA_API_KEY`                     | an Algolia application and its admin API key                                               |
-  | `COUCHBASE_SEARCH_URL`, `_USER`, `_PASSWORD`, `_BUCKET` | `couchbase://localhost` with the Search service; bucket `leyyo_test` by default            |
-  | `POSTGRES_SEARCH_URL`                                   | `postgres://user:password@localhost:5432/database`                                         |
-  | `MONGO_SEARCH_URL`                                      | `mongodb://localhost:27017/database?directConnection=true` (`mongodb/mongodb-atlas-local`) |
-  | `REDIS_SEARCH_URL`                                      | `redis://localhost:6379` (Redis 8, the Query Engine built in)                              |
-  | `MANTICORE_URL`                                         | `http://localhost:9308`                                                                    |
-  | `SOLR_URL`                                              | `http://localhost:8983/solr`                                                               |
-  | `AZURE_SEARCH_ENDPOINT`, `AZURE_SEARCH_KEY`             | an Azure AI Search service and its admin key                                               |
+  own keys are set (`dsr.7.1`); the values are in the "Env" blocks of the Docker catalog:
+  | Keys                                                                                             | Local container      |
+  | ------------------------------------------------------------------------------------------------ | -------------------- |
+  | `SEARCH_ELASTIC_NODES` (`;`-separated), `_API_KEY` or `_USERNAME`/`_PASSWORD`                    | `my-elasticsearch`   |
+  | `SEARCH_OPEN_NODES`, `_USERNAME`, `_PASSWORD`                                                    | `my-opensearch`      |
+  | `SEARCH_MEILI_URL`, `_API_KEY`                                                                   | `my-meilisearch`     |
+  | `SEARCH_TYPESENSE_NODES`, `_API_KEY`                                                             | `my-typesense`       |
+  | `SEARCH_MANTICORE_URL`                                                                           | `my-manticore`       |
+  | `SEARCH_SOLR_URL`                                                                                | `my-solr`            |
+  | `SEARCH_POSTGRES_PASSWORD`; the rest falls back to `SQL_POSTGRES_*`                              | `my-postgres`        |
+  | `SEARCH_COUCHBASE_PASSWORD`; the rest falls back to `DOCUMENT_COUCHBASE_*` (bucket `leyyo_test`) | `my-couchbase`       |
+  | `SEARCH_MONGO_URL` (a secret, no fallback), `_DATABASE`                                          | `my-mongo-atlas`     |
+  | `SEARCH_REDIS_URL` (a secret, no fallback)                                                       | `my-redis` (Redis 8) |
+  | `SEARCH_ALGOLIA_APP_ID`, `_API_KEY`                                                              | none (an account)    |
+  | `SEARCH_AZURE_ENDPOINT`, `_API_KEY`                                                              | none (a service)     |
 - A local run, on the containers of `~/projects/manage/docker/README.md`, whose Env blocks give
   the variables: `my-elasticsearch`, `my-opensearch`, `my-meilisearch`, `my-typesense`,
   `my-couchbase` (Couchbase 8, with the Search service), `my-postgres`, `my-mongo-atlas`,

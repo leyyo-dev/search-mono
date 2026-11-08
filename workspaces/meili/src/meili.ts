@@ -1,3 +1,4 @@
+import { logger } from '@leyyo/core';
 import {
   Meilisearch,
   MeilisearchApiError,
@@ -11,7 +12,7 @@ import {
 } from 'meilisearch';
 import {
   SearchAuthenticationError,
-  SearchEngine,
+  SearchBase,
   SearchEngineError,
   SearchQueryError,
   SearchQuotaError,
@@ -24,21 +25,32 @@ import {
   type SearchPage,
   type SearchQuery,
   type SearchScalar,
-  type SearchSetupOptions,
+  type SearchSettings,
 } from '@leyyo/search';
+import { SearchMeiliConfig, type SearchMeiliOptions } from './config/meili.config.ts';
 
-/** Options a Meilisearch setup collects, by setup method. */
-export interface MeiliSearchSetupOptions extends SearchSetupOptions {
-  readonly meilisearch?: Config;
-}
+/**
+ * The library's own options of `.native(...)`: the client's request timeout, `requestInit` (headers),
+ * a custom HTTP client, the client agents, the wait of tasks. The address and the API key are the
+ * options'.
+ */
+export type SearchMeiliNative = Omit<Config, 'host' | 'apiKey'>;
 
-/** The setup of `MeiliSearchEngine`: `.search(...)`, `.meilisearch({ host, apiKey })`, `.attach()`. */
-export class MeiliSearchSetup extends SearchSetup<MeiliSearchEngine, MeiliSearchSetupOptions> {
-  /** The options of Meilisearch's `Meilisearch` client, passed through; required. */
-  meilisearch(config: Config): this {
-    return this.set('meilisearch', config);
-  }
-}
+/**
+ * The setup of `SearchMeili`: `.configure(...)`, `.native(...)` with the options of the client,
+ * `.attach()`.
+ */
+export class SearchMeiliSetup extends SearchSetup<
+  SearchMeili,
+  SearchMeiliOptions,
+  SearchMeiliOptions,
+  SearchMeiliNative
+> {}
+
+const log = logger.named('leyyo.search.meili');
+
+/** The keys of the client's options that the options of the engine set. */
+const OWN_KEYS = ['host', 'apiKey'] as const;
 
 /** The ranking rule that applies the `sort` of a search; it is moved first. */
 const SORT_RULE = 'sort';
@@ -51,28 +63,49 @@ const TASK_ERRORS: Readonly<Record<string, SearchErrorClass>> = {
 };
 
 /**
- * A Meilisearch engine: `MeiliSearchEngine.create('docs').meilisearch({ host, apiKey }).attach()`.
- * An index is a Meilisearch index with the primary key `id`: the `text` fields are its searchable
- * attributes, the other fields and `id` its filterable and sortable ones, and its ranking rules
- * put `sort` first, so a sort given with a query wins over relevance. Every write waits for its
- * task.
+ * A Meilisearch engine: `SearchMeili.create().configure(SEARCH_MEILI_CONFIG).attach()` reads
+ * `SEARCH_MEILI_*`, `.configure({ url, apiKey })` takes the options. An index is a Meilisearch
+ * index with the primary key `id`: the `text` fields are its searchable attributes, the other
+ * fields and `id` its filterable and sortable ones, and its ranking rules put `sort` first, so a
+ * sort given with a query wins over relevance. Every write waits for its task.
  */
-export class MeiliSearchEngine extends SearchEngine<Meilisearch> {
-  private readonly _config: Config;
+export class SearchMeili extends SearchBase<Meilisearch, SearchMeiliOptions> {
+  private readonly _library: SearchMeiliNative;
 
   /** The setup of a Meilisearch engine. */
-  static create(name?: string): MeiliSearchSetup {
-    return new MeiliSearchSetup(name, (o, n) => new MeiliSearchEngine(n, o), ['meilisearch']);
+  static create(name?: string): SearchMeiliSetup {
+    return new SearchMeiliSetup(
+      name,
+      (settings, n, library) => new SearchMeili(n, settings, library),
+      SearchMeiliConfig,
+    );
   }
 
-  protected constructor(name: string | undefined, options: Readonly<MeiliSearchSetupOptions>) {
-    super('meili', name, options.search?.timeoutMs);
-    // attach() checks that .meilisearch(...) was called.
-    this._config = options.meilisearch ?? { host: '' };
+  protected constructor(
+    name: string,
+    settings: SearchSettings<SearchMeiliOptions, SearchMeiliOptions>,
+    library: SearchMeiliNative | undefined,
+  ) {
+    super('meili', name, settings, library);
+    this._library = library ?? {};
   }
 
+  /** Creates the client; the url and the API key of the options win over `.native(...)`. */
   protected async open(): Promise<Meilisearch> {
-    const client = new Meilisearch(this._config);
+    const { url, apiKey } = this.resolved();
+    for (const key of OWN_KEYS) {
+      if ((this._library as Config)[key] !== undefined) {
+        log.warn(`${key} of .native(...) is overridden by the options`, { engine: this.name });
+      }
+    }
+    const library = Object.fromEntries(
+      Object.entries(this._library).filter(([k]) => !(OWN_KEYS as readonly string[]).includes(k)),
+    ) as SearchMeiliNative;
+    const client = new Meilisearch({
+      ...library,
+      host: url,
+      ...(apiKey === undefined ? {} : { apiKey }),
+    });
     // The version needs the key, unlike the health check.
     await client.getVersion();
     return client;

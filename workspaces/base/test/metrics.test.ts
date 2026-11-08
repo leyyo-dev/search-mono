@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { config } from '@leyyo/core';
 import { MetricsService } from '@leyyo/app-infra';
-import { MemorySearchEngine, searches, searchMetrics } from '@leyyo/search';
+import { SearchMemory, searches, searchMetrics } from '@leyyo/search';
 import { FakeEngine, FakeLibraryError } from './fake.ts';
 
 afterEach(() => {
@@ -16,13 +16,13 @@ describe('[7.1] metrics', () => {
     const service = new MetricsService();
     searchMetrics.attach(service);
     searchMetrics.attach(service);
-    const memory = MemorySearchEngine.create('main').memory().attach();
+    const memory = SearchMemory.create('main').configure({}).attach();
     await memory.connect();
     await memory.ensureIndex('products', { fields: { name: 'text' } });
     await memory.upsert('products', [{ id: 'p1', name: 'Red shoe' }]);
     await memory.search('products', { query: 'secret words' });
     await memory.ping();
-    const fake = FakeEngine.create('broken').fake({}).attach();
+    const fake = FakeEngine.create('broken').configure({}).attach();
     await fake.connect();
     fake.define('items', { fields: {} });
     fake.native.next = new FakeLibraryError('quota', 'too many');

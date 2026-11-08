@@ -15,7 +15,7 @@ afterEach(() => {
 describe('[5.1] health checks', () => {
   it('[5.1.1] every connection gets a non-critical check once @leyyo/app-infra is loaded', async () => {
     config.load({ sources: [{ name: 'test', keys: () => [], get: () => undefined }] });
-    const main = FakeEngine.create('main').fake({}).attach();
+    const main = FakeEngine.create('main').configure({}).attach();
     const host = new SearchHost();
     await host.connect();
     expect((await health.check()).components['search-main']).toMatchObject({
@@ -28,7 +28,7 @@ describe('[5.1] health checks', () => {
   });
 
   it('[5.1.2] ping fails on a closed engine', async () => {
-    const engine = FakeEngine.create('closed').fake({}).attach();
+    const engine = FakeEngine.create('closed').configure({}).attach();
     await expect(engine.ping()).rejects.toThrow(SearchUnavailableError);
   });
 });

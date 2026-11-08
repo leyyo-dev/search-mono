@@ -1,0 +1,31 @@
+import { Config, Field } from '@leyyo/core';
+import type { SearchOptions } from '@leyyo/search';
+
+/** The FQN of `SearchOramaConfig`, its token in `.configure(...)`. */
+export const SEARCH_ORAMA_CONFIG = 'leyyo.search.orama.SearchOramaConfig';
+
+/**
+ * The options of an Orama engine: the options of Orama that a value carries. Its components (a
+ * tokenizer with stemming and stop words), plugins, `boost` and `relevance` go to `.native(...)`.
+ */
+export interface SearchOramaOptions extends SearchOptions {
+  /** The language of the default tokenizer (`english`, `turkish`, ...); `english` when missing. */
+  readonly language?: string | undefined;
+  /** How many edits a word of a query may be off; `0` when missing. */
+  readonly tolerance?: number | undefined;
+}
+
+/**
+ * The config of an Orama engine, `SEARCH_ORAMA_*`, read only when an engine uses it
+ * (`.configure(SEARCH_ORAMA_CONFIG)`). Orama reads no environment variable of its own, so there
+ * are no aliases.
+ */
+@Config(SEARCH_ORAMA_CONFIG, { prefix: 'SEARCH_ORAMA', onDemand: true })
+export class SearchOramaConfig implements SearchOramaOptions {
+  /** `SEARCH_ORAMA_LANGUAGE`: the language of the default tokenizer; `english` when missing. */
+  @Field('text | undefined') language: string | undefined;
+  /** `SEARCH_ORAMA_TOLERANCE`: how many edits a word of a query may be off; `0` when missing. */
+  @Field('integer | undefined') tolerance: number | undefined;
+  /** `SEARCH_ORAMA_TIMEOUT_MS`: how long a call may take; no limit when missing. */
+  @Field('integer | undefined') timeoutMs: number | undefined;
+}

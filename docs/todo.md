@@ -1,11 +1,9 @@
 # Later phases
 
-- **Algolia suite**: not run yet; no account here. Run it with `ALGOLIA_APP_ID` and
-  `ALGOLIA_API_KEY`.
+- **Algolia suite**: not run yet; no account here. Run it with `SEARCH_ALGOLIA_APP_ID`
+  and `SEARCH_ALGOLIA_API_KEY`.
 - **Azure AI Search suite**: not run yet; no service here and no emulator. Run it with
-  `AZURE_SEARCH_ENDPOINT` and `AZURE_SEARCH_KEY`.
-- **Couchbase suite**: not run yet (2026-11-07); needs the credentials of the local Couchbase
-  (`COUCHBASE_SEARCH_URL`, `COUCHBASE_SEARCH_USER`, `COUCHBASE_SEARCH_PASSWORD`).
+  `SEARCH_AZURE_ENDPOINT` and `SEARCH_AZURE_API_KEY`.
 - **The entity side** (leyyo/entity-mono): `@InSearch`, `@Filterable` and `@Sortable` fields make
   the index spec; an `entity.record-written` event through the outbox feeds `upsert`;
   `FilterRequest.query` and `GET .../pairs?query=` go through `search`, then the store by id;

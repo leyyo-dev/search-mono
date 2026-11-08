@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { config, ConfigLoadError, envSource } from '@leyyo/core';
 import {
   SearchAuthenticationError,
   SearchQueryError,
@@ -6,16 +7,16 @@ import {
   searches,
 } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
-import { MeiliSearchEngine } from '@leyyo/search-meili';
+import { SEARCH_MEILI_CONFIG, SearchMeili } from '@leyyo/search-meili';
 
-const url = process.env['MEILI_URL'];
-const key = process.env['MEILI_KEY'];
+// Runs against a server when SEARCH_MEILI_URL is set (with SEARCH_MEILI_API_KEY for a server with
+// a master key); skipped otherwise.
+const url = process.env['SEARCH_MEILI_URL'];
+const apiKey = process.env['SEARCH_MEILI_API_KEY'];
+const server = { url: url ?? '', ...(apiKey === undefined ? {} : { apiKey }) };
 
 /** An attached engine on the server of the tests. */
-const attach = (name: string): MeiliSearchEngine =>
-  MeiliSearchEngine.create(name)
-    .meilisearch({ host: url ?? '', ...(key === undefined ? {} : { apiKey: key }) })
-    .attach();
+const attach = (name: string): SearchMeili => SearchMeili.create(name).configure(server).attach();
 
 describe.skipIf(url === undefined)('[2] the shared suite on Meilisearch', () => {
   searchSuite(2, { attach });
@@ -28,16 +29,17 @@ describe('[3.1] Meilisearch', { timeout: 60_000 }, () => {
   });
 
   it('[3.1.1] a server that cannot be reached stops connect', async () => {
-    const engine = MeiliSearchEngine.create('missing')
-      .meilisearch({ host: 'http://127.0.0.1:1', timeout: 1000 })
+    const engine = SearchMeili.create('missing')
+      .configure({ url: 'http://127.0.0.1:1' })
+      .native({ timeout: 1000 })
       .attach();
     await expect(engine.connect()).rejects.toThrow(SearchUnavailableError);
     expect(engine.isConnected).toBe(false);
   });
 
   it.skipIf(url === undefined)('[3.1.2] a wrong API key stops connect', async () => {
-    const engine = MeiliSearchEngine.create('wrong-key')
-      .meilisearch({ host: url ?? '', apiKey: 'wrong-key' })
+    const engine = SearchMeili.create('wrong-key')
+      .configure({ url: url ?? '', apiKey: 'wrong-key' })
       .attach();
     await expect(engine.connect()).rejects.toThrow(SearchAuthenticationError);
     expect(engine.isConnected).toBe(false);
@@ -86,4 +88,35 @@ describe('[3.1] Meilisearch', { timeout: 60_000 }, () => {
       await engine.close();
     },
   );
+});
+
+describe('[3.2] config', () => {
+  afterEach(() => {
+    searches.$testReset();
+    config.$testReset();
+    vi.unstubAllEnvs();
+  });
+
+  it('[3.2.1] reads SEARCH_MEILI_*, and SEARCH_MEILI_<NAME>_* for a named engine', () => {
+    vi.stubEnv('SEARCH_MEILI_URL', 'http://meili:7700');
+    vi.stubEnv('SEARCH_MEILI_API_KEY', 'secret');
+    vi.stubEnv('SEARCH_MEILI_TIMEOUT_MS', '5000');
+    vi.stubEnv('SEARCH_MEILI_DOCS_URL', 'http://docs:7700');
+    const main = SearchMeili.create().configure(SEARCH_MEILI_CONFIG).attach();
+    const docs = SearchMeili.create('docs').configure(SEARCH_MEILI_CONFIG).attach();
+    config.load({ sources: [envSource()] });
+    expect(main.$leyyo.options()).toMatchObject({
+      url: 'http://meili:7700',
+      apiKey: 'secret',
+      timeoutMs: 5000,
+    });
+    expect(docs.$leyyo.options()).toMatchObject({ url: 'http://docs:7700' });
+  });
+
+  it('[3.2.2] a missing config stops connect with the config error', async () => {
+    vi.stubEnv('SEARCH_MEILI_URL', undefined);
+    const engine = SearchMeili.create().configure(SEARCH_MEILI_CONFIG).attach();
+    config.load({ sources: [envSource()] });
+    await expect(engine.connect()).rejects.toBeInstanceOf(ConfigLoadError);
+  });
 });

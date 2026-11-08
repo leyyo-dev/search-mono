@@ -37,12 +37,32 @@ The Fuse.js driver of `@leyyo/search`, on `fuse.js` 7, in the process. Applicati
 from here (`Fuse`) and never install it themselves.
 
 ```ts
-import { FuseSearchEngine } from '@leyyo/search-fuse';
+import { SEARCH_FUSE_CONFIG, SearchFuse } from '@leyyo/search-fuse';
 
-FuseSearchEngine.create('docs').fuse({}).attach();
-// or with Fuse's own options over the defaults of the driver
-FuseSearchEngine.create('docs').fuse({ threshold: 0.3, ignoreDiacritics: true }).attach();
+SearchFuse.create().configure({}).attach(); // the defaults, no environment
+SearchFuse.create('docs').configure(SEARCH_FUSE_CONFIG).attach(); // reads SEARCH_FUSE_DOCS_*
+// Fuse's options that a value carries, and the others through .native(...)
+SearchFuse.create('docs')
+  .configure({ threshold: 0.3, ignoreDiacritics: true })
+  .native({ tokenMatch: 'any' })
+  .attach();
 ```
+
+| Key                                 | Field                | Notes                             |
+| ----------------------------------- | -------------------- | --------------------------------- |
+| `SEARCH_FUSE_THRESHOLD`             | `threshold`          | `0` exact parts to `1` any; `0.2` |
+| `SEARCH_FUSE_DISTANCE`              | `distance`           | how far from `location`           |
+| `SEARCH_FUSE_LOCATION`              | `location`           | where a match is expected         |
+| `SEARCH_FUSE_IGNORE_LOCATION`       | `ignoreLocation`     | a match counts anywhere; `true`   |
+| `SEARCH_FUSE_IS_CASE_SENSITIVE`     | `isCaseSensitive`    | the case of letters counts        |
+| `SEARCH_FUSE_IGNORE_DIACRITICS`     | `ignoreDiacritics`   | accents are ignored               |
+| `SEARCH_FUSE_MIN_MATCH_CHAR_LENGTH` | `minMatchCharLength` | the fewest letters a match has    |
+| `SEARCH_FUSE_TIMEOUT_MS`            | `timeoutMs`          | how long a call may take          |
+
+An engine named other than `main` reads `SEARCH_FUSE_<NAME>_*`. Fuse.js reads no environment
+variable of its own, so there are no aliases. `.native(...)` takes every other option of Fuse.js
+(`useTokenSearch`, `tokenMatch`, `tokenize`, `sortFn`, `useExtendedSearch`, ...); where it sets
+what the options set, the options win and a warning is logged.
 
 Every index keeps its documents in a `Map` in the process, next to a Fuse instance whose keys are
 the `text` fields (array items included). The documents are gone when the engine closes; it
@@ -65,4 +85,36 @@ Fuse.js is fuzzy. The driver runs it in token search (`useTokenSearch: true`, `t
   every operator and sort of `@leyyo/search` works, and `total` is exact.
 - Fuse reads every document on each search: fine for thousands, slow for millions.
 - `keys`, `includeScore` and `getFn` belong to the driver; every other option of Fuse passes
-  through, also `useExtendedSearch` (which changes the meaning of the query text).
+  through the options or `.native(...)`, also `useExtendedSearch` (which changes the meaning of
+  the query text).
+
+<!-- lists:start -->
+
+## Environment variables
+
+| Key                                 | Type                 | Default    | Secret | Aliases |
+| ----------------------------------- | -------------------- | ---------- | ------ | ------- |
+| `SEARCH_FUSE_THRESHOLD`             | number \| undefined  | (optional) |        |         |
+| `SEARCH_FUSE_DISTANCE`              | integer \| undefined | (optional) |        |         |
+| `SEARCH_FUSE_LOCATION`              | integer \| undefined | (optional) |        |         |
+| `SEARCH_FUSE_IGNORE_LOCATION`       | boolean \| undefined | (optional) |        |         |
+| `SEARCH_FUSE_IS_CASE_SENSITIVE`     | boolean \| undefined | (optional) |        |         |
+| `SEARCH_FUSE_IGNORE_DIACRITICS`     | boolean \| undefined | (optional) |        |         |
+| `SEARCH_FUSE_MIN_MATCH_CHAR_LENGTH` | integer \| undefined | (optional) |        |         |
+| `SEARCH_FUSE_TIMEOUT_MS`            | integer \| undefined | (optional) |        |         |
+
+Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
+
+## Errors
+
+The package defines no error classes.
+
+## Developer error codes
+
+The package defines no developer error codes.
+
+## Literals
+
+The package defines no literals.
+
+<!-- lists:end -->

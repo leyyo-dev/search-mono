@@ -1,4 +1,11 @@
-import { BaseError, DeveloperError } from '@leyyo/core';
+import { isDeepStrictEqual } from 'node:util';
+import {
+  BaseError,
+  DeveloperError,
+  logger,
+  sourceSettings,
+  type SourceSettings,
+} from '@leyyo/core';
 import {
   SearchAuthenticationError,
   SearchEngineError,
@@ -149,6 +156,67 @@ export interface SearchPage {
   readonly total: number;
 }
 
+/** The options every search driver's options extend. */
+export interface SearchOptions {
+  /**
+   * How long a call may take; it fails with `SearchUnavailableError` after that, while the engine
+   * may still finish it.
+   */
+  readonly timeoutMs?: number | undefined;
+}
+
+/** A connection of another repo's driver that a search driver builds on (`dsr.5`). */
+export interface SearchRoot {
+  /** The name of the connection in its own pool. */
+  readonly name: string;
+  /** Its options, resolved after the config is loaded, and its `.native(...)`. */
+  readonly $leyyo: { options(): object; readonly library: unknown };
+}
+
+/** The name of a search engine connection created without one. */
+export const SEARCH_DEFAULT_NAME = 'main';
+
+/**
+ * Where a connection takes its settings from, given by its setup: the options themselves, or the
+ * config section to read them from at bootstrap (`SourceSettings` of `@leyyo/core`).
+ */
+export type SearchSettings<O extends object, C extends object> = SourceSettings<O, C>;
+
+/**
+ * What only the packages of leyyo use of a connection (`nam.1.6`).
+ * @internal
+ */
+export interface SearchBaseLeyyo<O> {
+  /** The options of the connection, read from its config on the first call (after the load). */
+  options(): O;
+  /** What `.native(...)` gave the driver; `undefined` without it. */
+  readonly library: unknown;
+}
+
+const log = logger.named('leyyo.search');
+
+/**
+ * The values of options as plain data, to compare them: no class, no `undefined` field and no
+ * empty object, so options given in code and a config with the same values are equal.
+ */
+const plain = (value: unknown): unknown => {
+  if (Array.isArray(value)) {
+    return value.map(plain);
+  }
+  if (typeof value !== 'object' || value === null) {
+    return value;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [key, field] of Object.entries(value)) {
+    const inner = plain(field);
+    const isEmpty = typeof inner === 'object' && inner !== null && Object.keys(inner).length === 0;
+    if (inner !== undefined && !isEmpty) {
+      out[key] = inner;
+    }
+  }
+  return out;
+};
+
 const NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 const INDEX = /^[a-z][a-z0-9_]{2,62}$/;
 const FIELD = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
@@ -188,21 +256,33 @@ const OWN_ERRORS: readonly SearchErrorClass[] = [
  * base checks every document, condition and sort against its fields before the driver sees them,
  * and keeps dates as epoch milliseconds in the engine and as ISO 8601 times outside.
  */
-export abstract class SearchEngine<N = unknown> {
+export abstract class SearchBase<
+  N = unknown,
+  O extends SearchOptions = SearchOptions,
+  C extends object = O,
+> {
   /** The name of the connection, unique among the search engines of the process. */
   readonly name: string;
   /** The driver, e.g. `meili`. */
   readonly tech: string;
   private _native: N | undefined;
-  private readonly _timeoutMs: number | undefined;
+  private readonly _searchSettings: SearchSettings<O, C>;
+  private readonly _searchLibrary: unknown;
+  private _searchResolved: O | undefined;
+  private _searchLeyyo: SearchBaseLeyyo<O> | undefined;
   private readonly _shapes = new Map<string, SearchIndexShape>();
 
   /**
-   * Takes the driver, the name and how long a call may take.
+   * Takes the driver, the name, where the settings come from and what `.native(...)` gave.
    * @throws {DeveloperError} `leyyo.search.invalid-name`.
    */
-  protected constructor(tech: string, name: string | undefined, timeoutMs?: number) {
-    const given = name ?? 'default';
+  protected constructor(
+    tech: string,
+    name: string | undefined,
+    settings: SearchSettings<O, C>,
+    library?: unknown,
+  ) {
+    const given = name ?? SEARCH_DEFAULT_NAME;
     if (!NAME.test(given)) {
       throw new DeveloperError('leyyo.search.invalid-name', 'A search engine name is kebab-case', {
         name: given,
@@ -210,17 +290,82 @@ export abstract class SearchEngine<N = unknown> {
     }
     this.tech = tech;
     this.name = given;
-    this._timeoutMs = timeoutMs;
+    this._searchSettings = settings;
+    this._searchLibrary = library;
+  }
+
+  /**
+   * The view of the connection for the packages of leyyo.
+   * @internal
+   */
+  get $leyyo(): SearchBaseLeyyo<O> {
+    this._searchLeyyo ??= { options: () => this.resolved(), library: this._searchLibrary };
+    return this._searchLeyyo;
+  }
+
+  /**
+   * The options, resolved once: those given in code, or the values of the config, read after the
+   * config is loaded. Drivers read them when they open, never in their constructor.
+   * @throws {ConfigLoadError}, {DeveloperError} `leyyo.search.wrong-config`.
+   */
+  protected resolved(): O {
+    if (this._searchResolved === undefined) {
+      const read = sourceSettings.read(this._searchSettings, { area: 'search', name: this.name });
+      this._searchResolved = 'options' in read ? read.options : this.toOptions(read.config);
+    }
+    return this._searchResolved;
+  }
+
+  /**
+   * The options of a config: the config itself by default, since the config class implements the
+   * options interface (`C` = `O`). A driver whose config differs (`dsr.3.5`) turns it here.
+   */
+  protected toOptions(values: C): O {
+    return values as unknown as O;
+  }
+
+  /**
+   * The attached connection of the root driver a driver built on it shares (`dsr.5.5`): of the same
+   * class as `own` (the connection the driver would open), with the same connection parameters
+   * (its options, compared after the config is resolved) and the same `.native(...)`, both compared
+   * deeply. `undefined` when none matches; the driver then opens `own`. The values never reach a
+   * log or an error; the start logs once which connection is shared, by name.
+   * @throws {DeveloperError} `leyyo.search.ambiguous-share` when several match.
+   */
+  protected shareOf<R extends SearchRoot>(own: R, attached: readonly R[]): R | undefined {
+    const wanted = plain(own.$leyyo.options());
+    const matches = attached.filter(
+      (r) =>
+        r !== own &&
+        r.constructor === own.constructor &&
+        isDeepStrictEqual(r.$leyyo.library, own.$leyyo.library) &&
+        isDeepStrictEqual(plain(r.$leyyo.options()), wanted),
+    );
+    if (matches.length > 1) {
+      throw new DeveloperError(
+        'leyyo.search.ambiguous-share',
+        'Several connections have the parameters of this search engine',
+        { engine: this.name, connections: matches.map((r) => r.name) },
+      );
+    }
+    const shared = matches[0];
+    if (shared !== undefined) {
+      log.info('a search engine shares a connection', {
+        engine: this.name,
+        connection: shared.name,
+      });
+    }
+    return shared;
   }
 
   /**
    * The client of the driver's library, for what Leyyo does not offer.
-   * @throws {DeveloperError} `leyyo.search.not-connected` before `connect`.
+   * @throws {DeveloperError} `leyyo.search.not-open` before `connect`.
    */
   get native(): N {
     if (this._native === undefined) {
       throw new DeveloperError(
-        'leyyo.search.not-connected',
+        'leyyo.search.not-open',
         'The native client exists once the connection is open',
         { engine: this.name },
       );
@@ -234,13 +379,16 @@ export abstract class SearchEngine<N = unknown> {
   }
 
   /**
-   * Opens the connection; the lifecycle calls it at bootstrap. Does nothing when it is open.
+   * Opens the connection; the lifecycle calls it at bootstrap, after the config is loaded. Does
+   * nothing when it is open.
    * @throws {SearchUnavailableError} and the other error classes, mapped from the library's error.
    */
   async connect(): Promise<void> {
     if (this._native !== undefined) {
       return;
     }
+    // A missing or wrong config is the config's error, never one of the engine.
+    this.resolved();
     try {
       this._native = await this._withTimeout('connect', () => this.open());
     } catch (e) {
@@ -495,14 +643,15 @@ export abstract class SearchEngine<N = unknown> {
 
   /** Runs a call, failing with `SearchUnavailableError` when it takes longer than the timeout. */
   private async _withTimeout<T>(op: string, call: () => Promise<T>): Promise<T> {
-    if (this._timeoutMs === undefined) {
+    const timeoutMs = this.resolved().timeoutMs;
+    if (timeoutMs === undefined) {
       return call();
     }
     let timer: NodeJS.Timeout | undefined;
     const expired = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
-        reject(new SearchUnavailableError({ engine: this.name, op, timeoutMs: this._timeoutMs }));
-      }, this._timeoutMs);
+        reject(new SearchUnavailableError({ engine: this.name, op, timeoutMs }));
+      }, timeoutMs);
     });
     try {
       return await Promise.race([call(), expired]);

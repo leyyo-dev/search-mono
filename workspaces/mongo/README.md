@@ -1,3 +1,25 @@
+<!-- prettier-ignore-start -->
+<!-- banner:start -->
+```text
+                                              ░██
+                                              ░██
+ ░███████  ░███████ ░██████  ░██░████░███████ ░████████
+░██       ░██    ░██     ░██ ░███   ░██    ░██░██    ░██
+ ░███████ ░█████████░███████ ░██    ░██       ░██    ░██
+       ░██░██      ░██   ░██ ░██    ░██    ░██░██    ░██
+ ░███████  ░███████ ░█████░██░██     ░███████ ░██    ░██
+
+░█████████████  ░███████ ░████████  ░████████ ░███████
+░██   ░██   ░██░██    ░██░██    ░██░██    ░██░██    ░██
+░██   ░██   ░██░██    ░██░██    ░██░██    ░██░██    ░██
+░██   ░██   ░██░██    ░██░██    ░██░██   ░███░██    ░██
+░██   ░██   ░██ ░███████ ░██    ░██ ░█████░██ ░███████
+                                          ░██
+                                    ░███████
+```
+<!-- banner:end -->
+<!-- prettier-ignore-end -->
+
 🟩 leyyo
 🟩 search
 🟩 full-text-search
@@ -16,18 +38,29 @@ with `mongot`), over a store of `@leyyo/document-mongodb`. It installs no librar
 the database of that store.
 
 ```ts
-import { MongoStore } from '@leyyo/document-mongodb';
-import { MongoSearchEngine } from '@leyyo/search-mongo';
+import { SEARCH_MONGO_CONFIG, SearchMongo } from '@leyyo/search-mongo';
 
-MongoStore.create('main').mongo({ url, database: 'app' }).attach();
-MongoSearchEngine.create('catalog').store('main').mongo({ indexWaitMs: 60_000 }).attach();
+// SEARCH_MONGO_*, or DOCUMENT_MONGODB_* (except the URL and the password)
+const catalog = SearchMongo.create().configure(SEARCH_MONGO_CONFIG).attach();
+
+// or the options in code, and the options of the MongoDB client
+SearchMongo.create('catalog')
+  .configure({ url, database: 'app', indexWaitMs: 60_000 })
+  .native({ appName: 'catalog' })
+  .attach();
 ```
 
-`.store(...)` takes the store by its name (`default` when left out), a DI token or the store
-itself; it is resolved and opened when the engine connects, and a missing one stops the start with
-a `DeveloperError`. `.mongo({ indexWaitMs })` sets how long index changes and writes wait for the
-search index (60 s by default). The client belongs to the store: closing the search engine leaves
-it open.
+`SEARCH_MONGO_*` (`SearchMongoConfig`) is the config of `@leyyo/document-mongodb` under its own
+prefix: a key that is not set falls back to `DOCUMENT_MONGODB_*`, except the URL and the password,
+which are secrets (`SEARCH_MONGO_URL` is set on its own). An engine named other than `main` reads
+`SEARCH_MONGO_<NAME>_*`, without the fallback. The engine's own keys are
+`SEARCH_MONGO_INDEX_WAIT_MS`, how long index changes and writes wait for the search index (60 s
+when missing), and `SEARCH_MONGO_TIMEOUT_MS`, how long a call may take.
+
+At bootstrap the engine shares an attached `DocumentMongodb` with the same parameters and the same
+`.native(...)` (`indexWaitMs` and `timeoutMs` don't count), or opens one of its own, which it
+closes with itself; a shared one stays its own host's. `store` gives that store once the engine is
+open.
 
 ## Indexes
 
@@ -85,3 +118,33 @@ to the page, so a page after the last match still has its total. Errors: network
 selection errors are `SearchUnavailableError`, codes 13 and 18 `SearchAuthenticationError`, the
 memory and disk limits (146, 292, 14031) `SearchQuotaError`, other server errors
 `SearchQueryError`.
+
+<!-- lists:start -->
+
+## Environment variables
+
+| Key                          | Type                 | Default                                        | Secret | Aliases |
+| ---------------------------- | -------------------- | ---------------------------------------------- | ------ | ------- |
+| `SEARCH_MONGO_URL`           | text                 | (required)                                     | secret |         |
+| `SEARCH_MONGO_DATABASE`      | text                 | (required), else `DOCUMENT_MONGODB_DATABASE`   |        |         |
+| `SEARCH_MONGO_USERNAME`      | text \| undefined    | (optional), else `DOCUMENT_MONGODB_USERNAME`   |        |         |
+| `SEARCH_MONGO_PASSWORD`      | text \| undefined    | (optional)                                     | secret |         |
+| `SEARCH_MONGO_SCAN_LIMIT`    | integer \| undefined | (optional), else `DOCUMENT_MONGODB_SCAN_LIMIT` |        |         |
+| `SEARCH_MONGO_INDEX_WAIT_MS` | integer \| undefined | (optional)                                     |        |         |
+| `SEARCH_MONGO_TIMEOUT_MS`    | integer \| undefined | (optional)                                     |        |         |
+
+Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
+
+## Errors
+
+The package defines no error classes.
+
+## Developer error codes
+
+The package defines no developer error codes.
+
+## Literals
+
+The package defines no literals.
+
+<!-- lists:end -->

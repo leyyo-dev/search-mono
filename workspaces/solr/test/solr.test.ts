@@ -1,5 +1,5 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { provider } from '@leyyo/core';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { config, ConfigLoadError, envSource, provider } from '@leyyo/core';
 import {
   SearchAuthenticationError,
   SearchQueryError,
@@ -10,16 +10,17 @@ import {
 } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
 import { AxiosProvider } from '@leyyo/http-axios';
-import { SolrSearchEngine } from '@leyyo/search-solr';
+import { SEARCH_SOLR_CONFIG, SearchSolr } from '@leyyo/search-solr';
 import { FakeSolrServer } from './fake-server.ts';
 
-// The server tests run when SOLR_URL is set (SolrCloud, http://host:8983/solr); skipped otherwise.
-const url = process.env['SOLR_URL'];
+// The server tests run when SEARCH_SOLR_URL is set (SolrCloud, http://host:8983/solr); skipped
+// otherwise.
+const url = process.env['SEARCH_SOLR_URL'];
 
 /** An attached engine on the server of the tests. */
-const attach = (name: string): SolrSearchEngine =>
-  SolrSearchEngine.create(name)
-    .solr({ url: url ?? '' })
+const attach = (name: string): SearchSolr =>
+  SearchSolr.create(name)
+    .configure({ url: url ?? '' })
     .attach();
 
 describe.skipIf(url === undefined)('[2] the shared suite on Solr', () => {
@@ -50,9 +51,8 @@ describe('[3.1] Solr', { timeout: 120_000 }, () => {
   });
 
   it('[3.1.1] a server that cannot be reached stops connect', async () => {
-    const engine = SolrSearchEngine.create('missing')
-      .search({ timeoutMs: 1000 })
-      .solr({ url: 'http://127.0.0.1:1/solr' })
+    const engine = SearchSolr.create('missing')
+      .configure({ url: 'http://127.0.0.1:1/solr', timeoutMs: 1000 })
       .attach();
     await expect(engine.connect()).rejects.toThrow(SearchUnavailableError);
     expect(engine.isConnected).toBe(false);
@@ -156,8 +156,8 @@ describe('[3.2] Solr on a fake server', () => {
   });
 
   it('[3.2.1] maps the HTTP status of an answer', async () => {
-    const engine = SolrSearchEngine.create('statuses')
-      .solr({ url: 'http://solr:8983/solr' })
+    const engine = SearchSolr.create('statuses')
+      .configure({ url: 'http://solr:8983/solr' })
       .attach();
     await engine.connect();
     const cases: [number, typeof SearchQueryError][] = [
@@ -176,8 +176,8 @@ describe('[3.2] Solr on a fake server', () => {
   });
 
   it('[3.2.2] sends no correlation id and asks the collections by the Collections API', async () => {
-    const engine = SolrSearchEngine.create('requests')
-      .solr({ url: 'http://solr:8983/solr' })
+    const engine = SearchSolr.create('requests')
+      .configure({ url: 'http://solr:8983/solr' })
       .attach();
     await engine.connect();
     expect(await engine.hasIndex('docs')).toBe(false);
@@ -185,5 +185,60 @@ describe('[3.2] Solr on a fake server', () => {
     expect(last?.url).toBe('http://solr:8983/solr/admin/collections?action=LIST');
     const headers = Object.keys(last?.headers ?? {}).map((k) => k.toLowerCase());
     expect(headers).not.toContain('correlation-id');
+  });
+
+  it('[3.2.3] the credentials of the options win over those of .native(...)', async () => {
+    const basic = SearchSolr.create('basic')
+      .configure({ url: 'http://solr:8983/solr', username: 'user', password: 'secret' })
+      .native({ tokenProvider: () => 'native', headers: { 'Request-Source': 'tests' } })
+      .attach();
+    await basic.connect();
+    const sentBasic = server.sent.at(-1)?.headers ?? {};
+    expect(sentBasic['Authorization'] ?? sentBasic['authorization']).toBe(
+      `Basic ${Buffer.from('user:secret').toString('base64')}`,
+    );
+    expect(sentBasic['Request-Source'] ?? sentBasic['request-source']).toBe('tests');
+    const bearer = SearchSolr.create('bearer')
+      .configure({ url: 'http://solr:8983/solr', token: 'token' })
+      .native({ basicAuth: { user: 'native', password: 'native' } })
+      .attach();
+    await bearer.connect();
+    const sentBearer = server.sent.at(-1)?.headers ?? {};
+    expect(sentBearer['Authorization'] ?? sentBearer['authorization']).toBe('Bearer token');
+  });
+});
+
+describe('[3.3] config', () => {
+  afterEach(() => {
+    searches.$testReset();
+    config.$testReset();
+    vi.unstubAllEnvs();
+  });
+
+  it('[3.3.1] reads SEARCH_SOLR_*, and SEARCH_SOLR_<NAME>_* for a named engine', () => {
+    vi.stubEnv('SEARCH_SOLR_URL', 'http://solr:8983/solr');
+    vi.stubEnv('SEARCH_SOLR_USERNAME', 'user');
+    vi.stubEnv('SEARCH_SOLR_PASSWORD', 'secret');
+    vi.stubEnv('SEARCH_SOLR_TOKEN', 'token');
+    vi.stubEnv('SEARCH_SOLR_TIMEOUT_MS', '5000');
+    vi.stubEnv('SEARCH_SOLR_DOCS_URL', 'http://docs:8983/solr');
+    const main = SearchSolr.create().configure(SEARCH_SOLR_CONFIG).attach();
+    const docs = SearchSolr.create('docs').configure(SEARCH_SOLR_CONFIG).attach();
+    config.load({ sources: [envSource()] });
+    expect(main.$leyyo.options()).toMatchObject({
+      url: 'http://solr:8983/solr',
+      username: 'user',
+      password: 'secret',
+      token: 'token',
+      timeoutMs: 5000,
+    });
+    expect(docs.$leyyo.options()).toMatchObject({ url: 'http://docs:8983/solr' });
+  });
+
+  it('[3.3.2] a missing config stops connect with the config error', async () => {
+    vi.stubEnv('SEARCH_SOLR_URL', undefined);
+    const engine = SearchSolr.create().configure(SEARCH_SOLR_CONFIG).attach();
+    config.load({ sources: [envSource()] });
+    await expect(engine.connect()).rejects.toBeInstanceOf(ConfigLoadError);
   });
 });

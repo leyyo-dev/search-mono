@@ -1,10 +1,13 @@
 import './guard.ts';
 
 export {
-  RedisSearchEngine,
-  RedisSearchSetup,
+  SEARCH_REDIS_CONFIG,
+  SearchRedisConfig,
+  type SearchRedisOptions,
+} from './config/redis.config.ts';
+export {
+  SearchRedis,
+  SearchRedisSetup,
   type RedisClientOptions,
   type RedisSearchClient,
-  type RedisSearchOptions,
-  type RedisSearchSetupOptions,
 } from './redis.ts';

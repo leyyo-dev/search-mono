@@ -1,0 +1,19 @@
+{
+  "leyyo.search.flex.FlexPreset": {
+    "memory": "Least memory",
+    "performance": "Fastest",
+    "match": "Best matches",
+    "score": "Best scores",
+    "default": "Balanced"
+  },
+  "leyyo.search.flex.FlexTokenize": {
+    "strict": "Whole words",
+    "exact": "Whole words, exactly",
+    "default": "Whole words (default)",
+    "tolerant": "Whole words, tolerant",
+    "forward": "Start of words",
+    "reverse": "Start or end of words",
+    "bidirectional": "Start or end of words, both ways",
+    "full": "Any part of words"
+  }
+}

@@ -3,4 +3,4 @@
 // Symbol.metadata polyfill the decorators of the package need.
 import { packageGuard } from '@leyyo/core';
 
-packageGuard.register('@leyyo/search-flex');
+packageGuard.register('@leyyo/search-flex', import.meta.url);

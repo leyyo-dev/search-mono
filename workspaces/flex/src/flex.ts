@@ -1,6 +1,7 @@
 import { Index, type IndexOptions } from 'flexsearch';
+import { logger } from '@leyyo/core';
 import {
-  SearchEngine,
+  SearchBase,
   SearchQueryError,
   SearchSetup,
   searchMatcher,
@@ -9,33 +10,29 @@ import {
   type SearchIndexShape,
   type SearchPage,
   type SearchQuery,
-  type SearchSetupOptions,
+  type SearchSettings,
 } from '@leyyo/search';
+import { SearchFlexConfig, type SearchFlexOptions } from './config/flex.config.ts';
+
+/** The keys of FlexSearch's options that the options of the engine set. */
+const OWN_KEYS = ['preset', 'tokenize', 'resolution', 'rtl'] as const;
 
 /**
- * The options of FlexSearch's `Index` that `.flexsearch(...)` passes through: how texts are cut
- * into words, encoded and scored. The fields, the ids and the storage belong to Leyyo.
+ * The library's own options of `.native(...)`: the options of FlexSearch's `Index` that no value
+ * carries (`encoder`, `context`, `score`). The fields, the ids and the storage belong to Leyyo;
+ * the preset, the tokenizer, the resolution and the direction are the options'.
  */
-export type FlexSearchIndexOptions = Pick<
-  IndexOptions,
-  'preset' | 'tokenize' | 'resolution' | 'context' | 'encoder' | 'rtl' | 'score'
->;
+export type SearchFlexNative = Pick<IndexOptions, 'context' | 'encoder' | 'score'>;
 
-/** Options a FlexSearch setup collects, by setup method. */
-export interface FlexSearchSetupOptions extends SearchSetupOptions {
-  readonly flexsearch?: FlexSearchIndexOptions;
-}
+/** The setup of `SearchFlex`: `.configure(...)`, `.native(...)` with FlexSearch's options, `.attach()`. */
+export class SearchFlexSetup extends SearchSetup<
+  SearchFlex,
+  SearchFlexOptions,
+  SearchFlexOptions,
+  SearchFlexNative
+> {}
 
-/** The setup of `FlexSearchEngine`: `.search(...)`, `.flexsearch({ tokenize })`, `.attach()`. */
-export class FlexSearchSetup extends SearchSetup<FlexSearchEngine, FlexSearchSetupOptions> {
-  /**
-   * The options of FlexSearch's `Index`, passed through; required, `{}` for the defaults
-   * (`tokenize: 'forward'`, so every word of a query also matches as a prefix).
-   */
-  flexsearch(options: FlexSearchIndexOptions): this {
-    return this.set('flexsearch', options);
-  }
-}
+const log = logger.named('leyyo.search.flex');
 
 /** An index of the FlexSearch engine: its shape, its documents and the FlexSearch index. */
 export interface FlexSearchIndex {
@@ -47,31 +44,54 @@ export interface FlexSearchIndex {
   index: Index;
 }
 
-/** The indexes of a FlexSearch engine, by name; the `native` of `FlexSearchEngine`. */
+/** The indexes of a FlexSearch engine, by name; the `native` of `SearchFlex`. */
 export type FlexSearchData = Map<string, FlexSearchIndex>;
 
 /**
- * FlexSearch in the process: `FlexSearchEngine.create('docs').flexsearch({}).attach()`. Every
- * index keeps its documents in the process with a FlexSearch `Index` over their `text` fields;
- * a query matches the documents that have every word of it, each word also as the start of a
- * longer one (`tokenize: 'forward'`), in FlexSearch's order of relevance. The conditions, the sort
- * and the page run over the matches in the process. Its documents are gone when it closes.
+ * FlexSearch in the process: `SearchFlex.create().configure({}).attach()` takes the options,
+ * `.configure(SEARCH_FLEX_CONFIG)` reads `SEARCH_FLEX_*`. Every index keeps its documents in the
+ * process with a FlexSearch `Index` over their `text` fields; a query matches the documents that
+ * have every word of it, each word also as the start of a longer one (`tokenize: 'forward'`), in
+ * FlexSearch's order of relevance. The conditions, the sort and the page run over the matches in
+ * the process. Its documents are gone when it closes.
  */
-export class FlexSearchEngine extends SearchEngine<FlexSearchData> {
-  private readonly _options: FlexSearchIndexOptions;
+export class SearchFlex extends SearchBase<FlexSearchData, SearchFlexOptions> {
+  private readonly _library: SearchFlexNative;
+  private _index: IndexOptions | undefined;
 
   /** The setup of a FlexSearch engine. */
-  static create(name?: string): FlexSearchSetup {
-    return new FlexSearchSetup(name, (o, n) => new FlexSearchEngine(n, o), ['flexsearch']);
+  static create(name?: string): SearchFlexSetup {
+    return new SearchFlexSetup(
+      name,
+      (settings, n, library) => new SearchFlex(n, settings, library),
+      SearchFlexConfig,
+    );
   }
 
-  protected constructor(name: string | undefined, options: Readonly<FlexSearchSetupOptions>) {
-    super('flex', name, options.search?.timeoutMs);
-    // attach() checks that .flexsearch(...) was called.
-    this._options = options.flexsearch ?? {};
+  protected constructor(
+    name: string,
+    settings: SearchSettings<SearchFlexOptions, SearchFlexOptions>,
+    library: SearchFlexNative | undefined,
+  ) {
+    super('flex', name, settings, library);
+    this._library = library ?? {};
   }
 
+  /** Takes the options of FlexSearch's `Index`: the defaults, `.native(...)`, then the options. */
   protected open(): Promise<FlexSearchData> {
+    const options = this.resolved();
+    const own: IndexOptions = {};
+    for (const key of OWN_KEYS) {
+      const value = options[key];
+      if (value === undefined) {
+        continue;
+      }
+      if ((this._library as IndexOptions)[key] !== undefined) {
+        log.warn(`${key} of .native(...) is overridden by the options`, { engine: this.name });
+      }
+      Object.assign(own, { [key]: value });
+    }
+    this._index = { tokenize: 'forward', ...this._library, ...own };
     return Promise.resolve(new Map<string, FlexSearchIndex>());
   }
 
@@ -198,9 +218,9 @@ export class FlexSearchEngine extends SearchEngine<FlexSearchData> {
     return undefined;
   }
 
-  /** A FlexSearch index with the options of the setup. */
+  /** A FlexSearch index with the options taken at open. */
   private _newIndex(): Index {
-    return new Index({ tokenize: 'forward', ...this._options });
+    return new Index(this._index);
   }
 
   /** Adds the texts of a document to the FlexSearch index, when it has any. */

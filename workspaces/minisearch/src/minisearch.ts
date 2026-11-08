@@ -1,6 +1,7 @@
-import MiniSearch, { type Options, type SearchOptions } from 'minisearch';
+import MiniSearch, { type Options, type SearchOptions as MiniOptions } from 'minisearch';
+import { logger } from '@leyyo/core';
 import {
-  SearchEngine,
+  SearchBase,
   SearchQueryError,
   SearchSetup,
   searchMatcher,
@@ -9,38 +10,46 @@ import {
   type SearchIndexShape,
   type SearchPage,
   type SearchQuery,
-  type SearchSetupOptions,
+  type SearchSettings,
 } from '@leyyo/search';
+import {
+  SearchMinisearchConfig,
+  type SearchMinisearchOptions,
+} from './config/minisearch.config.ts';
 
 /** The record MiniSearch indexes: the id and the texts of the `text` fields, arrays joined. */
 type TextRecord = Record<string, string>;
 
+/** The keys of MiniSearch's search options that the options of the engine set. */
+const OWN_KEYS = ['fuzzy', 'maxFuzzy', 'prefix'] as const;
+
 /**
- * The options of MiniSearch that `.minisearch(...)` passes through: how texts are cut into words
- * and normalized (`tokenize`, `processTerm`), how matches are scored and the defaults of a search
- * (`searchOptions`: `fuzzy`, `prefix`, `boost`, ...). The fields, the id and the stored fields
- * belong to Leyyo, and so does `combineWith` (always `AND`).
+ * The library's own options of `.native(...)`: the options of MiniSearch that no value carries,
+ * how texts are cut into words and normalized (`tokenize`, `processTerm`), `autoVacuum`, and the
+ * defaults of a search (`searchOptions`: `boost`, `weights`, ...). The fields, the id and the
+ * stored fields belong to the driver, and so does `combineWith` (always `AND`); `fuzzy`,
+ * `maxFuzzy` and `prefix` are the options'.
  */
-export type MiniSearchIndexOptions = Omit<
+export type SearchMinisearchNative = Omit<
   Options<TextRecord>,
-  'fields' | 'idField' | 'storeFields' | 'extractField'
->;
+  'fields' | 'idField' | 'storeFields' | 'extractField' | 'searchOptions'
+> & {
+  /** The defaults of a search, but those the options set. */
+  readonly searchOptions?: Omit<MiniOptions, (typeof OWN_KEYS)[number]>;
+};
 
-/** Options a MiniSearch setup collects, by setup method. */
-export interface MiniSearchSetupOptions extends SearchSetupOptions {
-  readonly minisearch?: MiniSearchIndexOptions;
-}
+/**
+ * The setup of `SearchMinisearch`: `.configure(...)`, `.native(...)` with the options of
+ * MiniSearch, `.attach()`.
+ */
+export class SearchMinisearchSetup extends SearchSetup<
+  SearchMinisearch,
+  SearchMinisearchOptions,
+  SearchMinisearchOptions,
+  SearchMinisearchNative
+> {}
 
-/** The setup of `MiniSearchEngine`: `.search(...)`, `.minisearch({ processTerm })`, `.attach()`. */
-export class MiniSearchSetup extends SearchSetup<MiniSearchEngine, MiniSearchSetupOptions> {
-  /**
-   * The options of MiniSearch, passed through; required, `{}` for the defaults (every word
-   * required, the last also as a prefix, no fuzzy matching).
-   */
-  minisearch(options: MiniSearchIndexOptions): this {
-    return this.set('minisearch', options);
-  }
-}
+const log = logger.named('leyyo.search.minisearch');
 
 /** An index of the MiniSearch engine: its shape, its documents and the MiniSearch instance. */
 export interface MiniSearchIndex {
@@ -52,31 +61,66 @@ export interface MiniSearchIndex {
   index: MiniSearch<TextRecord>;
 }
 
-/** The indexes of a MiniSearch engine, by name; the `native` of `MiniSearchEngine`. */
+/** The indexes of a MiniSearch engine, by name; the `native` of `SearchMinisearch`. */
 export type MiniSearchData = Map<string, MiniSearchIndex>;
 
 /**
- * MiniSearch in the process: `MiniSearchEngine.create('docs').minisearch({}).attach()`. Every
- * index keeps its documents in the process with a MiniSearch instance over their `text` fields.
- * A query matches the documents that have every word of it in any `text` field, the last word
- * also as the start of a longer one; the best BM25+ scores first. The conditions, the sort and
- * the page run over the matches in the process. Its documents are gone when it closes.
+ * MiniSearch in the process: `SearchMinisearch.create().configure({}).attach()` takes the
+ * options, `.configure(SEARCH_MINISEARCH_CONFIG)` reads `SEARCH_MINISEARCH_*`. Every index keeps
+ * its documents in the process with a MiniSearch instance over their `text` fields. A query
+ * matches the documents that have every word of it in any `text` field, the last word also as the
+ * start of a longer one; the best BM25+ scores first. The conditions, the sort and the page run
+ * over the matches in the process. Its documents are gone when it closes.
  */
-export class MiniSearchEngine extends SearchEngine<MiniSearchData> {
-  private readonly _options: MiniSearchIndexOptions;
+export class SearchMinisearch extends SearchBase<MiniSearchData, SearchMinisearchOptions> {
+  private readonly _library: SearchMinisearchNative;
+  private _search: MiniOptions = {};
 
   /** The setup of a MiniSearch engine. */
-  static create(name?: string): MiniSearchSetup {
-    return new MiniSearchSetup(name, (o, n) => new MiniSearchEngine(n, o), ['minisearch']);
+  static create(name?: string): SearchMinisearchSetup {
+    return new SearchMinisearchSetup(
+      name,
+      (settings, n, library) => new SearchMinisearch(n, settings, library),
+      SearchMinisearchConfig,
+    );
   }
 
-  protected constructor(name: string | undefined, options: Readonly<MiniSearchSetupOptions>) {
-    super('minisearch', name, options.search?.timeoutMs);
-    // attach() checks that .minisearch(...) was called.
-    this._options = options.minisearch ?? {};
+  protected constructor(
+    name: string,
+    settings: SearchSettings<SearchMinisearchOptions, SearchMinisearchOptions>,
+    library: SearchMinisearchNative | undefined,
+  ) {
+    super('minisearch', name, settings, library);
+    this._library = library ?? {};
   }
 
+  /**
+   * Takes the options of a search: the defaults of the driver, `.native(...)`, the options, always
+   * `AND`.
+   */
   protected open(): Promise<MiniSearchData> {
+    const options = this.resolved();
+    const given: MiniOptions = this._library.searchOptions ?? {};
+    const own: MiniOptions = {};
+    for (const key of OWN_KEYS) {
+      const value = options[key];
+      if (value === undefined) {
+        continue;
+      }
+      if (given[key] !== undefined) {
+        log.warn(`searchOptions.${key} of .native(...) is overridden by the options`, {
+          engine: this.name,
+        });
+      }
+      Object.assign(own, { [key]: value });
+    }
+    this._search = {
+      prefix: (_term, position, terms) => position === terms.length - 1,
+      fuzzy: false,
+      ...given,
+      ...own,
+      combineWith: 'AND',
+    };
     return Promise.resolve(new Map<string, MiniSearchIndex>());
   }
 
@@ -185,7 +229,7 @@ export class MiniSearchEngine extends SearchEngine<MiniSearchData> {
     }
     const scores = new Map<string, number>();
     const found: SearchDocument[] = [];
-    for (const { id, score } of mini.search(query.query, this._searchOptions())) {
+    for (const { id, score } of mini.search(query.query, this._search)) {
       const document = documents.get(String(id));
       if (document !== undefined) {
         scores.set(document.id, score);
@@ -199,21 +243,10 @@ export class MiniSearchEngine extends SearchEngine<MiniSearchData> {
     return undefined;
   }
 
-  /** The options of a search: the defaults of the driver, those of the setup, always `AND`. */
-  private _searchOptions(): SearchOptions {
-    const given = this._options.searchOptions ?? {};
-    return {
-      prefix: (_term, position, terms) => position === terms.length - 1,
-      fuzzy: false,
-      ...given,
-      combineWith: 'AND',
-    };
-  }
-
-  /** A MiniSearch instance over the `text` fields of a shape, with the options of the setup. */
+  /** A MiniSearch instance over the `text` fields of a shape, with the options of `.native(...)`. */
   private _newIndex(shape: SearchIndexShape): MiniSearch<TextRecord> {
     return new MiniSearch<TextRecord>({
-      ...this._options,
+      ...this._library,
       fields: this._textFieldsOf(shape),
       idField: 'id',
       storeFields: [],

@@ -1,0 +1,31 @@
+import { Config, Field, Secret } from '@leyyo/core';
+import type { SearchOptions } from '@leyyo/search';
+
+/** The FQN of `SearchTypesenseConfig`, its token in `.configure(...)`. */
+export const SEARCH_TYPESENSE_CONFIG = 'leyyo.search.typesense.SearchTypesenseConfig';
+
+/**
+ * The options of a Typesense engine. The other options of the client (the nearest node, its own
+ * timeouts and retries, headers, HTTP agents, the log level) go to `.native(...)`.
+ */
+export interface SearchTypesenseOptions extends SearchOptions {
+  /** The addresses of the nodes of the cluster, e.g. `http://localhost:8108`. */
+  readonly nodes: readonly string[];
+  /** The API key; every Typesense server takes one. */
+  readonly apiKey: string;
+}
+
+/**
+ * The config of a Typesense engine, `SEARCH_TYPESENSE_*`, read only when an engine uses it
+ * (`.configure(SEARCH_TYPESENSE_CONFIG)`). The Typesense client reads no environment variable, so
+ * there are no aliases.
+ */
+@Config(SEARCH_TYPESENSE_CONFIG, { prefix: 'SEARCH_TYPESENSE', onDemand: true })
+export class SearchTypesenseConfig implements SearchTypesenseOptions {
+  /** `SEARCH_TYPESENSE_NODES`: the addresses of the nodes, separated by `;`. */
+  @Field('List<text>') nodes!: string[];
+  /** `SEARCH_TYPESENSE_API_KEY`: the API key. */
+  @Field('text') @Secret() apiKey!: string;
+  /** `SEARCH_TYPESENSE_TIMEOUT_MS`: how long a call may take; no limit when missing. */
+  @Field('integer | undefined') timeoutMs: number | undefined;
+}

@@ -1,10 +1,10 @@
 import { builtin, registry } from '@leyyo/core';
-import type { SearchEngine } from './engine.ts';
-import { searches, type SearchEngineClass } from './pool.ts';
+import type { SearchBase } from './base.ts';
+import { searches, type SearchBaseClass } from './pool.ts';
 
 /** What `@InjectSearch` was given. */
 interface InjectSearchOptions {
-  readonly cls?: SearchEngineClass<SearchEngine>;
+  readonly cls?: SearchBaseClass<SearchBase>;
   readonly name?: string;
 }
 
@@ -15,7 +15,7 @@ const injectSearchDef = builtin('leyyo.search.InjectSearch', () =>
     category: 'di',
     tags: ['search'],
     replace: ({ cls, name }) => ({
-      get: (): SearchEngine => (cls === undefined ? searches.get(name) : searches.get(cls, name)),
+      get: (): SearchBase => (cls === undefined ? searches.get(name) : searches.get(cls, name)),
     }),
   }),
 );
@@ -28,13 +28,13 @@ type SearchAccessorDecorator<T> = <This>(
 
 /**
  * Injects a search engine of the pool, read on every access, so the order of setup and
- * bootstrap does not matter: `@InjectSearch('docs') accessor engine!: SearchEngine`, typed with
- * `@InjectSearch(MeiliSearchEngine, 'docs') accessor meili!: MeiliSearchEngine`. Without a name it is
- * `default`; a missing connection, or one of another class, throws on access.
+ * bootstrap does not matter: `@InjectSearch('docs') accessor engine!: SearchBase`, typed with
+ * `@InjectSearch(SearchMeili, 'docs') accessor meili!: SearchMeili`. Without a name it is
+ * `main`; a missing connection, or one of another class, throws on access.
  */
 export const InjectSearch = injectSearchDef.factory(
-  <D extends SearchEngine = SearchEngine>(
-    clsOrName?: SearchEngineClass<D> | string,
+  <D extends SearchBase = SearchBase>(
+    clsOrName?: SearchBaseClass<D> | string,
     name?: string,
   ): SearchAccessorDecorator<D> => {
     const options: InjectSearchOptions =

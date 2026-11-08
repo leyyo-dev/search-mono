@@ -1,12 +1,16 @@
 import './guard.ts';
 
 export {
-  MiniSearchEngine,
-  MiniSearchSetup,
+  SEARCH_MINISEARCH_CONFIG,
+  SearchMinisearchConfig,
+  type SearchMinisearchOptions,
+} from './config/minisearch.config.ts';
+export {
+  SearchMinisearch,
+  SearchMinisearchSetup,
   type MiniSearchData,
   type MiniSearchIndex,
-  type MiniSearchIndexOptions,
-  type MiniSearchSetupOptions,
+  type SearchMinisearchNative,
 } from './minisearch.ts';
 // The only MiniSearch of the process; applications import it from here.
 export { default as MiniSearch } from 'minisearch';

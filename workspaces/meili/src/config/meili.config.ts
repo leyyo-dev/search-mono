@@ -1,0 +1,31 @@
+import { Config, Field, Secret } from '@leyyo/core';
+import type { SearchOptions } from '@leyyo/search';
+
+/** The FQN of `SearchMeiliConfig`, its token in `.configure(...)`. */
+export const SEARCH_MEILI_CONFIG = 'leyyo.search.meili.SearchMeiliConfig';
+
+/**
+ * The options of a Meilisearch engine. The other options of the client (its own request timeout,
+ * `requestInit` with headers, a custom HTTP client, the wait of tasks) go to `.native(...)`.
+ */
+export interface SearchMeiliOptions extends SearchOptions {
+  /** The address of the server, e.g. `http://localhost:7700`. */
+  readonly url: string;
+  /** The API key (or the master key); missing for a server without one. */
+  readonly apiKey?: string | undefined;
+}
+
+/**
+ * The config of a Meilisearch engine, `SEARCH_MEILI_*`, read only when an engine uses it
+ * (`.configure(SEARCH_MEILI_CONFIG)`). The Meilisearch client reads no environment variable, so
+ * there are no aliases.
+ */
+@Config(SEARCH_MEILI_CONFIG, { prefix: 'SEARCH_MEILI', onDemand: true })
+export class SearchMeiliConfig implements SearchMeiliOptions {
+  /** `SEARCH_MEILI_URL`: the address of the server. */
+  @Field('text') url!: string;
+  /** `SEARCH_MEILI_API_KEY`: the API key; missing for a server without one. */
+  @Field('text | undefined') @Secret() apiKey: string | undefined;
+  /** `SEARCH_MEILI_TIMEOUT_MS`: how long a call may take; no limit when missing. */
+  @Field('integer | undefined') timeoutMs: number | undefined;
+}

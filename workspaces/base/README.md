@@ -27,15 +27,16 @@
 The search base of the Leyyo platform: named engines, indexes with typed fields, documents,
 full-text search with the filters, sorts and pages of the leyyo list filters, one set of errors, a
 memory engine and the shared driver tests (`@leyyo/search/testing`). Drivers extend
-`SearchEngine`; the application attaches them and injects them with `@InjectSearch`.
+`SearchBase`; the application attaches them (`.configure(...)` with the options or the driver's
+config, `SEARCH_{DRIVER}_*`) and injects them with `@InjectSearch`.
 
 ```ts
-import { InjectSearch, MemorySearchEngine, type SearchEngine } from '@leyyo/search';
+import { InjectSearch, SearchMemory, type SearchBase } from '@leyyo/search';
 
-MemorySearchEngine.create('catalog').memory().attach();
+SearchMemory.create('catalog').configure({}).attach(); // `main` without a name
 
 class ProductSearch {
-  @InjectSearch('catalog') accessor catalog!: SearchEngine;
+  @InjectSearch('catalog') accessor catalog!: SearchBase;
 
   async start(): Promise<void> {
     await this.catalog.ensureIndex('products', {
@@ -73,7 +74,7 @@ class ProductSearch {
   by `id`. `limit` is 1 to 250 (20 by default), `offset + limit` at most 1000.
 - Writes are visible to searches when `upsert` and `delete` return.
 
-The memory implementation is `MemorySearchEngine`: it reads every document, matches each word of
+The memory implementation is `SearchMemory`: it reads every document, matches each word of
 the query as the start of a word, and has no typo tolerance or stemming. `searchMatcher` filters,
 sorts and pages documents in the process for the drivers that keep them there.
 
@@ -91,3 +92,54 @@ on the metrics endpoint, in the base, so every driver is covered:
 `op` is `ensure-index`, `has-index`, `drop-index`, `upsert`, `get`, `delete`, `count`, `search`
 or `ping`; `result` is `ok` or `error`. Index names, document ids and query text are never labels.
 Without `@leyyo/app-infra` nothing is measured.
+
+<!-- lists:start -->
+
+## Environment variables
+
+None: the package reads no environment variable.
+
+## Errors
+
+The error classes the package defines.
+
+| Error                       | Extends                   | Message                                                                 |
+| --------------------------- | ------------------------- | ----------------------------------------------------------------------- |
+| `SearchAuthenticationError` | `ServiceUnavailableError` | Search engine {{engine}} refused the credentials ({{op}})               |
+| `SearchEngineError`         | `BaseError`               | Search engine {{engine}} failed ({{op}})                                |
+| `SearchQueryError`          | `BaseError`               | Search engine {{engine}} could not run the call ({{op}})                |
+| `SearchQuotaError`          | `TooManyRequestsError`    | Search engine {{engine}} refused the call: a limit was reached ({{op}}) |
+| `SearchUnavailableError`    | `ServiceUnavailableError` | Search engine {{engine}} is unavailable ({{op}})                        |
+
+## Developer error codes
+
+The codes of the `DeveloperError`s the package throws: a mistake in the code or its setup, never a runtime failure.
+
+| Code                            | Message                                                                     |
+| ------------------------------- | --------------------------------------------------------------------------- |
+| `leyyo.search.ambiguous-share`  | Several connections have the parameters of this search engine               |
+| `leyyo.search.attached`         | This search setup is already attached; create a new one                     |
+| `leyyo.search.duplicate-name`   | A search engine of this name is already attached                            |
+| `leyyo.search.invalid-document` | A document id is given twice                                                |
+| `leyyo.search.invalid-id`       | An id is 1 to 200 letters, digits, - or _                                   |
+| `leyyo.search.invalid-index`    | An index name is snake_case, 3 to 63 characters                             |
+| `leyyo.search.invalid-name`     | A search engine name is kebab-case                                          |
+| `leyyo.search.invalid-request`  | Invalid search: ${reason}                                                   |
+| `leyyo.search.invalid-spec`     | Invalid index spec: ${reason}                                               |
+| `leyyo.search.missing-options`  | A search setup needs .configure(...) before .attach()                       |
+| `leyyo.search.not-attached`     | A search setup was created but never attached                               |
+| `leyyo.search.not-found`        | No search engine of this name                                               |
+| `leyyo.search.not-open`         | The native client exists once the connection is open                        |
+| `leyyo.search.repeated-option`  | .${method}() can be called once on a search setup                           |
+| `leyyo.search.unknown-index`    | The index is not declared in this process; call ensureIndex or define first |
+| `leyyo.search.wrong-class`      | The search engine of this name is of another class                          |
+
+## Literals
+
+| Type              | List                   | Values                                                                                                          |
+| ----------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `SearchDirection` | `SearchDirectionItems` | `asc`, `desc`                                                                                                   |
+| `SearchFieldType` | `SearchFieldTypeItems` | `text`, `keyword`, `number`, `boolean`, `date`                                                                  |
+| `SearchFilterOp`  | `SearchFilterOpItems`  | `eq`, `not-eq`, `gt`, `gte`, `lt`, `lte`, `between`, `in`, `not-in`, `includes`, `intersects`, `not-intersects` |
+
+<!-- lists:end -->

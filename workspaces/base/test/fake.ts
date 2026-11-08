@@ -1,5 +1,5 @@
 import {
-  SearchEngine,
+  SearchBase,
   SearchQuotaError,
   SearchSetup,
   searchMatcher,
@@ -8,7 +8,8 @@ import {
   type SearchIndexShape,
   type SearchPage,
   type SearchQuery,
-  type SearchSetupOptions,
+  type SearchOptions,
+  type SearchSettings,
 } from '@leyyo/search';
 
 /** A fake native client: what was called, what it keeps, and what the next call throws. */
@@ -35,44 +36,24 @@ export class FakeLibraryError extends Error {
   }
 }
 
-/** The options of the fake driver's own methods. */
-export interface FakeOptions {
-  readonly flag?: boolean;
-}
-
-/** Options a fake setup collects, by setup method. */
-export interface FakeSetupOptions extends SearchSetupOptions {
-  readonly fake?: FakeOptions;
-  readonly other?: FakeOptions;
-}
-
-/** The setup of `FakeEngine`: `.fake(...)` or `.other(...)`, never both. */
-export class FakeSetup extends SearchSetup<FakeEngine, FakeSetupOptions> {
-  /** The fake's own options. */
-  fake(options: FakeOptions): this {
-    return this.set('fake', options);
-  }
-
-  /** The fake's second mode. */
-  other(options: FakeOptions): this {
-    return this.set('other', options);
-  }
-}
+/** The setup of `FakeEngine`: `.configure({})`, `.attach()`. */
+export class FakeSetup extends SearchSetup<FakeEngine, SearchOptions> {}
 
 /** A search driver over the fake client, for the tests of the base; one index, `items`, exists. */
-export class FakeEngine extends SearchEngine<FakeClient> {
+export class FakeEngine extends SearchBase<FakeClient> {
   /** When set, `open` fails with it. */
   failOpen: Error | undefined;
-  /** The options the setup collected. */
-  readonly options: Readonly<FakeSetupOptions>;
-
   static create(name?: string): FakeSetup {
-    return new FakeSetup(name, (o, n) => new FakeEngine(n, o), ['fake', 'other']);
+    return new FakeSetup(name, (settings, n) => new FakeEngine(n, settings), undefined);
   }
 
-  protected constructor(name: string | undefined, options: Readonly<FakeSetupOptions>) {
-    super('fake', name, options.search?.timeoutMs);
-    this.options = options;
+  protected constructor(name: string, settings: SearchSettings<SearchOptions, SearchOptions>) {
+    super('fake', name, settings);
+  }
+
+  /** The options, as the driver reads them when it opens. */
+  get options(): SearchOptions {
+    return this.resolved();
   }
 
   protected open(): Promise<FakeClient> {
@@ -179,6 +160,6 @@ export class FakeEngine extends SearchEngine<FakeClient> {
 /** Another driver class, for the class checks of the pool. */
 export class OtherEngine extends FakeEngine {
   static override create(name?: string): FakeSetup {
-    return new FakeSetup(name, (o, n) => new OtherEngine(n, o), ['fake', 'other']);
+    return new FakeSetup(name, (settings, n) => new OtherEngine(n, settings), undefined);
   }
 }

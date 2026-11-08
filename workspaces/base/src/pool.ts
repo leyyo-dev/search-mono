@@ -1,11 +1,11 @@
 import { DeveloperError } from '@leyyo/core';
-import type { SearchEngine } from './engine.ts';
+import { SEARCH_DEFAULT_NAME, type SearchBase } from './base.ts';
 
 /**
  * A class of search engines, abstract ones included. Only its prototype and name are needed, so
  * classes with a protected constructor (every driver) fit too.
  */
-export interface SearchEngineClass<D extends SearchEngine> {
+export interface SearchBaseClass<D extends SearchBase> {
   /** The prototype every connection of the class has. */
   readonly prototype: D;
   /** The class name, for messages. */
@@ -15,39 +15,39 @@ export interface SearchEngineClass<D extends SearchEngine> {
 /** The search engines of the process, by name. */
 export interface SearchPool {
   /**
-   * The connection of the name (`default` when none is given).
+   * The connection of the name (`main` when none is given).
    * @throws {DeveloperError} `leyyo.search.not-found` when there is none.
    */
-  get(name?: string): SearchEngine;
+  get(name?: string): SearchBase;
   /**
-   * The connection of the name, typed by its class (`default` when no name is given).
+   * The connection of the name, typed by its class (`main` when no name is given).
    * @throws {DeveloperError} `leyyo.search.not-found` when there is none, `leyyo.search.wrong-class`
    * when it is of another class.
    */
-  get<D extends SearchEngine>(cls: SearchEngineClass<D>, name?: string): D;
+  get<D extends SearchBase>(cls: SearchBaseClass<D>, name?: string): D;
   /** The connection of the name, or `undefined`. */
-  find(name?: string): SearchEngine | undefined;
+  find(name?: string): SearchBase | undefined;
   /** Every connection, in the order they were attached. */
-  list(): SearchEngine[];
+  list(): SearchBase[];
   /** Only for tests: forgets every connection and setup without closing them. */
   $testReset(): void;
 }
 
 /** The pool with the methods the package uses itself; not exported from the package. */
 export class SearchPoolImpl implements SearchPool {
-  private readonly _engines = new Map<string, SearchEngine>();
+  private readonly _engines = new Map<string, SearchBase>();
   private readonly _pending = new Set<object>();
 
   /** The connection of the name. */
-  get(name?: string): SearchEngine;
+  get(name?: string): SearchBase;
   /** The connection of the name, typed by its class. */
-  get<D extends SearchEngine>(cls: SearchEngineClass<D>, name?: string): D;
-  get<D extends SearchEngine>(
-    clsOrName?: string | SearchEngineClass<D>,
+  get<D extends SearchBase>(cls: SearchBaseClass<D>, name?: string): D;
+  get<D extends SearchBase>(
+    clsOrName?: string | SearchBaseClass<D>,
     name?: string,
-  ): SearchEngine | D {
+  ): SearchBase | D {
     const cls = typeof clsOrName === 'string' ? undefined : clsOrName;
-    const given = (typeof clsOrName === 'string' ? clsOrName : name) ?? 'default';
+    const given = (typeof clsOrName === 'string' ? clsOrName : name) ?? SEARCH_DEFAULT_NAME;
     const found = this._engines.get(given);
     if (found === undefined) {
       throw new DeveloperError('leyyo.search.not-found', 'No search engine of this name', {
@@ -64,11 +64,11 @@ export class SearchPoolImpl implements SearchPool {
     return found;
   }
 
-  find(name = 'default'): SearchEngine | undefined {
+  find(name = SEARCH_DEFAULT_NAME): SearchBase | undefined {
     return this._engines.get(name);
   }
 
-  list(): SearchEngine[] {
+  list(): SearchBase[] {
     return [...this._engines.values()];
   }
 
@@ -82,11 +82,16 @@ export class SearchPoolImpl implements SearchPool {
     this._pending.add(setup);
   }
 
+  /** Forgets a setup that was built outside the pool (`SearchSetup.$leyyo.build()`). */
+  untrack(setup: object): void {
+    this._pending.delete(setup);
+  }
+
   /**
    * Adds an attached connection.
    * @throws {DeveloperError} `leyyo.search.duplicate-name`.
    */
-  add(setup: object, engine: SearchEngine): void {
+  add(setup: object, engine: SearchBase): void {
     this._pending.delete(setup);
     if (this._engines.has(engine.name)) {
       throw new DeveloperError(
@@ -113,5 +118,5 @@ export class SearchPoolImpl implements SearchPool {
   }
 }
 
-/** The search engines of the process: `searches.get('docs')`. */
+/** The search engines of the process: `searches.get('reports')`. */
 export const searches: SearchPool = new SearchPoolImpl();

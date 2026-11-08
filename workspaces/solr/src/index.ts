@@ -1,8 +1,8 @@
 import './guard.ts';
 
 export {
-  SolrSearchEngine,
-  SolrSearchSetup,
-  type SolrOptions,
-  type SolrSearchSetupOptions,
-} from './solr.ts';
+  SEARCH_SOLR_CONFIG,
+  SearchSolrConfig,
+  type SearchSolrOptions,
+} from './config/solr.config.ts';
+export { SearchSolr, SearchSolrSetup, type SearchSolrNative } from './solr.ts';

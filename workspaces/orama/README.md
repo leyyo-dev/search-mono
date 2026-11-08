@@ -1,3 +1,23 @@
+<!-- prettier-ignore-start -->
+<!-- banner:start -->
+```text
+                                              ░██
+                                              ░██
+ ░███████  ░███████ ░██████  ░██░████░███████ ░████████
+░██       ░██    ░██     ░██ ░███   ░██    ░██░██    ░██
+ ░███████ ░█████████░███████ ░██    ░██       ░██    ░██
+       ░██░██      ░██   ░██ ░██    ░██    ░██░██    ░██
+ ░███████  ░███████ ░█████░██░██     ░███████ ░██    ░██
+
+ ░███████ ░██░████░██████  ░█████████████  ░██████
+░██    ░██░███         ░██ ░██   ░██   ░██      ░██
+░██    ░██░██     ░███████ ░██   ░██   ░██ ░███████
+░██    ░██░██    ░██   ░██ ░██   ░██   ░██░██   ░██
+ ░███████ ░██     ░█████░██░██   ░██   ░██ ░█████░██
+```
+<!-- banner:end -->
+<!-- prettier-ignore-end -->
+
 🟩 leyyo
 🟩 search
 🟩 full-text-search
@@ -14,15 +34,28 @@ The Orama driver of `@leyyo/search`, on `@orama/orama` 3, in the process. Applic
 Orama from here (`orama`) and never install it themselves.
 
 ```ts
-import { OramaSearchEngine } from '@leyyo/search-orama';
+import { SEARCH_ORAMA_CONFIG, SearchOrama } from '@leyyo/search-orama';
 
-OramaSearchEngine.create('docs').orama({}).attach();
-// or with Orama's own options: language, components (tokenizer, stemming, stop words), plugins,
-// tolerance, boost, relevance
-OramaSearchEngine.create('docs')
-  .orama({ components: { tokenizer: { stemming: true, stopWords: ['the', 'a'] } }, tolerance: 1 })
+SearchOrama.create().configure({}).attach(); // the defaults, no environment
+SearchOrama.create('docs').configure(SEARCH_ORAMA_CONFIG).attach(); // reads SEARCH_ORAMA_DOCS_*
+// Orama's options that a value carries, and its components, plugins, boost, relevance
+SearchOrama.create('docs')
+  .configure({ language: 'english', tolerance: 1 })
+  .native({ components: { tokenizer: { stemming: true, stopWords: ['the', 'a'] } } })
   .attach();
 ```
+
+| Key                       | Field       | Notes                                   |
+| ------------------------- | ----------- | --------------------------------------- |
+| `SEARCH_ORAMA_LANGUAGE`   | `language`  | of the default tokenizer; `english`     |
+| `SEARCH_ORAMA_TOLERANCE`  | `tolerance` | edits a word of a query may be off; `0` |
+| `SEARCH_ORAMA_TIMEOUT_MS` | `timeoutMs` | how long a call may take                |
+
+An engine named other than `main` reads `SEARCH_ORAMA_<NAME>_*`. Orama reads no environment
+variable of its own, so there are no aliases. A language Orama does not know stops `connect`.
+`.native(...)` takes the options of Orama that no value carries: `components` (a tokenizer with
+stemming and stop words), `plugins`, `boost` and `relevance`; where it sets what the options set,
+the options win and a warning is logged.
 
 Every index keeps its documents in a `Map` in the process, next to an Orama database whose
 schema is the `text` fields (`string`, or `string[]` for arrays), its ids the Leyyo ids. Only the
@@ -47,3 +80,29 @@ small sets and data rebuilt at start.
 - A changed set of `text` fields (`ensureIndex` with more fields) builds the Orama database again
   from the documents.
 - `schema`, `id` and `sort` of `create` belong to the driver.
+
+<!-- lists:start -->
+
+## Environment variables
+
+| Key                       | Type                 | Default    | Secret | Aliases |
+| ------------------------- | -------------------- | ---------- | ------ | ------- |
+| `SEARCH_ORAMA_LANGUAGE`   | text \| undefined    | (optional) |        |         |
+| `SEARCH_ORAMA_TOLERANCE`  | integer \| undefined | (optional) |        |         |
+| `SEARCH_ORAMA_TIMEOUT_MS` | integer \| undefined | (optional) |        |         |
+
+Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
+
+## Errors
+
+The package defines no error classes.
+
+## Developer error codes
+
+The package defines no developer error codes.
+
+## Literals
+
+The package defines no literals.
+
+<!-- lists:end -->

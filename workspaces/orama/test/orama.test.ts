@@ -1,10 +1,11 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { SearchQueryError, searches } from '@leyyo/search';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { config, envSource } from '@leyyo/core';
+import { SearchEngineError, SearchQueryError, searches } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
-import { OramaSearchEngine, orama } from '@leyyo/search-orama';
+import { SEARCH_ORAMA_CONFIG, SearchOrama, orama } from '@leyyo/search-orama';
 
 // Orama runs in the process, so the shared suite always runs.
-searchSuite(2, { attach: (name) => OramaSearchEngine.create(name).orama({}).attach() });
+searchSuite(2, { attach: (name) => SearchOrama.create(name).configure({}).attach() });
 
 describe('[3.1] Orama', () => {
   afterEach(() => {
@@ -12,8 +13,8 @@ describe('[3.1] Orama', () => {
   });
 
   /** An open engine with one index of a title and notes. */
-  const open = async (name: string): Promise<OramaSearchEngine> => {
-    const engine = OramaSearchEngine.create(name).orama({}).attach();
+  const open = async (name: string): Promise<SearchOrama> => {
+    const engine = SearchOrama.create(name).configure({}).attach();
     await engine.connect();
     await engine.ensureIndex('docs', {
       fields: { title: 'text', notes: { type: 'text', isArray: true }, lang: 'keyword' },
@@ -22,7 +23,7 @@ describe('[3.1] Orama', () => {
   };
 
   /** The ids a query finds, in order. */
-  const ids = async (engine: OramaSearchEngine, query: string): Promise<string[]> =>
+  const ids = async (engine: SearchOrama, query: string): Promise<string[]> =>
     (await engine.search('docs', { query })).items.map((d) => d.id);
 
   it('[3.1.1] matches the words of a query across the text fields and array items', async () => {
@@ -71,7 +72,7 @@ describe('[3.1] Orama', () => {
     expect(await ids(engine, 'harbor')).toEqual(['b', 'a']);
     expect(await ids(engine, 'harbro')).toEqual([]);
     await engine.close();
-    const tolerant = OramaSearchEngine.create('tolerant').orama({ tolerance: 1 }).attach();
+    const tolerant = SearchOrama.create('tolerant').configure({ tolerance: 1 }).attach();
     await tolerant.connect();
     await tolerant.ensureIndex('docs', { fields: { title: 'text' } });
     await tolerant.upsert('docs', [{ id: 'a', title: 'Mountain' }]);
@@ -80,8 +81,9 @@ describe('[3.1] Orama', () => {
   });
 
   it('[3.1.5] stop words of the tokenizer drop out of the query', async () => {
-    const engine = OramaSearchEngine.create('stops')
-      .orama({ components: { tokenizer: { stopWords: ['the'] } } })
+    const engine = SearchOrama.create('stops')
+      .configure({})
+      .native({ components: { tokenizer: { stopWords: ['the'] } } })
       .attach();
     await engine.connect();
     await engine.ensureIndex('docs', { fields: { title: 'text' } });
@@ -106,12 +108,60 @@ describe('[3.1] Orama', () => {
   });
 
   it('[3.1.7] a query on an index without text fields finds nothing', async () => {
-    const engine = OramaSearchEngine.create('textless').orama({}).attach();
+    const engine = SearchOrama.create('textless').configure({}).attach();
     await engine.connect();
     await engine.ensureIndex('codes', { fields: { code: 'keyword' } });
     await engine.upsert('codes', [{ id: 'a', code: 'harbor' }]);
     expect(await engine.search('codes', { query: 'harbor' })).toEqual({ items: [], total: 0 });
     expect((await engine.search('codes')).total).toBe(1);
+    await engine.close();
+  });
+});
+
+describe('[3.2] config', () => {
+  afterEach(() => {
+    searches.$testReset();
+    config.$testReset();
+    vi.unstubAllEnvs();
+  });
+
+  it('[3.2.1] reads SEARCH_ORAMA_*', () => {
+    vi.stubEnv('SEARCH_ORAMA_LANGUAGE', 'turkish');
+    vi.stubEnv('SEARCH_ORAMA_TOLERANCE', '1');
+    vi.stubEnv('SEARCH_ORAMA_TIMEOUT_MS', '500');
+    const engine = SearchOrama.create().configure(SEARCH_ORAMA_CONFIG).attach();
+    config.load({ sources: [envSource()] });
+    expect(engine.$leyyo.options()).toMatchObject({
+      language: 'turkish',
+      tolerance: 1,
+      timeoutMs: 500,
+    });
+  });
+
+  it('[3.2.2] a named engine reads SEARCH_ORAMA_<NAME>_*', () => {
+    vi.stubEnv('SEARCH_ORAMA_TOLERANCE', '2');
+    vi.stubEnv('SEARCH_ORAMA_DOCS_TOLERANCE', '1');
+    const engine = SearchOrama.create('docs').configure(SEARCH_ORAMA_CONFIG).attach();
+    config.load({ sources: [envSource()] });
+    expect(engine.$leyyo.options()).toMatchObject({ tolerance: 1 });
+  });
+
+  it('[3.2.3] a language Orama does not know stops connect', async () => {
+    const engine = SearchOrama.create('klingon').configure({ language: 'klingon' }).attach();
+    await expect(engine.connect()).rejects.toThrow(SearchEngineError);
+    expect(engine.isConnected).toBe(false);
+  });
+
+  it('[3.2.4] the tolerance of the options wins over one of .native(...)', async () => {
+    const engine = SearchOrama.create('native')
+      .configure({ tolerance: 0 })
+      // tolerance is no option of .native(...); given anyway, the one of the options wins.
+      .native({ tolerance: 2 } as never)
+      .attach();
+    await engine.connect();
+    await engine.ensureIndex('docs', { fields: { title: 'text' } });
+    await engine.upsert('docs', [{ id: 'a', title: 'Mountain' }]);
+    expect((await engine.search('docs', { query: 'mountan' })).total).toBe(0);
     await engine.close();
   });
 });

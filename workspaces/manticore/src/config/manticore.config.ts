@@ -1,0 +1,39 @@
+import { Config, Field, Secret } from '@leyyo/core';
+import type { SearchOptions } from '@leyyo/search';
+
+/** The FQN of `SearchManticoreConfig`, its token in `.configure(...)`. */
+export const SEARCH_MANTICORE_CONFIG = 'leyyo.search.manticore.SearchManticoreConfig';
+
+/**
+ * The options of a Manticore Search engine. The other options of the HTTP client (its own
+ * timeout, headers) go to `.native(...)`.
+ */
+export interface SearchManticoreOptions extends SearchOptions {
+  /** The address of the HTTP endpoint of the server, e.g. `http://localhost:9308`. */
+  readonly url: string;
+  /** The user of Basic auth, when the server takes one; with `password`. */
+  readonly username?: string | undefined;
+  /** The password of `username`. */
+  readonly password?: string | undefined;
+  /** The bearer token, when the server takes one; or `username` and `password`. */
+  readonly token?: string | undefined;
+}
+
+/**
+ * The config of a Manticore Search engine, `SEARCH_MANTICORE_*`, read only when an engine uses it
+ * (`.configure(SEARCH_MANTICORE_CONFIG)`). The Manticore client reads no environment variable, so
+ * there are no aliases.
+ */
+@Config(SEARCH_MANTICORE_CONFIG, { prefix: 'SEARCH_MANTICORE', onDemand: true })
+export class SearchManticoreConfig implements SearchManticoreOptions {
+  /** `SEARCH_MANTICORE_URL`: the address of the HTTP endpoint. */
+  @Field('text') url!: string;
+  /** `SEARCH_MANTICORE_USERNAME`: the user of Basic auth; missing without auth. */
+  @Field('text | undefined') username: string | undefined;
+  /** `SEARCH_MANTICORE_PASSWORD`: the password of the user. */
+  @Field('text | undefined') @Secret() password: string | undefined;
+  /** `SEARCH_MANTICORE_TOKEN`: the bearer token; missing without auth. */
+  @Field('text | undefined') @Secret() token: string | undefined;
+  /** `SEARCH_MANTICORE_TIMEOUT_MS`: how long a call may take; no limit when missing. */
+  @Field('integer | undefined') timeoutMs: number | undefined;
+}

@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { config, ConfigLoadError, envSource } from '@leyyo/core';
 import {
   SearchAuthenticationError,
   SearchQueryError,
@@ -7,18 +8,24 @@ import {
   searches,
 } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
-import { AlgoliaSearchEngine, type AlgoliaSearchClientOptions } from '@leyyo/search-algolia';
+import {
+  SEARCH_ALGOLIA_CONFIG,
+  SearchAlgolia,
+  type SearchAlgoliaNative,
+} from '@leyyo/search-algolia';
 
-const appId = process.env['ALGOLIA_APP_ID'];
-const apiKey = process.env['ALGOLIA_API_KEY'];
+// Runs against Algolia when SEARCH_ALGOLIA_APP_ID and SEARCH_ALGOLIA_API_KEY are set; skipped
+// otherwise. Algolia has no local server.
+const appId = process.env['SEARCH_ALGOLIA_APP_ID'];
+const apiKey = process.env['SEARCH_ALGOLIA_API_KEY'];
 
 describe.skipIf(appId === undefined || apiKey === undefined)(
   '[2] the shared suite on Algolia',
   () => {
     searchSuite(2, {
       attach: (name) =>
-        AlgoliaSearchEngine.create(name)
-          .algolia({ appId: appId ?? '', apiKey: apiKey ?? '' })
+        SearchAlgolia.create(name)
+          .configure({ appId: appId ?? '', apiKey: apiKey ?? '' })
           .attach(),
     });
   },
@@ -40,7 +47,7 @@ type Answer = readonly [number, unknown];
  */
 const fake = (
   answer: (request: Received) => Answer | undefined,
-): { options: Pick<AlgoliaSearchClientOptions, 'requester'>; received: Received[] } => {
+): { options: Pick<SearchAlgoliaNative, 'requester'>; received: Received[] } => {
   const received: Received[] = [];
   return {
     received,
@@ -82,9 +89,10 @@ const defaults = ({ method, path }: Received): Answer => {
 };
 
 /** An attached engine on a fake Algolia. */
-const attach = (name: string, options: Pick<AlgoliaSearchClientOptions, 'requester'>) =>
-  AlgoliaSearchEngine.create(name)
-    .algolia({ appId: 'TESTAPP', apiKey: 'key', ...options })
+const attach = (name: string, options: Pick<SearchAlgoliaNative, 'requester'>) =>
+  SearchAlgolia.create(name)
+    .configure({ appId: 'TESTAPP', apiKey: 'key' })
+    .native(options)
     .attach();
 
 const SPEC = {
@@ -104,10 +112,9 @@ describe('[3.1] Algolia', () => {
   });
 
   it('[3.1.1] a host that cannot be reached stops connect', async () => {
-    const engine = AlgoliaSearchEngine.create('missing')
-      .algolia({
-        appId: 'TESTAPP',
-        apiKey: 'key',
+    const engine = SearchAlgolia.create('missing')
+      .configure({ appId: 'TESTAPP', apiKey: 'key' })
+      .native({
         hosts: [{ url: '127.0.0.1', port: 1, protocol: 'http', accept: 'readWrite' }],
         timeouts: { connect: 1000, read: 1000, write: 1000 },
       })
@@ -264,6 +271,55 @@ describe('[3.1] Algolia', () => {
     expect(engine.mapError(status(429))).toBeInstanceOf(SearchQuotaError);
     expect(engine.mapError(status(400))).toBeInstanceOf(SearchQueryError);
     expect(engine.mapError(status(503))).toBeInstanceOf(SearchUnavailableError);
+    await engine.close();
+  });
+});
+
+describe('[3.2] config', () => {
+  afterEach(() => {
+    searches.$testReset();
+    config.$testReset();
+    vi.unstubAllEnvs();
+  });
+
+  it('[3.2.1] reads SEARCH_ALGOLIA_*', () => {
+    vi.stubEnv('SEARCH_ALGOLIA_APP_ID', 'APP1');
+    vi.stubEnv('SEARCH_ALGOLIA_API_KEY', 'secret');
+    vi.stubEnv('SEARCH_ALGOLIA_TIMEOUT_MS', '5000');
+    const engine = SearchAlgolia.create().configure(SEARCH_ALGOLIA_CONFIG).attach();
+    config.load({ sources: [envSource()] });
+    expect(engine.$leyyo.options()).toMatchObject({
+      appId: 'APP1',
+      apiKey: 'secret',
+      timeoutMs: 5000,
+    });
+  });
+
+  it('[3.2.2] a missing API key stops connect with the config error', async () => {
+    vi.stubEnv('SEARCH_ALGOLIA_APP_ID', 'APP1');
+    vi.stubEnv('SEARCH_ALGOLIA_API_KEY', undefined);
+    const engine = SearchAlgolia.create().configure(SEARCH_ALGOLIA_CONFIG).attach();
+    config.load({ sources: [envSource()] });
+    await expect(engine.connect()).rejects.toBeInstanceOf(ConfigLoadError);
+  });
+
+  it('[3.2.3] a named engine reads SEARCH_ALGOLIA_<NAME>_*', () => {
+    vi.stubEnv('SEARCH_ALGOLIA_DOCS_APP_ID', 'APP2');
+    vi.stubEnv('SEARCH_ALGOLIA_DOCS_API_KEY', 'docs-secret');
+    const engine = SearchAlgolia.create('docs').configure(SEARCH_ALGOLIA_CONFIG).attach();
+    config.load({ sources: [envSource()] });
+    expect(engine.$leyyo.options()).toMatchObject({ appId: 'APP2', apiKey: 'docs-secret' });
+  });
+
+  it('[3.2.4] the options of the client come from .native(...)', async () => {
+    const { options, received } = fake(() => undefined);
+    const engine = SearchAlgolia.create('native')
+      .configure({ appId: 'TESTAPP', apiKey: 'key' })
+      .native(options)
+      .attach();
+    await engine.connect();
+    expect(received[0]?.path).toBe('/1/indexes');
+    expect(engine.$leyyo.library).toBe(options);
     await engine.close();
   });
 });

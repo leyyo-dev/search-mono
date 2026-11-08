@@ -1,13 +1,15 @@
 import {
   SearchIndexClient,
+  AzureKeyCredential,
   type SearchClient,
   type SearchField as AzureField,
   type SearchIndexClientOptions,
-  type SearchOptions,
+  type SearchOptions as AzureSearchOptions,
 } from '@azure/search-documents';
+import { DeveloperError } from '@leyyo/core';
 import {
   SearchAuthenticationError,
-  SearchEngine,
+  SearchBase,
   SearchQueryError,
   SearchQuotaError,
   SearchSetup,
@@ -21,38 +23,31 @@ import {
   type SearchPage,
   type SearchQuery,
   type SearchScalar,
-  type SearchSetupOptions,
+  type SearchSettings,
 } from '@leyyo/search';
-
-/** A credential of the Azure SDK: an `AzureKeyCredential` or a token credential. */
-export type AzureSearchCredential = ConstructorParameters<typeof SearchIndexClient>[1];
-
-/** The options of `.azure(...)`: the service, its credential and the options of the clients. */
-export interface AzureSearchClientOptions extends SearchIndexClientOptions {
-  /** The endpoint of the search service: `https://<service>.search.windows.net`. */
-  readonly endpoint: string;
-  /**
-   * `new AzureKeyCredential(adminKey)`, or a token credential of `@azure/identity` with the
-   * roles Search Service Contributor and Search Index Data Contributor.
-   */
-  readonly credential: AzureSearchCredential;
-}
-
-/** Options an Azure AI Search setup collects, by setup method. */
-export interface AzureSearchSetupOptions extends SearchSetupOptions {
-  readonly azure?: AzureSearchClientOptions;
-}
+import {
+  SearchAzureConfig,
+  type SearchAzureConf,
+  type SearchAzureOptions,
+} from './config/azure.config.ts';
 
 /**
- * The setup of `AzureSearchEngine`: `.search(...)`, `.azure({ endpoint, credential })`,
+ * The library's own options of `.native(...)`: the options of the clients (retries, proxy, user
+ * agent, the API version, an HTTP client of its own, ...). The service and its credential are the
+ * options'.
+ */
+export type SearchAzureNative = SearchIndexClientOptions;
+
+/**
+ * The setup of `SearchAzure`: `.configure(...)`, `.native(...)` with the options of the clients,
  * `.attach()`.
  */
-export class AzureSearchSetup extends SearchSetup<AzureSearchEngine, AzureSearchSetupOptions> {
-  /** The service, its credential and the options of the Azure clients, passed through; required. */
-  azure(options: AzureSearchClientOptions): this {
-    return this.set('azure', options);
-  }
-}
+export class SearchAzureSetup extends SearchSetup<
+  SearchAzure,
+  SearchAzureOptions,
+  SearchAzureConf,
+  SearchAzureNative
+> {}
 
 /** A document as Azure keeps it. */
 type AzureRecord = Record<string, unknown>;
@@ -77,35 +72,66 @@ const GET_CHUNK = 1000;
 const SEPARATORS = [',', '|', ';', '~', '^', '\t'];
 
 /**
- * An Azure AI Search engine:
- * `AzureSearchEngine.create('docs').azure({ endpoint, credential }).attach()`. An index is an
- * Azure index, named with `-` for `_`: `id` its key, the `text` fields searchable, the others
- * filterable and (when not arrays) sortable, dates as `Edm.Int64` epoch milliseconds. A query
- * finds the documents with every word of it, the last also as a prefix (Lucene syntax). Azure
- * indexes in near real time: a write shows in reads and searches about a second after the call
- * returns.
+ * An Azure AI Search engine: `SearchAzure.create().configure(SEARCH_AZURE_CONFIG).attach()` reads
+ * `SEARCH_AZURE_*`, `.configure({ endpoint, apiKey })` or `.configure({ endpoint, credential })`
+ * takes the options. An index is an Azure index, named with `-` for `_`: `id` its key, the `text`
+ * fields searchable, the others filterable and (when not arrays) sortable, dates as `Edm.Int64`
+ * epoch milliseconds. A query finds the documents with every word of it, the last also as a
+ * prefix (Lucene syntax). Azure indexes in near real time: a write shows in reads and searches
+ * about a second after the call returns.
  */
-export class AzureSearchEngine extends SearchEngine<SearchIndexClient> {
-  private readonly _options: AzureSearchClientOptions;
+export class SearchAzure extends SearchBase<
+  SearchIndexClient,
+  SearchAzureOptions,
+  SearchAzureConf
+> {
+  private readonly _library: SearchAzureNative;
   private readonly _clients = new Map<string, SearchClient<AzureRecord>>();
 
   /** The setup of an Azure AI Search engine. */
-  static create(name?: string): AzureSearchSetup {
-    return new AzureSearchSetup(name, (o, n) => new AzureSearchEngine(n, o), ['azure']);
+  static create(name?: string): SearchAzureSetup {
+    return new SearchAzureSetup(
+      name,
+      (settings, n, library) => new SearchAzure(n, settings, library),
+      SearchAzureConfig,
+    );
   }
 
-  protected constructor(name: string | undefined, options: Readonly<AzureSearchSetupOptions>) {
-    super('azure', name, options.search?.timeoutMs);
-    // attach() checks that .azure(...) was called.
-    this._options = options.azure ?? {
-      endpoint: '',
-      credential: { key: '' },
-    };
+  protected constructor(
+    name: string,
+    settings: SearchSettings<SearchAzureOptions, SearchAzureConf>,
+    library: SearchAzureNative | undefined,
+  ) {
+    super('azure', name, settings, library);
+    this._library = library ?? {};
   }
 
+  /**
+   * Creates the client with the endpoint and the credential of the options and `.native(...)`.
+   * @throws {DeveloperError} `leyyo.search.azure.missing-credential` without `apiKey` and
+   * `credential`, `leyyo.search.azure.repeated-credential` with both.
+   */
   protected async open(): Promise<SearchIndexClient> {
-    const { endpoint, credential, ...options } = this._options;
-    const client = new SearchIndexClient(endpoint, credential, options);
+    const { endpoint, apiKey, credential } = this.resolved();
+    if (apiKey === undefined && credential === undefined) {
+      throw new DeveloperError(
+        'leyyo.search.azure.missing-credential',
+        'An Azure AI Search engine needs apiKey or credential',
+        { engine: this.name },
+      );
+    }
+    if (apiKey !== undefined && credential !== undefined) {
+      throw new DeveloperError(
+        'leyyo.search.azure.repeated-credential',
+        'An Azure AI Search engine takes apiKey or credential, not both',
+        { engine: this.name },
+      );
+    }
+    const client = new SearchIndexClient(
+      endpoint,
+      credential ?? new AzureKeyCredential(apiKey ?? ''),
+      this._library,
+    );
     await client.getServiceStatistics();
     return client;
   }
@@ -386,7 +412,7 @@ export class AzureSearchEngine extends SearchEngine<SearchIndexClient> {
   private _optionsOf(
     query: SearchQuery,
     searchFields: readonly string[] | undefined,
-  ): SearchOptions<AzureRecord> {
+  ): AzureSearchOptions<AzureRecord> {
     return {
       queryType: 'full',
       searchMode: 'all',

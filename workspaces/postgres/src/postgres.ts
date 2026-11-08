@@ -1,7 +1,7 @@
-import { container, DeveloperError, Token } from '@leyyo/core';
+import { DeveloperError } from '@leyyo/core';
 import {
   SearchAuthenticationError,
-  SearchEngine,
+  SearchBase,
   SearchEngineError,
   SearchQueryError,
   SearchQuotaError,
@@ -15,7 +15,7 @@ import {
   type SearchOrder,
   type SearchPage,
   type SearchQuery,
-  type SearchSetupOptions,
+  type SearchSettings,
   type SearchValue,
 } from '@leyyo/search';
 import {
@@ -26,44 +26,28 @@ import {
   SqlUnavailableError,
   sqls,
 } from '@leyyo/sql';
-import { PostgresDatabase } from '@leyyo/sql-postgres';
+import { SqlPostgres, type SqlPostgresOptions, type SqlPostgresSetup } from '@leyyo/sql-postgres';
+import { SearchPostgresConfig, type SearchPostgresOptions } from './config/postgres.config.ts';
 
 /** The pg pool of a PostgreSQL database. */
-type PgPool = PostgresDatabase['native'];
-
-/** The options of `.postgres(...)`. */
-export interface PostgresSearchOptions {
-  /** The schema of the index tables; `public` when missing. */
-  readonly schema?: string;
-}
-
-/** Options a PostgreSQL search setup collects, by setup method. */
-export interface PostgresSearchSetupOptions extends SearchSetupOptions {
-  readonly database?: string | Token<PostgresDatabase> | PostgresDatabase;
-  readonly postgres?: PostgresSearchOptions;
-}
+type PgPool = SqlPostgres['native'];
 
 /**
- * The setup of `PostgresSearchEngine`: `.database(...)`, `.postgres(...)`, `.search(...)`,
- * `.attach()`; all optional.
+ * The library's own options of `.native(...)`: pg's pool config (TLS details, `application_name`),
+ * as `@leyyo/sql-postgres` takes them.
  */
-export class PostgresSearchSetup extends SearchSetup<
-  PostgresSearchEngine,
-  PostgresSearchSetupOptions
-> {
-  /**
-   * The database of `@leyyo/sql-postgres` it works on, by its name, a DI token or itself
-   * (`prv.6.3`); `default` when left out.
-   */
-  database(database: string | Token<PostgresDatabase> | PostgresDatabase): this {
-    return this.set('database', database);
-  }
+export type SearchPostgresNative = Parameters<SqlPostgresSetup['native']>[0];
 
-  /** Where the index tables are. */
-  postgres(options: PostgresSearchOptions): this {
-    return this.set('postgres', options);
-  }
-}
+/**
+ * The setup of `SearchPostgres`: `.configure(...)`, `.native(...)` with pg's pool config for a
+ * connection of its own, `.attach()`.
+ */
+export class SearchPostgresSetup extends SearchSetup<
+  SearchPostgres,
+  SearchPostgresOptions,
+  SearchPostgresOptions,
+  SearchPostgresNative
+> {}
 
 /** The error classes of `@leyyo/sql`, as the classes of this package. */
 const SQL_CLASSES: readonly (readonly [unknown, SearchErrorClass])[] = [
@@ -100,54 +84,75 @@ interface Row {
 }
 
 /**
- * Full-text search in PostgreSQL tables, over a database of `@leyyo/sql-postgres`:
- * `PostgresSearchEngine.create('docs').database('main').attach()`. An index is a table of the
- * same name (`id text`, `doc jsonb`, `tsv tsvector` generated from the `text` fields with the
- * `simple` configuration) with GIN indexes on `tsv` and `doc`; its comment keeps the text
- * fields. A query matches every word as a lexeme, the last also as a prefix, ranked by
- * `ts_rank`; conditions and sorts run on the JSON of the document. The statements run on the
- * database's pool, which belongs to its own host: closing this engine leaves it open.
+ * Full-text search in PostgreSQL tables, over a connection of `@leyyo/sql-postgres`:
+ * `SearchPostgres.create().configure(SEARCH_POSTGRES_CONFIG).attach()` reads `SEARCH_POSTGRES_*`,
+ * `.configure({ host, database, user, password, schema })` takes the options. At bootstrap it
+ * shares an attached `SqlPostgres` with the same connection parameters and `.native(...)`, or
+ * opens one of its own, which it closes with itself. An index is a table of the same name
+ * (`id text`, `doc jsonb`, `tsv tsvector` generated from the `text` fields with the `simple`
+ * configuration) with GIN indexes on `tsv` and `doc`; its comment keeps the text fields. A query
+ * matches every word as a lexeme, the last also as a prefix, ranked by `ts_rank`; conditions and
+ * sorts run on the JSON of the document.
  */
-export class PostgresSearchEngine extends SearchEngine<PgPool> {
-  private readonly _database: string | Token<PostgresDatabase> | PostgresDatabase | undefined;
-  private readonly _schema: string;
-  private _resolved: PostgresDatabase | undefined;
+export class SearchPostgres extends SearchBase<PgPool, SearchPostgresOptions> {
+  private readonly _library: SearchPostgresNative | undefined;
+  private _database: SqlPostgres | undefined;
+  private _isOwned = false;
 
   /** The setup of a PostgreSQL search engine. */
-  static create(name?: string): PostgresSearchSetup {
-    return new PostgresSearchSetup(name, (o, n) => new PostgresSearchEngine(n, o), []);
+  static create(name?: string): SearchPostgresSetup {
+    return new SearchPostgresSetup(
+      name,
+      (settings, n, library) => new SearchPostgres(n, settings, library),
+      SearchPostgresConfig,
+    );
   }
 
-  protected constructor(name: string | undefined, options: Readonly<PostgresSearchSetupOptions>) {
-    super('postgres', name, options.search?.timeoutMs);
-    this._database = options.database;
-    this._schema = options.postgres?.schema ?? 'public';
+  protected constructor(
+    name: string,
+    settings: SearchSettings<SearchPostgresOptions, SearchPostgresOptions>,
+    library: SearchPostgresNative | undefined,
+  ) {
+    super('postgres', name, settings, library);
+    this._library = library;
   }
 
-  /** The database of `@leyyo/sql-postgres` it works on, once it is open. */
-  get database(): PostgresDatabase | undefined {
-    return this._resolved;
+  /** The connection of `@leyyo/sql-postgres` it works on, its own or a shared one, once it is open. */
+  get database(): SqlPostgres | undefined {
+    return this._database;
   }
 
   /**
-   * Resolves the database and opens it when it is not.
-   * @throws {DeveloperError} `leyyo.sql.not-found` and the other checks of `sqls.get`,
-   * `leyyo.search.postgres.not-a-postgres-database` for a token of something else.
+   * Shares an attached PostgreSQL connection with the same parameters, or opens one of its own.
+   * @throws {DeveloperError} `leyyo.search.ambiguous-share` when several attached connections
+   * match.
    */
   protected async open(): Promise<PgPool> {
-    const database = this._resolve();
+    const setup = SqlPostgres.create(this.name).configure(this._serverOf());
+    const own = (this._library === undefined ? setup : setup.native(this._library)).$leyyo.build();
+    const attached = sqls.list().filter((d): d is SqlPostgres => d instanceof SqlPostgres);
+    const shared = this.shareOf(own, attached);
+    const database = shared ?? own;
     try {
+      // A shared connection may not be open yet when this engine starts first; opening it again
+      // is nothing, and its own host closes it.
       await database.connect();
     } catch (e) {
       throw this._fromSql(e, 'connect');
     }
-    this._resolved = database;
+    this._database = database;
+    this._isOwned = shared === undefined;
     return database.native;
   }
 
-  protected shut(): Promise<void> {
-    this._resolved = undefined;
-    return Promise.resolve();
+  protected async shut(): Promise<void> {
+    const database = this._database;
+    const isOwned = this._isOwned;
+    this._database = undefined;
+    this._isOwned = false;
+    if (isOwned) {
+      await database?.close();
+    }
   }
 
   protected async check(native: PgPool): Promise<void> {
@@ -157,7 +162,7 @@ export class PostgresSearchEngine extends SearchEngine<PgPool> {
   protected async existsIndex(native: PgPool, index: string): Promise<boolean> {
     const result = await native.query<{ found: boolean }>(
       'SELECT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = $1 AND tablename = $2) AS found',
-      [this._schema, index],
+      [this._schema(), index],
     );
     return result.rows[0]?.found === true;
   }
@@ -301,7 +306,7 @@ export class PostgresSearchEngine extends SearchEngine<PgPool> {
     if (code !== undefined && QUOTA_CLASSES.has(code.slice(0, 2)) && /^[0-9A-Z]{5}$/.test(code)) {
       return SearchQuotaError;
     }
-    const mapped = this._resolved?.mapError(e);
+    const mapped = this._database?.mapError(e);
     return SQL_CLASSES.find(([sql]) => mapped instanceof (sql as typeof SqlQueryError))?.[1];
   }
 
@@ -451,7 +456,7 @@ export class PostgresSearchEngine extends SearchEngine<PgPool> {
 
   /** The quoted name of an index table. */
   private _table(index: string): string {
-    return `${this._quote(this._schema)}.${this._quote(index)}`;
+    return `${this._quote(this._schema())}.${this._quote(index)}`;
   }
 
   /** A name, quoted: `"docs"`. */
@@ -472,20 +477,9 @@ export class PostgresSearchEngine extends SearchEngine<PgPool> {
     return typeof e.code === 'string' ? e.code : undefined;
   }
 
-  private _resolve(): PostgresDatabase {
-    const given = this._database;
-    if (given === undefined || typeof given === 'string') {
-      return sqls.get(PostgresDatabase, given);
-    }
-    const value: unknown = given instanceof Token ? container.get(given) : given;
-    if (!(value instanceof PostgresDatabase)) {
-      throw new DeveloperError(
-        'leyyo.search.postgres.not-a-postgres-database',
-        'Only a database of @leyyo/sql-postgres can carry the search indexes',
-        { engine: this.name, ...(given instanceof Token ? { token: given.toString() } : {}) },
-      );
-    }
-    return value;
+  /** The schema of the index tables. */
+  private _schema(): string {
+    return this.resolved().schema ?? 'public';
   }
 
   /** An error of the database's own `connect`, as a class of this package. */
@@ -497,5 +491,21 @@ export class PostgresSearchEngine extends SearchEngine<PgPool> {
       SQL_CLASSES.find(([sql]) => e instanceof (sql as typeof SqlQueryError))?.[1] ??
       SearchEngineError;
     return cls.from(e, { engine: this.name, op });
+  }
+
+  /** The connection parameters of the options: those of `@leyyo/sql-postgres` (`dsr.5.5`). */
+  private _serverOf(): SqlPostgresOptions {
+    const o = this.resolved();
+    return {
+      host: o.host,
+      port: o.port,
+      database: o.database,
+      user: o.user,
+      password: o.password,
+      pool: o.pool,
+      connectTimeoutMs: o.connectTimeoutMs,
+      statementTimeoutMs: o.statementTimeoutMs,
+      ssl: o.ssl,
+    };
   }
 }

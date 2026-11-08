@@ -1,3 +1,25 @@
+<!-- prettier-ignore-start -->
+<!-- banner:start -->
+```text
+                                              ░██
+                                              ░██
+ ░███████  ░███████ ░██████  ░██░████░███████ ░████████
+░██       ░██    ░██     ░██ ░███   ░██    ░██░██    ░██
+ ░███████ ░█████████░███████ ░██    ░██       ░██    ░██
+       ░██░██      ░██   ░██ ░██    ░██    ░██░██    ░██
+ ░███████  ░███████ ░█████░██░██     ░███████ ░██    ░██
+
+                        ░██░██
+                        ░██
+░██░████░███████  ░████████░██ ░███████
+░███   ░██    ░██░██    ░██░██░██
+░██    ░█████████░██    ░██░██ ░███████
+░██    ░██       ░██   ░███░██       ░██
+░██     ░███████  ░█████░██░██ ░███████
+```
+<!-- banner:end -->
+<!-- prettier-ignore-end -->
+
 🟩 leyyo
 🟩 search
 🟩 full-text-search
@@ -11,17 +33,33 @@
 
 # @leyyo/search-redis
 
-The Redis driver of `@leyyo/search`, on the Redis Query Engine (Redis 8, or Redis Stack), with the
-node-redis of `@leyyo/cache-redis`. It opens a connection of its own; applications install no
-Redis client themselves.
+The Redis driver of `@leyyo/search`, on the Redis Query Engine (Redis 8, or Redis Stack), on a
+connection of `@leyyo/cache-redis`. Applications install no Redis client themselves.
 
 ```ts
-import { RedisSearchEngine } from '@leyyo/search-redis';
+import { SEARCH_REDIS_CONFIG, SearchRedis } from '@leyyo/search-redis';
 
-RedisSearchEngine.create('docs')
-  .redis({ url: 'redis://localhost:6379', keyPrefix: 'search:' })
+// SEARCH_REDIS_*: the URL is set on its own, the prefix falls back to CACHE_REDIS_PREFIX
+const docs = SearchRedis.create().configure(SEARCH_REDIS_CONFIG).attach();
+
+// or the options in code, and the options of node-redis
+SearchRedis.create('docs')
+  .configure({ url: 'redis://localhost:6379', keyPrefix: 'search:' })
+  .native({ socket: { connectTimeout: 2000 } })
   .attach();
 ```
+
+`SEARCH_REDIS_*` (`SearchRedisConfig`) is the config of `@leyyo/cache-redis` under its own prefix:
+a key that is not set falls back to `CACHE_REDIS_*`, except the URL, which is a secret
+(`SEARCH_REDIS_URL` is set on its own). An engine named other than `main` reads
+`SEARCH_REDIS_<NAME>_*`, without the fallback. The engine's own keys are
+`SEARCH_REDIS_KEY_PREFIX`, the start of every key and index (`search:` when missing; the cache's
+`prefix` is not used for them), and `SEARCH_REDIS_TIMEOUT_MS`, how long a call may take.
+
+At bootstrap the engine shares an attached `CacheRedis` with the same `url`, `prefix` and
+`.native(...)` (`keyPrefix` and `timeoutMs` don't count), or opens one of its own, which it closes
+with itself; a shared one stays its own host's. `connection` gives that connection once the engine
+is open.
 
 Redis keeps data in memory: use a Redis kept for search, with persistence, never the cache one.
 
@@ -58,3 +96,30 @@ fails with `SearchQueryError` instead of touching keys.
   ids of the page, the documents come from `JSON.MGET` and the total from an `FT.SEARCH ... LIMIT
 0 0` of the same query. Documents without the field come last.
 - `count` is the total of `*`.
+
+<!-- lists:start -->
+
+## Environment variables
+
+| Key                       | Type                 | Default                               | Secret | Aliases |
+| ------------------------- | -------------------- | ------------------------------------- | ------ | ------- |
+| `SEARCH_REDIS_URL`        | text                 | (required)                            | secret |         |
+| `SEARCH_REDIS_PREFIX`     | text \| undefined    | (optional), else `CACHE_REDIS_PREFIX` |        |         |
+| `SEARCH_REDIS_KEY_PREFIX` | text \| undefined    | (optional)                            |        |         |
+| `SEARCH_REDIS_TIMEOUT_MS` | integer \| undefined | (optional)                            |        |         |
+
+Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
+
+## Errors
+
+The package defines no error classes.
+
+## Developer error codes
+
+The package defines no developer error codes.
+
+## Literals
+
+The package defines no literals.
+
+<!-- lists:end -->

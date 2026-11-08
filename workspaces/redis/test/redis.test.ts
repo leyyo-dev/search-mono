@@ -1,16 +1,26 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { config, envSource } from '@leyyo/core';
+import { cache } from '@leyyo/cache';
+import { CacheRedis } from '@leyyo/cache-redis';
 import { SearchQueryError, SearchUnavailableError, searches } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
-import { RedisSearchEngine } from '@leyyo/search-redis';
+import { SEARCH_REDIS_CONFIG, SearchRedis } from '@leyyo/search-redis';
 
-// Runs when REDIS_SEARCH_URL names a Redis 8 (or Redis Stack); skipped otherwise.
-const url = process.env['REDIS_SEARCH_URL'];
+// Runs when SEARCH_REDIS_URL names a Redis 8 (or Redis Stack); skipped otherwise. The URL is a
+// secret of the config, so it does not fall back to CACHE_REDIS_URL.
+const url = process.env['SEARCH_REDIS_URL'];
+
+/** A server nobody listens on. */
+const NOWHERE = 'redis://127.0.0.1:1';
 
 /** An attached engine on the server of the tests, with keys of its own. */
-const attach = (name: string, keyPrefix = `st${String(process.pid)}:`): RedisSearchEngine =>
-  RedisSearchEngine.create(name)
-    .redis({ url: url ?? '', keyPrefix })
+const attach = (name: string, keyPrefix = `st${String(process.pid)}:`): SearchRedis =>
+  SearchRedis.create(name)
+    .configure({ url: url ?? '', keyPrefix })
     .attach();
+
+/** The keys of the configs, cleared for the config tests. */
+const KEYS = ['URL', 'PREFIX', 'KEY_PREFIX', 'TIMEOUT_MS'];
 
 describe.skipIf(url === undefined)('[2] the shared suite on Redis', () => {
   searchSuite(2, { attach: (name) => attach(name) });
@@ -18,15 +28,19 @@ describe.skipIf(url === undefined)('[2] the shared suite on Redis', () => {
 
 describe('[3.1] Redis', { timeout: 60_000 }, () => {
   afterEach(() => {
+    vi.restoreAllMocks();
     searches.$testReset();
+    cache.$testReset();
   });
 
   it('[3.1.1] a server that cannot be reached stops connect', async () => {
-    const engine = RedisSearchEngine.create('missing')
-      .redis({ url: 'redis://127.0.0.1:1', socket: { reconnectStrategy: false } })
+    const engine = SearchRedis.create('missing')
+      .configure({ url: NOWHERE })
+      .native({ socket: { reconnectStrategy: false } })
       .attach();
     await expect(engine.connect()).rejects.toThrow(SearchUnavailableError);
     expect(engine.isConnected).toBe(false);
+    expect(engine.connection).toBeUndefined();
   });
 
   it.skipIf(url === undefined)(
@@ -137,4 +151,129 @@ describe('[3.1] Redis', { timeout: 60_000 }, () => {
       }
     },
   );
+
+  it('[3.1.6] shares an attached cache connection with the same url, prefix and options', async () => {
+    const root = CacheRedis.create('app').configure({ url: NOWHERE }).attach();
+    const opened = vi.spyOn(root, 'connect').mockResolvedValue();
+    // The key prefix and the timeout are the engine's own fields: they don't keep it from sharing.
+    const shared = SearchRedis.create('shared')
+      .configure({ url: NOWHERE, keyPrefix: 'docs:', timeoutMs: 5000 })
+      .attach();
+    // Shared: the root is opened (the stub leaves it closed, so its client is not there yet).
+    await expect(shared.connect()).rejects.toMatchObject({ code: 'leyyo.cache.not-open' });
+    expect(opened).toHaveBeenCalledOnce();
+    expect(root.isConnected).toBe(false);
+    // Another prefix of the cache, or other options of node-redis: a connection of its own.
+    const own = vi.spyOn(CacheRedis.prototype, 'connect').mockResolvedValue();
+    const other = SearchRedis.create('other').configure({ url: NOWHERE, prefix: 'other' }).attach();
+    await expect(other.connect()).rejects.toMatchObject({ code: 'leyyo.cache.not-open' });
+    const native = SearchRedis.create('native')
+      .configure({ url: NOWHERE })
+      .native({ name: 'search' })
+      .attach();
+    await expect(native.connect()).rejects.toMatchObject({ code: 'leyyo.cache.not-open' });
+    expect(own).toHaveBeenCalledTimes(2);
+    const connections = own.mock.contexts as CacheRedis[];
+    expect(connections).not.toContain(root);
+    expect(connections[1]?.$leyyo.library).toEqual({ name: 'search' });
+    expect(opened).toHaveBeenCalledOnce();
+  });
+
+  it('[3.1.7] several matching cache connections stop connect with a developer error', async () => {
+    CacheRedis.create('one').configure({ url: NOWHERE }).attach();
+    CacheRedis.create('two').configure({ url: NOWHERE }).attach();
+    const engine = SearchRedis.create().configure({ url: NOWHERE }).attach();
+    await expect(engine.connect()).rejects.toMatchObject({ code: 'leyyo.search.ambiguous-share' });
+  });
+});
+
+describe('[3.2] config', () => {
+  beforeAll(() => {
+    // The keys of the machine never reach these tests.
+    for (const field of KEYS) {
+      for (const prefix of ['SEARCH_REDIS', 'CACHE_REDIS', 'SEARCH_REDIS_REPORTS']) {
+        vi.stubEnv(`${prefix}_${field}`, undefined);
+      }
+    }
+  });
+
+  afterEach(() => {
+    searches.$testReset();
+    cache.$testReset();
+    config.$testReset();
+  });
+
+  afterAll(() => {
+    vi.unstubAllEnvs();
+  });
+
+  /** Runs a test with keys stubbed, cleared again after it. */
+  const withKeys = (values: Readonly<Record<string, string>>, run: () => void): void => {
+    for (const [key, value] of Object.entries(values)) {
+      vi.stubEnv(key, value);
+    }
+    try {
+      run();
+    } finally {
+      for (const key of Object.keys(values)) {
+        vi.stubEnv(key, undefined);
+      }
+    }
+  };
+
+  it('[3.2.1] the main name reads SEARCH_REDIS_*', () => {
+    withKeys(
+      {
+        SEARCH_REDIS_URL: 'redis://search:6379',
+        SEARCH_REDIS_PREFIX: 'svc',
+        SEARCH_REDIS_KEY_PREFIX: 'docs:',
+        SEARCH_REDIS_TIMEOUT_MS: '2000',
+      },
+      () => {
+        const engine = SearchRedis.create().configure(SEARCH_REDIS_CONFIG).attach();
+        config.load({ sources: [envSource()] });
+        expect(engine.$leyyo.options()).toMatchObject({
+          url: 'redis://search:6379',
+          prefix: 'svc',
+          keyPrefix: 'docs:',
+          timeoutMs: 2000,
+        });
+      },
+    );
+  });
+
+  it('[3.2.2] falls back to CACHE_REDIS_*, except the secret URL', () => {
+    withKeys(
+      {
+        CACHE_REDIS_URL: 'redis://not-read:6379',
+        CACHE_REDIS_PREFIX: 'svc',
+        SEARCH_REDIS_URL: 'redis://search:6379',
+      },
+      () => {
+        const engine = SearchRedis.create().configure(SEARCH_REDIS_CONFIG).attach();
+        config.load({ sources: [envSource()] });
+        expect(engine.$leyyo.options()).toMatchObject({
+          url: 'redis://search:6379',
+          prefix: 'svc',
+        });
+      },
+    );
+  });
+
+  it('[3.2.3] another name reads SEARCH_REDIS_<NAME>_*, without the fallback', () => {
+    withKeys(
+      {
+        SEARCH_REDIS_REPORTS_URL: 'redis://reports:6379',
+        SEARCH_REDIS_REPORTS_KEY_PREFIX: 'reports:',
+        CACHE_REDIS_PREFIX: 'not-read',
+      },
+      () => {
+        const engine = SearchRedis.create('reports').configure(SEARCH_REDIS_CONFIG).attach();
+        config.load({ sources: [envSource()] });
+        const options = engine.$leyyo.options();
+        expect(options).toMatchObject({ url: 'redis://reports:6379', keyPrefix: 'reports:' });
+        expect(options.prefix).toBeUndefined();
+      },
+    );
+  });
 });

@@ -1,14 +1,16 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { config, ConfigLoadError, envSource } from '@leyyo/core';
 import { SearchQueryError, SearchUnavailableError, searches } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
-import { ManticoreSearchEngine } from '@leyyo/search-manticore';
+import { SEARCH_MANTICORE_CONFIG, SearchManticore } from '@leyyo/search-manticore';
 
-const url = process.env['MANTICORE_URL'];
+// Runs against a server when SEARCH_MANTICORE_URL is set; skipped otherwise.
+const url = process.env['SEARCH_MANTICORE_URL'];
 
 /** An attached engine on the server of the tests. */
-const attach = (name: string): ManticoreSearchEngine =>
-  ManticoreSearchEngine.create(name)
-    .manticore({ url: url ?? '' })
+const attach = (name: string): SearchManticore =>
+  SearchManticore.create(name)
+    .configure({ url: url ?? '' })
     .attach();
 
 describe.skipIf(url === undefined)('[2] the shared suite on Manticore Search', () => {
@@ -21,8 +23,9 @@ describe('[3.1] Manticore Search', { timeout: 60_000 }, () => {
   });
 
   it('[3.1.1] a server that cannot be reached stops connect', async () => {
-    const engine = ManticoreSearchEngine.create('missing')
-      .manticore({ url: 'http://127.0.0.1:1', timeoutMs: 1000 })
+    const engine = SearchManticore.create('missing')
+      .configure({ url: 'http://127.0.0.1:1' })
+      .native({ timeout: 1000 })
       .attach();
     await expect(engine.connect()).rejects.toThrow(SearchUnavailableError);
     expect(engine.isConnected).toBe(false);
@@ -139,4 +142,39 @@ describe('[3.1] Manticore Search', { timeout: 60_000 }, () => {
       }
     },
   );
+});
+
+describe('[3.2] config', () => {
+  afterEach(() => {
+    searches.$testReset();
+    config.$testReset();
+    vi.unstubAllEnvs();
+  });
+
+  it('[3.2.1] reads SEARCH_MANTICORE_*, and SEARCH_MANTICORE_<NAME>_* for a named engine', () => {
+    vi.stubEnv('SEARCH_MANTICORE_URL', 'http://manticore:9308');
+    vi.stubEnv('SEARCH_MANTICORE_USERNAME', 'user');
+    vi.stubEnv('SEARCH_MANTICORE_PASSWORD', 'secret');
+    vi.stubEnv('SEARCH_MANTICORE_TOKEN', 'token');
+    vi.stubEnv('SEARCH_MANTICORE_TIMEOUT_MS', '5000');
+    vi.stubEnv('SEARCH_MANTICORE_DOCS_URL', 'http://docs:9308');
+    const main = SearchManticore.create().configure(SEARCH_MANTICORE_CONFIG).attach();
+    const docs = SearchManticore.create('docs').configure(SEARCH_MANTICORE_CONFIG).attach();
+    config.load({ sources: [envSource()] });
+    expect(main.$leyyo.options()).toMatchObject({
+      url: 'http://manticore:9308',
+      username: 'user',
+      password: 'secret',
+      token: 'token',
+      timeoutMs: 5000,
+    });
+    expect(docs.$leyyo.options()).toMatchObject({ url: 'http://docs:9308' });
+  });
+
+  it('[3.2.2] a missing config stops connect with the config error', async () => {
+    vi.stubEnv('SEARCH_MANTICORE_URL', undefined);
+    const engine = SearchManticore.create().configure(SEARCH_MANTICORE_CONFIG).attach();
+    config.load({ sources: [envSource()] });
+    await expect(engine.connect()).rejects.toBeInstanceOf(ConfigLoadError);
+  });
 });

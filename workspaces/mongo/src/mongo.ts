@@ -1,9 +1,14 @@
-import { container, DeveloperError, Token } from '@leyyo/core';
+import { DeveloperError } from '@leyyo/core';
 import { DocumentUnavailableError, documents } from '@leyyo/document';
-import { MongoStore, type mongodb } from '@leyyo/document-mongodb';
+import {
+  DocumentMongodb,
+  type DocumentMongodbOptions,
+  type DocumentMongodbSetup,
+  type mongodb,
+} from '@leyyo/document-mongodb';
 import {
   SearchAuthenticationError,
-  SearchEngine,
+  SearchBase,
   SearchEngineError,
   SearchQueryError,
   SearchQuotaError,
@@ -17,43 +22,24 @@ import {
   type SearchIndexShape,
   type SearchPage,
   type SearchQuery,
-  type SearchSetupOptions,
+  type SearchSettings,
   type SearchValue,
 } from '@leyyo/search';
+import { SearchMongoConfig, type SearchMongoOptions } from './config/mongo.config.ts';
 
-/** The options of `.mongo(...)`. */
-export interface MongoSearchOptions {
-  /**
-   * How long making or changing an index waits for its search index to be ready, and a write for
-   * the search index to show it; 60 s by default.
-   */
-  readonly indexWaitMs?: number;
-}
-
-/** Options a MongoDB search setup collects, by setup method. */
-export interface MongoSearchSetupOptions extends SearchSetupOptions {
-  readonly store?: string | Token<MongoStore> | MongoStore;
-  readonly mongo?: MongoSearchOptions;
-}
+/** The library's own options of `.native(...)`: those of the MongoDB client. */
+export type SearchMongoNative = Parameters<DocumentMongodbSetup['native']>[0];
 
 /**
- * The setup of `MongoSearchEngine`: `.store(...)`, `.mongo(...)`, `.search(...)`, `.attach()`; all
- * optional.
+ * The setup of `SearchMongo`: `.configure(...)`, `.native(...)` with the options of the MongoDB
+ * client for a store of its own, `.attach()`.
  */
-export class MongoSearchSetup extends SearchSetup<MongoSearchEngine, MongoSearchSetupOptions> {
-  /**
-   * The store of `@leyyo/document-mongodb` it works on, by its name, a DI token or itself
-   * (`prv.6.3`); `default` when left out.
-   */
-  store(store: string | Token<MongoStore> | MongoStore): this {
-    return this.set('store', store);
-  }
-
-  /** How indexes and writes wait for the search index. */
-  mongo(options: MongoSearchOptions): this {
-    return this.set('mongo', options);
-  }
-}
+export class SearchMongoSetup extends SearchSetup<
+  SearchMongo,
+  SearchMongoOptions,
+  SearchMongoOptions,
+  SearchMongoNative
+> {}
 
 /** The name of the Atlas Search index of every collection. */
 const INDEX = 'search';
@@ -96,40 +82,61 @@ interface Faceted {
 /**
  * Full-text search in MongoDB with Atlas Search (Atlas, or `mongodb/mongodb-atlas-local` with
  * `mongot`), over a store of `@leyyo/document-mongodb`:
- * `MongoSearchEngine.create('docs').store('main').attach()`. An index is a collection with the
- * Atlas Search index `search` (static mappings: `text` fields as `string`, keywords as `token`,
- * numbers and dates as `number`, booleans as `boolean`); making or changing it waits until it is
- * ready. A search with words runs `$search` (every word, the last as a `wildcard` prefix, the
- * conditions as `filter` / `mustNot`); one without runs a plain aggregation. A write waits until
- * the search index shows it. The client belongs to the store's own host: closing this engine
- * leaves it open.
+ * `SearchMongo.create().configure(SEARCH_MONGO_CONFIG).attach()` reads `SEARCH_MONGO_*`,
+ * `.configure({ url, database })` takes the options. At bootstrap it shares an attached
+ * `DocumentMongodb` with the same parameters and `.native(...)`, or opens one of its own, which it
+ * closes with itself. An index is a collection with the Atlas Search index `search` (static
+ * mappings: `text` fields as `string`, keywords as `token`, numbers and dates as `number`, booleans
+ * as `boolean`); making or changing it waits until it is ready. A search with words runs `$search`
+ * (every word, the last as a `wildcard` prefix, the conditions as `filter` / `mustNot`); one
+ * without runs a plain aggregation. A write waits until the search index shows it.
  */
-export class MongoSearchEngine extends SearchEngine<mongodb.Db> {
-  private readonly _store: string | Token<MongoStore> | MongoStore | undefined;
-  private readonly _indexWaitMs: number;
+export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
+  private readonly _library: SearchMongoNative | undefined;
   /** The collections known to have the search index. */
   private readonly _known = new Set<string>();
   private _stamps = 0;
+  private _store: DocumentMongodb | undefined;
+  private _isOwned = false;
 
   /** The setup of a MongoDB search engine. */
-  static create(name?: string): MongoSearchSetup {
-    return new MongoSearchSetup(name, (o, n) => new MongoSearchEngine(n, o), []);
+  static create(name?: string): SearchMongoSetup {
+    return new SearchMongoSetup(
+      name,
+      (settings, n, library) => new SearchMongo(n, settings, library),
+      SearchMongoConfig,
+    );
   }
 
-  protected constructor(name: string | undefined, options: Readonly<MongoSearchSetupOptions>) {
-    super('mongo', name, options.search?.timeoutMs);
-    this._store = options.store;
-    this._indexWaitMs = options.mongo?.indexWaitMs ?? 60_000;
+  protected constructor(
+    name: string,
+    settings: SearchSettings<SearchMongoOptions, SearchMongoOptions>,
+    library: SearchMongoNative | undefined,
+  ) {
+    super('mongo', name, settings, library);
+    this._library = library;
+  }
+
+  /** The store of `@leyyo/document-mongodb` it works on, its own or a shared one, once it is open. */
+  get store(): DocumentMongodb | undefined {
+    return this._store;
   }
 
   /**
-   * Resolves the store and opens it when it is not.
-   * @throws {DeveloperError} `leyyo.document.not-found`, `leyyo.search.mongo.not-a-mongo-store`
-   * for a store of another driver.
+   * Shares an attached MongoDB store with the same parameters, or opens one of its own.
+   * @throws {DeveloperError} `leyyo.search.ambiguous-share` when several attached stores match.
    */
   protected async open(): Promise<mongodb.Db> {
-    const store = this._resolve();
+    const setup = DocumentMongodb.create(this.name).configure(this._serverOf());
+    const own = (this._library === undefined ? setup : setup.native(this._library)).$leyyo.build();
+    const attached = documents
+      .list()
+      .filter((d): d is DocumentMongodb => d instanceof DocumentMongodb);
+    const shared = this.shareOf(own, attached);
+    const store = shared ?? own;
     try {
+      // A shared store may not be open yet when this engine starts first; opening it again is
+      // nothing, and its own host closes it.
       await store.connect();
     } catch (e) {
       if (e instanceof DeveloperError) {
@@ -139,12 +146,20 @@ export class MongoSearchEngine extends SearchEngine<mongodb.Db> {
         e instanceof DocumentUnavailableError ? SearchUnavailableError : SearchEngineError;
       throw cls.from(e, { engine: this.name, op: 'connect' });
     }
+    this._store = store;
+    this._isOwned = shared === undefined;
     return store.connected.db;
   }
 
-  protected shut(): Promise<void> {
+  protected async shut(): Promise<void> {
+    const store = this._store;
+    const isOwned = this._isOwned;
+    this._store = undefined;
+    this._isOwned = false;
     this._known.clear();
-    return Promise.resolve();
+    if (isOwned) {
+      await store?.close();
+    }
   }
 
   protected async check(native: mongodb.Db): Promise<void> {
@@ -412,7 +427,7 @@ export class MongoSearchEngine extends SearchEngine<mongodb.Db> {
    * @throws {SearchUnavailableError} when it is not in time.
    */
   private async _waitReady(target: mongodb.Collection, index: string): Promise<void> {
-    const until = Date.now() + this._indexWaitMs;
+    const until = Date.now() + this._indexWaitMs();
     while (Date.now() < until) {
       const [found]: mongodb.Document[] = await target.listSearchIndexes(INDEX).toArray();
       if (found?.['queryable'] === true && found['status'] === 'READY') {
@@ -440,7 +455,7 @@ export class MongoSearchEngine extends SearchEngine<mongodb.Db> {
     operator: mongodb.Document,
     isDone: (count: number) => boolean,
   ): Promise<void> {
-    const until = Date.now() + this._indexWaitMs;
+    const until = Date.now() + this._indexWaitMs();
     for (;;) {
       const [meta] = await target
         .aggregate<{ count?: { total?: number } }>([
@@ -581,25 +596,20 @@ export class MongoSearchEngine extends SearchEngine<mongodb.Db> {
     return new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
 
-  private _resolve(): MongoStore {
-    const given = this._store;
-    const value: unknown =
-      given === undefined || typeof given === 'string'
-        ? documents.get(given)
-        : given instanceof Token
-          ? container.get(given)
-          : given;
-    if (!(value instanceof MongoStore)) {
-      throw new DeveloperError(
-        'leyyo.search.mongo.not-a-mongo-store',
-        'Only a store of @leyyo/document-mongodb can carry the search indexes',
-        {
-          engine: this.name,
-          ...(typeof given === 'string' ? { given } : {}),
-          ...(given instanceof Token ? { token: given.toString() } : {}),
-        },
-      );
-    }
-    return value;
+  /** How long the engine waits for Atlas Search. */
+  private _indexWaitMs(): number {
+    return this.resolved().indexWaitMs ?? 60_000;
+  }
+
+  /** The connection parameters of the options: those of `@leyyo/document-mongodb` (`dsr.5.5`). */
+  private _serverOf(): DocumentMongodbOptions {
+    const o = this.resolved();
+    return {
+      url: o.url,
+      database: o.database,
+      username: o.username,
+      password: o.password,
+      scanLimit: o.scanLimit,
+    };
   }
 }

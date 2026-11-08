@@ -1,8 +1,8 @@
 import './guard.ts';
 
 export {
-  CouchbaseSearchEngine,
-  CouchbaseSearchSetup,
-  type CouchbaseSearchOptions,
-  type CouchbaseSearchSetupOptions,
-} from './couchbase.ts';
+  SEARCH_COUCHBASE_CONFIG,
+  SearchCouchbaseConfig,
+  type SearchCouchbaseOptions,
+} from './config/couchbase.config.ts';
+export { SearchCouchbase, SearchCouchbaseSetup, type SearchCouchbaseNative } from './couchbase.ts';

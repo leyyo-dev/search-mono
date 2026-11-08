@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { config, ConfigLoadError, envSource } from '@leyyo/core';
 import {
   SearchAuthenticationError,
   SearchQueryError,
@@ -6,20 +7,18 @@ import {
   searches,
 } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
-import { TypesenseSearchEngine } from '@leyyo/search-typesense';
+import { SEARCH_TYPESENSE_CONFIG, SearchTypesense } from '@leyyo/search-typesense';
 
-const url = process.env['TYPESENSE_URL'];
-const key = process.env['TYPESENSE_KEY'];
+// Runs against a server when SEARCH_TYPESENSE_NODES (`;` between the nodes) and
+// SEARCH_TYPESENSE_API_KEY are set; skipped otherwise.
+const url = process.env['SEARCH_TYPESENSE_NODES'];
+const key = process.env['SEARCH_TYPESENSE_API_KEY'];
 
 /** An attached engine on the server of the tests, with the key given. */
-const attach = (name: string, apiKey = key ?? ''): TypesenseSearchEngine =>
-  TypesenseSearchEngine.create(name)
-    .typesense({
-      nodes: [{ url: url ?? '' }],
-      apiKey,
-      connectionTimeoutSeconds: 30,
-      logLevel: 'silent',
-    })
+const attach = (name: string, apiKey = key ?? ''): SearchTypesense =>
+  SearchTypesense.create(name)
+    .configure({ nodes: (url ?? '').split(';'), apiKey })
+    .native({ connectionTimeoutSeconds: 30, logLevel: 'silent' })
     .attach();
 
 describe.skipIf(url === undefined)('[2] the shared suite on Typesense', () => {
@@ -33,14 +32,9 @@ describe('[3.1] Typesense', { timeout: 60_000 }, () => {
   });
 
   it('[3.1.1] a server that cannot be reached stops connect', async () => {
-    const engine = TypesenseSearchEngine.create('missing')
-      .typesense({
-        nodes: [{ url: 'http://127.0.0.1:1' }],
-        apiKey: 'none',
-        numRetries: 0,
-        connectionTimeoutSeconds: 1,
-        logLevel: 'silent',
-      })
+    const engine = SearchTypesense.create('missing')
+      .configure({ nodes: ['http://127.0.0.1:1'], apiKey: 'none' })
+      .native({ numRetries: 0, connectionTimeoutSeconds: 1, logLevel: 'silent' })
       .attach();
     await expect(engine.connect()).rejects.toThrow(SearchUnavailableError);
     expect(engine.isConnected).toBe(false);
@@ -103,5 +97,41 @@ describe('[3.1] Typesense', { timeout: 60_000 }, () => {
     expect(fields.find((f) => f.name === 'code')).toMatchObject({ type: 'string', sort: true });
     await engine.dropIndex(index);
     await engine.close();
+  });
+});
+
+describe('[3.2] config', () => {
+  afterEach(() => {
+    searches.$testReset();
+    config.$testReset();
+    vi.unstubAllEnvs();
+  });
+
+  it('[3.2.1] reads SEARCH_TYPESENSE_*, and SEARCH_TYPESENSE_<NAME>_* for a named engine', () => {
+    vi.stubEnv('SEARCH_TYPESENSE_NODES', 'http://a:8108;http://b:8108');
+    vi.stubEnv('SEARCH_TYPESENSE_API_KEY', 'secret');
+    vi.stubEnv('SEARCH_TYPESENSE_TIMEOUT_MS', '5000');
+    vi.stubEnv('SEARCH_TYPESENSE_DOCS_NODES', 'http://docs:8108');
+    vi.stubEnv('SEARCH_TYPESENSE_DOCS_API_KEY', 'docs-secret');
+    const main = SearchTypesense.create().configure(SEARCH_TYPESENSE_CONFIG).attach();
+    const docs = SearchTypesense.create('docs').configure(SEARCH_TYPESENSE_CONFIG).attach();
+    config.load({ sources: [envSource()] });
+    expect(main.$leyyo.options()).toMatchObject({
+      nodes: ['http://a:8108', 'http://b:8108'],
+      apiKey: 'secret',
+      timeoutMs: 5000,
+    });
+    expect(docs.$leyyo.options()).toMatchObject({
+      nodes: ['http://docs:8108'],
+      apiKey: 'docs-secret',
+    });
+  });
+
+  it('[3.2.2] a missing config stops connect with the config error', async () => {
+    vi.stubEnv('SEARCH_TYPESENSE_NODES', 'http://a:8108');
+    vi.stubEnv('SEARCH_TYPESENSE_API_KEY', undefined);
+    const engine = SearchTypesense.create().configure(SEARCH_TYPESENSE_CONFIG).attach();
+    config.load({ sources: [envSource()] });
+    await expect(engine.connect()).rejects.toBeInstanceOf(ConfigLoadError);
   });
 });

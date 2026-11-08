@@ -5,7 +5,7 @@ import {
   SearchUnavailableError,
   type SearchCondition,
   type SearchDocument,
-  type SearchEngine,
+  type SearchBase,
   type SearchIndexSpec,
   type SearchRequest,
 } from '@leyyo/search';
@@ -13,7 +13,7 @@ import {
 /** What the suite runs on. */
 export interface SearchSuiteTarget {
   /** Creates an attached, unopened engine; the name is unique per call. */
-  readonly attach: (name: string) => SearchEngine;
+  readonly attach: (name: string) => SearchBase;
   /**
    * How long a written document may take to show in reads and searches, for engines that index in
    * the background; the suite retries its checks until then. 0 by default.
@@ -98,7 +98,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
   const suffix = `${String(process.pid)}_${String(Date.now())}`;
   const index = `leyyo_suite_${suffix}`;
   const others = [`${index}_x`, `${index}_a`, `${index}_m`];
-  let engine: SearchEngine;
+  let engine: SearchBase;
 
   /** `it` with the timeout of a remote engine, skipped for a gap of the target. */
   const test =

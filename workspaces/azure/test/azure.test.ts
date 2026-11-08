@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { config, ConfigLoadError, DeveloperError, envSource } from '@leyyo/core';
 import {
   SearchAuthenticationError,
   SearchQueryError,
@@ -7,18 +8,25 @@ import {
   searches,
 } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
-import { AzureSearchEngine, azure, type AzureSearchClientOptions } from '@leyyo/search-azure';
+import {
+  SEARCH_AZURE_CONFIG,
+  SearchAzure,
+  azure,
+  type SearchAzureNative,
+} from '@leyyo/search-azure';
 
-const endpoint = process.env['AZURE_SEARCH_ENDPOINT'];
-const key = process.env['AZURE_SEARCH_KEY'];
+// Runs against Azure AI Search when SEARCH_AZURE_ENDPOINT and SEARCH_AZURE_API_KEY (an admin key)
+// are set; skipped otherwise. Azure AI Search has no local server.
+const endpoint = process.env['SEARCH_AZURE_ENDPOINT'];
+const key = process.env['SEARCH_AZURE_API_KEY'];
 
 describe.skipIf(endpoint === undefined || key === undefined)(
   '[2] the shared suite on Azure AI Search',
   () => {
     searchSuite(2, {
       attach: (name) =>
-        AzureSearchEngine.create(name)
-          .azure({ endpoint: endpoint ?? '', credential: new azure.AzureKeyCredential(key ?? '') })
+        SearchAzure.create(name)
+          .configure({ endpoint: endpoint ?? '', apiKey: key ?? '' })
           .attach(),
       // Azure indexes in near real time: a write shows about a second after it returns.
       settleMs: 5000,
@@ -27,7 +35,7 @@ describe.skipIf(endpoint === undefined || key === undefined)(
 );
 
 /** The HTTP client of the Azure options. */
-type HttpClient = NonNullable<AzureSearchClientOptions['httpClient']>;
+type HttpClient = NonNullable<SearchAzureNative['httpClient']>;
 /** A request the HTTP client sends. */
 type HttpRequest = Parameters<HttpClient['sendRequest']>[0];
 /** The headers of a response. */
@@ -102,7 +110,7 @@ const defaults = ({ method, path, body }: Received): Answer => {
  */
 const fake = (
   answer: (request: Received) => Answer | undefined,
-): { options: Pick<AzureSearchClientOptions, 'httpClient'>; received: Received[] } => {
+): { options: Pick<SearchAzureNative, 'httpClient'>; received: Received[] } => {
   const received: Received[] = [];
   return {
     received,
@@ -132,14 +140,10 @@ const fake = (
 };
 
 /** An attached engine on a fake Azure. */
-const attach = (name: string, options: Pick<AzureSearchClientOptions, 'httpClient'>) =>
-  AzureSearchEngine.create(name)
-    .azure({
-      endpoint: 'https://test.search.windows.net',
-      credential: new azure.AzureKeyCredential('key'),
-      retryOptions: { maxRetries: 0 },
-      ...options,
-    })
+const attach = (name: string, options: Pick<SearchAzureNative, 'httpClient'>) =>
+  SearchAzure.create(name)
+    .configure({ endpoint: 'https://test.search.windows.net', apiKey: 'key' })
+    .native({ retryOptions: { maxRetries: 0 }, ...options })
     .attach();
 
 const SPEC = {
@@ -164,10 +168,12 @@ describe('[3.1] Azure AI Search', () => {
   });
 
   it('[3.1.1] an endpoint that cannot be reached stops connect', async () => {
-    const engine = AzureSearchEngine.create('missing')
-      .azure({
+    const engine = SearchAzure.create('missing')
+      .configure({
         endpoint: 'http://127.0.0.1:1',
         credential: new azure.AzureKeyCredential('key'),
+      })
+      .native({
         retryOptions: { maxRetries: 0 },
         allowInsecureConnection: true,
       })
@@ -384,6 +390,77 @@ describe('[3.1] Azure AI Search', () => {
     expect(engine.mapError(status(400))).toBeInstanceOf(SearchQueryError);
     expect(engine.mapError(status(207))).toBeInstanceOf(SearchQueryError);
     expect(engine.mapError(status(503))).toBeInstanceOf(SearchUnavailableError);
+    await engine.close();
+  });
+});
+
+describe('[3.2] config', () => {
+  afterEach(() => {
+    searches.$testReset();
+    config.$testReset();
+    vi.unstubAllEnvs();
+  });
+
+  it('[3.2.1] reads SEARCH_AZURE_*', () => {
+    vi.stubEnv('SEARCH_AZURE_ENDPOINT', 'https://test.search.windows.net');
+    vi.stubEnv('SEARCH_AZURE_API_KEY', 'secret');
+    vi.stubEnv('SEARCH_AZURE_TIMEOUT_MS', '5000');
+    const engine = SearchAzure.create().configure(SEARCH_AZURE_CONFIG).attach();
+    config.load({ sources: [envSource()] });
+    expect(engine.$leyyo.options()).toMatchObject({
+      endpoint: 'https://test.search.windows.net',
+      apiKey: 'secret',
+      timeoutMs: 5000,
+    });
+  });
+
+  it('[3.2.2] a missing API key stops connect with the config error', async () => {
+    vi.stubEnv('SEARCH_AZURE_ENDPOINT', 'https://test.search.windows.net');
+    vi.stubEnv('SEARCH_AZURE_API_KEY', undefined);
+    const engine = SearchAzure.create().configure(SEARCH_AZURE_CONFIG).attach();
+    config.load({ sources: [envSource()] });
+    await expect(engine.connect()).rejects.toBeInstanceOf(ConfigLoadError);
+  });
+
+  it('[3.2.3] a named engine reads SEARCH_AZURE_<NAME>_*', () => {
+    vi.stubEnv('SEARCH_AZURE_DOCS_ENDPOINT', 'https://docs.search.windows.net');
+    vi.stubEnv('SEARCH_AZURE_DOCS_API_KEY', 'docs-secret');
+    const engine = SearchAzure.create('docs').configure(SEARCH_AZURE_CONFIG).attach();
+    config.load({ sources: [envSource()] });
+    expect(engine.$leyyo.options()).toMatchObject({
+      endpoint: 'https://docs.search.windows.net',
+      apiKey: 'docs-secret',
+    });
+  });
+
+  it('[3.2.4] options need the API key or a credential, not both', async () => {
+    const neither = SearchAzure.create('neither')
+      .configure({ endpoint: 'https://test.search.windows.net' })
+      .attach();
+    await expect(neither.connect()).rejects.toMatchObject({
+      code: 'leyyo.search.azure.missing-credential',
+    });
+    const both = SearchAzure.create('both')
+      .configure({
+        endpoint: 'https://test.search.windows.net',
+        apiKey: 'key',
+        credential: new azure.AzureKeyCredential('key'),
+      })
+      .attach();
+    await expect(both.connect()).rejects.toBeInstanceOf(DeveloperError);
+  });
+
+  it('[3.2.5] a credential object of the options signs the calls', async () => {
+    const { options, received } = fake(() => undefined);
+    const engine = SearchAzure.create('credential')
+      .configure({
+        endpoint: 'https://test.search.windows.net',
+        credential: new azure.AzureKeyCredential('key'),
+      })
+      .native({ retryOptions: { maxRetries: 0 }, ...options })
+      .attach();
+    await engine.connect();
+    expect(received[0]?.path).toBe('/servicestats');
     await engine.close();
   });
 });

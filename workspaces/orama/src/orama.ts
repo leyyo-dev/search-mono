@@ -6,8 +6,9 @@ import {
   type AnyOrama,
   type SearchParamsFullText,
 } from '@orama/orama';
+import { logger } from '@leyyo/core';
 import {
-  SearchEngine,
+  SearchBase,
   SearchQueryError,
   SearchSetup,
   searchMatcher,
@@ -16,38 +17,36 @@ import {
   type SearchIndexShape,
   type SearchPage,
   type SearchQuery,
-  type SearchSetupOptions,
+  type SearchSettings,
 } from '@leyyo/search';
+import { SearchOramaConfig, type SearchOramaOptions } from './config/orama.config.ts';
 
 /** The arguments of Orama's `create`. */
 type CreateArguments = Parameters<typeof create>[0];
 
 /**
- * The options of Orama that `.orama(...)` passes through: how texts are cut into words
- * (`language`, `components.tokenizer` with its stemming and stop words), plugins, and how words
- * are matched and scored (`tolerance`, `boost`, `relevance`). The schema, the ids, the sort and
- * the conditions belong to Leyyo.
+ * The library's own options of `.native(...)`: the options of Orama that no value carries, how
+ * texts are cut into words (`components.tokenizer` with its stemming and stop words), plugins, and
+ * how matches are scored (`boost`, `relevance`). The schema, the ids, the sort and the conditions
+ * belong to the driver; `language` and `tolerance` are the options'.
  */
-export interface OramaSearchIndexOptions
+export interface SearchOramaNative
   extends
-    Partial<Pick<CreateArguments, 'language' | 'components' | 'plugins'>>,
-    Partial<Pick<SearchParamsFullText<AnyOrama>, 'tolerance' | 'boost' | 'relevance'>> {}
+    Partial<Pick<CreateArguments, 'components' | 'plugins'>>,
+    Partial<Pick<SearchParamsFullText<AnyOrama>, 'boost' | 'relevance'>> {}
 
-/** Options an Orama setup collects, by setup method. */
-export interface OramaSearchSetupOptions extends SearchSetupOptions {
-  readonly orama?: OramaSearchIndexOptions;
-}
+/** The setup of `SearchOrama`: `.configure(...)`, `.native(...)` with the options of Orama, `.attach()`. */
+export class SearchOramaSetup extends SearchSetup<
+  SearchOrama,
+  SearchOramaOptions,
+  SearchOramaOptions,
+  SearchOramaNative
+> {}
 
-/** The setup of `OramaSearchEngine`: `.search(...)`, `.orama({ language })`, `.attach()`. */
-export class OramaSearchSetup extends SearchSetup<OramaSearchEngine, OramaSearchSetupOptions> {
-  /**
-   * The options of Orama, passed through; required, `{}` for the defaults (English tokenizer
-   * without stemming or stop words, no typo tolerance).
-   */
-  orama(options: OramaSearchIndexOptions): this {
-    return this.set('orama', options);
-  }
-}
+/** The keys of Orama's options that the options of the engine set. */
+const OWN_KEYS = ['language', 'tolerance'] as const;
+
+const log = logger.named('leyyo.search.orama');
 
 /** An index of the Orama engine: its shape, its documents and the Orama database. */
 export interface OramaSearchIndex {
@@ -59,31 +58,50 @@ export interface OramaSearchIndex {
   db: AnyOrama;
 }
 
-/** The indexes of an Orama engine, by name; the `native` of `OramaSearchEngine`. */
+/** The indexes of an Orama engine, by name; the `native` of `SearchOrama`. */
 export type OramaSearchData = Map<string, OramaSearchIndex>;
 
 /**
- * Orama in the process: `OramaSearchEngine.create('docs').orama({}).attach()`. Every index keeps
- * its documents in the process with an Orama database whose schema is their `text` fields. A
- * query matches the documents that have every word of it, each word also as the start of a
- * longer one, in any `text` field; the best BM25 scores first. The conditions, the sort and the
- * page run over the matches in the process. Its documents are gone when it closes.
+ * Orama in the process: `SearchOrama.create().configure({}).attach()` takes the options,
+ * `.configure(SEARCH_ORAMA_CONFIG)` reads `SEARCH_ORAMA_*`. Every index keeps its documents in the
+ * process with an Orama database whose schema is their `text` fields. A query matches the
+ * documents that have every word of it, each word also as the start of a longer one, in any
+ * `text` field; the best BM25 scores first. The conditions, the sort and the page run over the
+ * matches in the process. Its documents are gone when it closes.
  */
-export class OramaSearchEngine extends SearchEngine<OramaSearchData> {
-  private readonly _options: OramaSearchIndexOptions;
+export class SearchOrama extends SearchBase<OramaSearchData, SearchOramaOptions> {
+  private readonly _library: SearchOramaNative;
 
   /** The setup of an Orama engine. */
-  static create(name?: string): OramaSearchSetup {
-    return new OramaSearchSetup(name, (o, n) => new OramaSearchEngine(n, o), ['orama']);
+  static create(name?: string): SearchOramaSetup {
+    return new SearchOramaSetup(
+      name,
+      (settings, n, library) => new SearchOrama(n, settings, library),
+      SearchOramaConfig,
+    );
   }
 
-  protected constructor(name: string | undefined, options: Readonly<OramaSearchSetupOptions>) {
-    super('orama', name, options.search?.timeoutMs);
-    // attach() checks that .orama(...) was called.
-    this._options = options.orama ?? {};
+  protected constructor(
+    name: string,
+    settings: SearchSettings<SearchOramaOptions, SearchOramaOptions>,
+    library: SearchOramaNative | undefined,
+  ) {
+    super('orama', name, settings, library);
+    this._library = library ?? {};
   }
 
+  /** Checks the options: a language Orama does not know stops the start here, not at an index. */
   protected open(): Promise<OramaSearchData> {
+    const options = this.resolved();
+    for (const key of OWN_KEYS) {
+      if (
+        options[key] !== undefined &&
+        (this._library as Record<string, unknown>)[key] !== undefined
+      ) {
+        log.warn(`${key} of .native(...) is overridden by the options`, { engine: this.name });
+      }
+    }
+    this._newDb({ fields: {} });
     return Promise.resolve(new Map<string, OramaSearchIndex>());
   }
 
@@ -191,6 +209,7 @@ export class OramaSearchEngine extends SearchEngine<OramaSearchData> {
     }
     // One search per word: a document must match each of them (Orama's own `threshold: 0`
     // counts matched words per field, so it misses words spread over several fields).
+    const { boost, relevance } = this._library;
     let scores: Map<string, number> | undefined;
     for (const word of words) {
       const result = await search(db, {
@@ -198,9 +217,9 @@ export class OramaSearchEngine extends SearchEngine<OramaSearchData> {
         properties,
         threshold: 1,
         limit: documents.size,
-        tolerance: this._options.tolerance ?? 0,
-        ...(this._options.boost === undefined ? {} : { boost: this._options.boost }),
-        ...(this._options.relevance === undefined ? {} : { relevance: this._options.relevance }),
+        tolerance: this.resolved().tolerance ?? 0,
+        ...(boost === undefined ? {} : { boost }),
+        ...(relevance === undefined ? {} : { relevance }),
       });
       const next = new Map<string, number>();
       for (const hit of result.hits) {
@@ -230,7 +249,8 @@ export class OramaSearchEngine extends SearchEngine<OramaSearchData> {
         schema[name] = field.isArray ? 'string[]' : 'string';
       }
     }
-    const { language, components, plugins } = this._options;
+    const { language } = this.resolved();
+    const { components, plugins } = this._library;
     return create({
       schema,
       sort: { enabled: false },

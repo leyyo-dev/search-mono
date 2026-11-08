@@ -36,12 +36,30 @@ The FlexSearch driver of `@leyyo/search`, on `flexsearch` 0.8, in the process. A
 import FlexSearch from here (`FlexSearch`) and never install it themselves.
 
 ```ts
-import { FlexSearchEngine } from '@leyyo/search-flex';
+import { SEARCH_FLEX_CONFIG, SearchFlex } from '@leyyo/search-flex';
 
-FlexSearchEngine.create('docs').flexsearch({}).attach();
-// or with FlexSearch's own options: tokenize, encoder, resolution, context, preset, rtl, score
-FlexSearchEngine.create('docs').flexsearch({ encoder: 'LatinBalance' }).attach();
+SearchFlex.create().configure({}).attach(); // the defaults, no environment
+SearchFlex.create('docs').configure(SEARCH_FLEX_CONFIG).attach(); // reads SEARCH_FLEX_DOCS_*
+// FlexSearch's options that a value carries, and its own objects through .native(...)
+SearchFlex.create('docs')
+  .configure({ tokenize: 'full' })
+  .native({ encoder: 'LatinBalance' })
+  .attach();
 ```
+
+| Key                      | Field        | Notes                                                        |
+| ------------------------ | ------------ | ------------------------------------------------------------ |
+| `SEARCH_FLEX_PRESET`     | `preset`     | `FlexPreset`: `memory`, `performance`, `match`, `score`, ... |
+| `SEARCH_FLEX_TOKENIZE`   | `tokenize`   | `FlexTokenize`: `strict`, `forward`, `full`, ...; `forward`  |
+| `SEARCH_FLEX_RESOLUTION` | `resolution` | the steps of relevance                                       |
+| `SEARCH_FLEX_RTL`        | `rtl`        | texts written right to left                                  |
+| `SEARCH_FLEX_TIMEOUT_MS` | `timeoutMs`  | how long a call may take                                     |
+
+An engine named other than `main` reads `SEARCH_FLEX_<NAME>_*`. FlexSearch reads no environment
+variable of its own, so there are no aliases. `.native(...)` takes the options of FlexSearch's
+`Index` that no value carries: `encoder`, `context` and `score`; where it sets what the options
+set, the options win and a warning is logged. The fields, the ids and the storage belong to the
+driver.
 
 Every index keeps its documents in a `Map` in the process, next to a FlexSearch `Index` over the
 texts of their `text` fields (array items included), one entry per document. The documents are
@@ -59,3 +77,34 @@ gone when the engine closes; it suits tests, small sets and data rebuilt at star
   every operator and sort of `@leyyo/search` works, and `total` is exact.
 - A new `text` field (`ensureIndex` with more fields) builds the FlexSearch index again from the
   documents.
+
+<!-- lists:start -->
+
+## Environment variables
+
+| Key                      | Type                                        | Default    | Secret | Aliases |
+| ------------------------ | ------------------------------------------- | ---------- | ------ | ------- |
+| `SEARCH_FLEX_PRESET`     | leyyo.search.flex.FlexPreset \| undefined   | (optional) |        |         |
+| `SEARCH_FLEX_TOKENIZE`   | leyyo.search.flex.FlexTokenize \| undefined | (optional) |        |         |
+| `SEARCH_FLEX_RESOLUTION` | integer \| undefined                        | (optional) |        |         |
+| `SEARCH_FLEX_RTL`        | boolean \| undefined                        | (optional) |        |         |
+| `SEARCH_FLEX_TIMEOUT_MS` | integer \| undefined                        | (optional) |        |         |
+
+Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
+
+## Errors
+
+The package defines no error classes.
+
+## Developer error codes
+
+The package defines no developer error codes.
+
+## Literals
+
+| Type           | List                | Values                                                                                  |
+| -------------- | ------------------- | --------------------------------------------------------------------------------------- |
+| `FlexPreset`   | `FlexPresetItems`   | `memory`, `performance`, `match`, `score`, `default`                                    |
+| `FlexTokenize` | `FlexTokenizeItems` | `strict`, `exact`, `default`, `tolerant`, `forward`, `reverse`, `bidirectional`, `full` |
+
+<!-- lists:end -->

@@ -1,3 +1,25 @@
+<!-- prettier-ignore-start -->
+<!-- banner:start -->
+```text
+                                              ░██
+                                              ░██
+ ░███████  ░███████ ░██████  ░██░████░███████ ░████████
+░██       ░██    ░██     ░██ ░███   ░██    ░██░██    ░██
+ ░███████ ░█████████░███████ ░██    ░██       ░██    ░██
+       ░██░██      ░██   ░██ ░██    ░██    ░██░██    ░██
+ ░███████  ░███████ ░█████░██░██     ░███████ ░██    ░██
+
+                                     ░██   ░██
+                                     ░██
+░█████████████  ░██████  ░████████░████████░██ ░███████  ░███████ ░██░████░███████
+░██   ░██   ░██      ░██ ░██    ░██  ░██   ░██░██    ░██░██    ░██░███   ░██    ░██
+░██   ░██   ░██ ░███████ ░██    ░██  ░██   ░██░██       ░██    ░██░██    ░█████████
+░██   ░██   ░██░██   ░██ ░██    ░██  ░██   ░██░██    ░██░██    ░██░██    ░██
+░██   ░██   ░██ ░█████░██░██    ░██   ░████░██ ░███████  ░███████ ░██     ░███████
+```
+<!-- banner:end -->
+<!-- prettier-ignore-end -->
+
 🟩 leyyo
 🟩 search
 🟩 full-text-search
@@ -16,16 +38,28 @@ talks SQL over the HTTP endpoint (`/sql`) of the server. Applications import the
 themselves.
 
 ```ts
-import { ManticoreSearchEngine } from '@leyyo/search-manticore';
+import { SEARCH_MANTICORE_CONFIG, SearchManticore } from '@leyyo/search-manticore';
 
-ManticoreSearchEngine.create('catalog')
-  .manticore({ url: 'http://manticore:9308', username, password })
+SearchManticore.create().configure(SEARCH_MANTICORE_CONFIG).attach(); // reads SEARCH_MANTICORE_*
+SearchManticore.create('catalog')
+  .configure({ url: 'http://manticore:9308', username, password, timeoutMs: 5_000 })
+  .native({ timeout: 10_000, defaultHeaders: { 'Request-Source': 'catalog' } })
   .attach();
 ```
 
-`.manticore(...)` takes `url`, `username` and `password` (Basic) or `token` (Bearer), and
-`timeoutMs` (of every HTTP call, 60 s by default). `native` holds the client (`client`) and its
-SQL, document and search endpoints (`utils`, `index`, `search`).
+| Key                           | Field       | Notes                                      |
+| ----------------------------- | ----------- | ------------------------------------------ |
+| `SEARCH_MANTICORE_URL`        | `url`       | required; the address of the HTTP endpoint |
+| `SEARCH_MANTICORE_USERNAME`   | `username`  | the user of Basic auth; missing without it |
+| `SEARCH_MANTICORE_PASSWORD`   | `password`  | secret; the password of the user           |
+| `SEARCH_MANTICORE_TOKEN`      | `token`     | secret; the bearer token, instead          |
+| `SEARCH_MANTICORE_TIMEOUT_MS` | `timeoutMs` | how long a call may take                   |
+
+An engine named other than `main` reads `SEARCH_MANTICORE_<NAME>_*`. The client reads no
+environment variable, so there are no aliases. `.native(...)` takes the options of the HTTP
+client: `timeout` of every HTTP call (`timeoutMs` of the options when missing, 60 s without
+either) and `defaultHeaders`. `native` holds the client (`client`) and its SQL, document and
+search endpoints (`utils`, `index`, `search`).
 
 ## Indexes
 
@@ -75,4 +109,33 @@ with Manticore's reason (an unknown table, a wrong statement) `SearchQueryError`
 
 ## Tests
 
-`MANTICORE_URL=http://localhost:9308 npm test` runs the shared suite; without it, it is skipped.
+`SEARCH_MANTICORE_URL=http://localhost:9308 npm test` runs the shared suite; without it, it is
+skipped.
+
+<!-- lists:start -->
+
+## Environment variables
+
+| Key                           | Type                 | Default    | Secret | Aliases |
+| ----------------------------- | -------------------- | ---------- | ------ | ------- |
+| `SEARCH_MANTICORE_URL`        | text                 | (required) |        |         |
+| `SEARCH_MANTICORE_USERNAME`   | text \| undefined    | (optional) |        |         |
+| `SEARCH_MANTICORE_PASSWORD`   | text \| undefined    | (optional) | secret |         |
+| `SEARCH_MANTICORE_TOKEN`      | text \| undefined    | (optional) | secret |         |
+| `SEARCH_MANTICORE_TIMEOUT_MS` | integer \| undefined | (optional) |        |         |
+
+Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
+
+## Errors
+
+The package defines no error classes.
+
+## Developer error codes
+
+The package defines no developer error codes.
+
+## Literals
+
+The package defines no literals.
+
+<!-- lists:end -->

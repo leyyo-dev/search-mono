@@ -5,7 +5,7 @@ import type {
   SearchPage,
   SearchQuery,
   SearchScalar,
-} from './engine.ts';
+} from './base.ts';
 
 /**
  * Filters, sorts and pages documents in the process, for the drivers that keep their documents

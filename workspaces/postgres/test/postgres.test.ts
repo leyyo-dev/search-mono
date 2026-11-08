@@ -1,5 +1,5 @@
-import { afterAll, afterEach, describe, expect, it } from 'vitest';
-import { Token } from '@leyyo/core';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { config, ConfigLoadError, envSource } from '@leyyo/core';
 import {
   SearchAuthenticationError,
   SearchEngineError,
@@ -9,13 +9,13 @@ import {
   searches,
 } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
-import { PostgresSearchEngine } from '@leyyo/search-postgres';
+import { SEARCH_POSTGRES_CONFIG, SearchPostgres } from '@leyyo/search-postgres';
 import { sqls, type SqlServerOptions } from '@leyyo/sql';
-import { PostgresDatabase } from '@leyyo/sql-postgres';
+import { SqlPostgres } from '@leyyo/sql-postgres';
+import { server } from './server.ts';
 
-// Runs against a real server when POSTGRES_SEARCH_URL is set
-// (postgres://user:password@host:port/database); skipped otherwise.
-const url = process.env['POSTGRES_SEARCH_URL'];
+// Runs against a real server when SEARCH_POSTGRES_HOST (or SQL_POSTGRES_HOST) is set, with
+// SEARCH_POSTGRES_PASSWORD; skipped otherwise.
 
 /** A server nobody listens on. */
 const NOWHERE: SqlServerOptions = {
@@ -27,33 +27,32 @@ const NOWHERE: SqlServerOptions = {
   connectTimeoutMs: 1000,
 };
 
-/** The options of `.sql(...)` from a connection URL. */
-function optionsOf(value: string): SqlServerOptions {
-  const parsed = new URL(value);
-  return {
-    host: parsed.hostname,
-    ...(parsed.port === '' ? {} : { port: Number(parsed.port) }),
-    database: parsed.pathname.slice(1),
-    user: decodeURIComponent(parsed.username),
-    password: decodeURIComponent(parsed.password),
-  };
-}
-
 /** A pg error of a SQLSTATE. */
 const pgError = (code: string): Error => Object.assign(new Error('pg failed'), { code });
 
-describe.skipIf(url === undefined)('[2] the shared suite on PostgreSQL', () => {
-  const sql = PostgresDatabase.create('search-suite')
-    .sql(url === undefined ? NOWHERE : optionsOf(url))
-    .attach();
+/** The keys of pg and of the configs, cleared for the config tests. */
+const KEYS = ['HOST', 'PORT', 'DATABASE', 'USER', 'PASSWORD', 'SCHEMA', 'TIMEOUT_MS'];
+
+describe.skipIf(server === undefined)('[2] the shared suite on PostgreSQL', () => {
+  // The engines share this attached connection (dsr.5.5); attached when the suite runs, so a
+  // skipped suite leaves the pool empty.
+  let sql: SqlPostgres | undefined;
+  beforeAll(() => {
+    sql = SqlPostgres.create('search-suite')
+      .configure(server ?? NOWHERE)
+      .attach();
+  });
 
   // Registered before the suite's own afterAll, so it runs after it: the suite drops first.
   afterAll(async () => {
-    await sql.close();
+    await sql?.close();
   });
 
   searchSuite(2, {
-    attach: (name) => PostgresSearchEngine.create(name).database('search-suite').attach(),
+    attach: (name) =>
+      SearchPostgres.create(name)
+        .configure(server ?? NOWHERE)
+        .attach(),
   });
 });
 
@@ -62,55 +61,32 @@ describe('[3.1] PostgreSQL', { timeout: 60_000 }, () => {
     for (const database of sqls.list()) {
       await database.close();
     }
+    vi.restoreAllMocks();
     searches.$testReset();
     sqls.$testReset();
   });
 
-  /** A database on the server of the tests, and an open engine on it. */
-  const open = async (
-    schema?: string,
-  ): Promise<{ sql: PostgresDatabase; engine: PostgresSearchEngine }> => {
-    const sql = PostgresDatabase.create('pg')
-      .sql(optionsOf(url ?? ''))
+  /** A connection on the server of the tests, and an open engine sharing it. */
+  const open = async (): Promise<{ sql: SqlPostgres; engine: SearchPostgres }> => {
+    const sql = SqlPostgres.create('pg')
+      .configure(server ?? NOWHERE)
       .attach();
-    const setup = PostgresSearchEngine.create('pg-search').database(sql);
-    const engine = (schema === undefined ? setup : setup.postgres({ schema })).attach();
+    const engine = SearchPostgres.create('pg-search')
+      .configure(server ?? NOWHERE)
+      .attach();
     await engine.connect();
+    expect(engine.database).toBe(sql);
     return { sql, engine };
   };
 
-  it('[3.1.1] takes the database by its name, `default` without one, or itself', async () => {
-    const main = PostgresDatabase.create().sql(NOWHERE).attach();
-    const other = PostgresDatabase.create('other').sql(NOWHERE).attach();
-    for (const setup of [
-      PostgresSearchEngine.create('a'),
-      PostgresSearchEngine.create('b').database('other'),
-      PostgresSearchEngine.create('c').database(other),
-    ]) {
-      const engine = setup.attach();
-      await expect(engine.connect()).rejects.toThrow(SearchUnavailableError);
-      expect(engine.database).toBeUndefined();
-    }
-    expect(main.isConnected).toBe(false);
-    const byToken = PostgresSearchEngine.create('d')
-      .database(new Token<PostgresDatabase>('other-db'))
-      .attach();
-    await expect(byToken.connect()).rejects.toThrow();
-  });
-
-  it('[3.1.2] a missing database stops connect with a developer error', async () => {
-    const engine = PostgresSearchEngine.create().database('missing').attach();
-    await expect(engine.connect()).rejects.toMatchObject({ code: 'leyyo.sql.not-found' });
-  });
-
   it('[3.1.3] maps the errors of pg through the mapping of @leyyo/sql-postgres', () => {
-    const engine = PostgresSearchEngine.create().attach();
-    // Before connect the database is not known: everything but the limits is SearchEngineError.
+    const engine = SearchPostgres.create().configure(NOWHERE).attach();
+    // Before connect the connection is not known: everything but the limits is SearchEngineError.
     expect(engine.mapError(pgError('42P01'))).toBeInstanceOf(SearchEngineError);
     expect(engine.mapError(pgError('53300'))).toBeInstanceOf(SearchQuotaError);
-    (engine as unknown as { _resolved: PostgresDatabase })._resolved = PostgresDatabase.create('pg')
-      .sql(NOWHERE)
-      .attach();
+    (engine as unknown as { _database: SqlPostgres })._database = SqlPostgres.create('pg')
+      .configure(NOWHERE)
+      .$leyyo.build();
     expect(engine.mapError(pgError('42P01'))).toBeInstanceOf(SearchQueryError);
     expect(engine.mapError(pgError('28P01'))).toBeInstanceOf(SearchAuthenticationError);
     expect(engine.mapError(pgError('54000'))).toBeInstanceOf(SearchQuotaError);
@@ -118,7 +94,7 @@ describe('[3.1] PostgreSQL', { timeout: 60_000 }, () => {
     expect(engine.mapError(pgError('ECONNREFUSED'))).toBeInstanceOf(SearchUnavailableError);
   });
 
-  it.skipIf(url === undefined)(
+  it.skipIf(server === undefined)(
     '[3.1.4] a table not made by a search engine is SearchQueryError, and close leaves the database open',
     async () => {
       const { sql, engine } = await open();
@@ -138,7 +114,7 @@ describe('[3.1] PostgreSQL', { timeout: 60_000 }, () => {
     },
   );
 
-  it.skipIf(url === undefined)(
+  it.skipIf(server === undefined)(
     '[3.1.5] rebuilds the text of an index when its text fields change, arrays included',
     async () => {
       const { engine } = await open();
@@ -162,7 +138,7 @@ describe('[3.1] PostgreSQL', { timeout: 60_000 }, () => {
     },
   );
 
-  it.skipIf(url === undefined)(
+  it.skipIf(server === undefined)(
     '[3.1.6] passes texts as parameters, ranks whole words, and counts past the last page',
     async () => {
       const { engine } = await open();
@@ -194,29 +170,215 @@ describe('[3.1] PostgreSQL', { timeout: 60_000 }, () => {
     },
   );
 
-  it.skipIf(url === undefined)('[3.1.7] keeps its tables in the schema it is given', async () => {
-    const schema = `leyyo_search_${String(process.pid)}`;
-    const sql = PostgresDatabase.create('schema')
-      .sql(optionsOf(url ?? ''))
-      .attach();
-    await sql.connect();
-    await sql.execute(`CREATE SCHEMA ${schema}`);
-    try {
-      const engine = PostgresSearchEngine.create('schema-search')
-        .database(sql)
-        .postgres({ schema })
+  it.skipIf(server === undefined)(
+    '[3.1.7] keeps its tables in the schema it is given',
+    async () => {
+      const schema = `leyyo_search_${String(process.pid)}`;
+      const sql = SqlPostgres.create('schema')
+        .configure(server ?? NOWHERE)
         .attach();
-      await engine.connect();
-      await engine.ensureIndex('docs_in_schema', { fields: { title: 'text' } });
-      const found = await sql.execute<{ found: boolean }>(
-        'SELECT to_regclass($1) IS NOT NULL AS found',
-        [`${schema}.docs_in_schema`],
-      );
-      expect(found.rows[0]?.found).toBe(true);
-      await engine.dropIndex('docs_in_schema');
-      expect(await engine.hasIndex('docs_in_schema')).toBe(false);
+      await sql.connect();
+      await sql.execute(`CREATE SCHEMA ${schema}`);
+      try {
+        // The schema is the engine's own field: it shares the connection all the same.
+        const engine = SearchPostgres.create('schema-search')
+          .configure({ ...(server ?? NOWHERE), schema })
+          .attach();
+        await engine.connect();
+        expect(engine.database).toBe(sql);
+        await engine.ensureIndex('docs_in_schema', { fields: { title: 'text' } });
+        const found = await sql.execute<{ found: boolean }>(
+          'SELECT to_regclass($1) IS NOT NULL AS found',
+          [`${schema}.docs_in_schema`],
+        );
+        expect(found.rows[0]?.found).toBe(true);
+        await engine.dropIndex('docs_in_schema');
+        expect(await engine.hasIndex('docs_in_schema')).toBe(false);
+      } finally {
+        await sql.execute(`DROP SCHEMA ${schema} CASCADE`);
+      }
+    },
+  );
+
+  it('[3.1.8] shares an attached connection with the same parameters, else opens its own', async () => {
+    const root = SqlPostgres.create('app').configure(NOWHERE).attach();
+    const opened = vi.spyOn(root, 'connect').mockResolvedValue();
+    const shared = SearchPostgres.create('shared').configure(NOWHERE).attach();
+    // Shared: the root is opened (the stub leaves it closed, so its pool is not there yet).
+    await expect(shared.connect()).rejects.toMatchObject({ code: 'leyyo.sql.not-open' });
+    expect(opened).toHaveBeenCalledOnce();
+    expect(shared.database).toBe(root);
+    // The schema and the timeout are the engine's own fields: they don't keep it from sharing.
+    const schema = SearchPostgres.create('schema')
+      .configure({ ...NOWHERE, schema: 'search', timeoutMs: 5000 })
+      .attach();
+    await expect(schema.connect()).rejects.toMatchObject({ code: 'leyyo.sql.not-open' });
+    expect(opened).toHaveBeenCalledTimes(2);
+    // Another database, or other options of pg: a connection of its own.
+    const own = vi.spyOn(SqlPostgres.prototype, 'connect');
+    const other = SearchPostgres.create('other')
+      .configure({ ...NOWHERE, database: 'y' })
+      .attach();
+    await expect(other.connect()).rejects.toThrow(SearchUnavailableError);
+    const native = SearchPostgres.create('native')
+      .configure(NOWHERE)
+      .native({ application_name: 'search' })
+      .attach();
+    await expect(native.connect()).rejects.toThrow(SearchUnavailableError);
+    const owned = own.mock.contexts.slice(-2) as SqlPostgres[];
+    expect(owned).not.toContain(root);
+    expect(owned[1]?.$leyyo.library).toEqual({ application_name: 'search' });
+    expect(other.database).toBeUndefined();
+    expect(other.isConnected).toBe(false);
+  });
+
+  it('[3.1.9] several matching connections stop connect with a developer error', async () => {
+    SqlPostgres.create('one').configure(NOWHERE).attach();
+    SqlPostgres.create('two').configure(NOWHERE).attach();
+    const engine = SearchPostgres.create().configure(NOWHERE).attach();
+    await expect(engine.connect()).rejects.toMatchObject({ code: 'leyyo.search.ambiguous-share' });
+  });
+});
+
+describe('[3.2] config', () => {
+  beforeAll(() => {
+    // The keys of the machine never reach these tests.
+    for (const field of KEYS) {
+      for (const prefix of ['SEARCH_POSTGRES', 'SQL_POSTGRES', 'SEARCH_POSTGRES_REPORTS']) {
+        vi.stubEnv(`${prefix}_${field}`, undefined);
+      }
+    }
+    for (const alias of ['PGHOST', 'PGPORT', 'PGDATABASE', 'PGUSER']) {
+      vi.stubEnv(alias, undefined);
+    }
+  });
+
+  afterEach(() => {
+    searches.$testReset();
+    sqls.$testReset();
+    config.$testReset();
+  });
+
+  afterAll(() => {
+    vi.unstubAllEnvs();
+  });
+
+  /** Stubs keys for one test; the stubs of `beforeAll` come back after it. */
+  const stub = (values: Readonly<Record<string, string>>): void => {
+    for (const [key, value] of Object.entries(values)) {
+      vi.stubEnv(key, value);
+    }
+  };
+
+  /** Clears the keys a test stubbed. */
+  const unstub = (values: Readonly<Record<string, string>>): void => {
+    for (const key of Object.keys(values)) {
+      vi.stubEnv(key, undefined);
+    }
+  };
+
+  it('[3.2.1] the main name reads SEARCH_POSTGRES_*', () => {
+    const keys = {
+      SEARCH_POSTGRES_HOST: 'search-db',
+      SEARCH_POSTGRES_PORT: '5433',
+      SEARCH_POSTGRES_DATABASE: 'docs',
+      SEARCH_POSTGRES_USER: 'reader',
+      SEARCH_POSTGRES_PASSWORD: 'secret',
+      SEARCH_POSTGRES_SCHEMA: 'search',
+      SEARCH_POSTGRES_TIMEOUT_MS: '2000',
+    };
+    stub(keys);
+    try {
+      const engine = SearchPostgres.create().configure(SEARCH_POSTGRES_CONFIG).attach();
+      config.load({ sources: [envSource()] });
+      expect(engine.$leyyo.options()).toMatchObject({
+        host: 'search-db',
+        port: 5433,
+        database: 'docs',
+        user: 'reader',
+        password: 'secret',
+        schema: 'search',
+        timeoutMs: 2000,
+      });
     } finally {
-      await sql.execute(`DROP SCHEMA ${schema} CASCADE`);
+      unstub(keys);
+    }
+  });
+
+  it('[3.2.2] falls back to SQL_POSTGRES_*, except the secret password', async () => {
+    const keys = {
+      SQL_POSTGRES_HOST: 'db',
+      SQL_POSTGRES_DATABASE: 'app',
+      SQL_POSTGRES_USER: 'app',
+      SQL_POSTGRES_PASSWORD: 'not-read',
+      SEARCH_POSTGRES_SCHEMA: 'search',
+    };
+    stub(keys);
+    try {
+      const engine = SearchPostgres.create().configure(SEARCH_POSTGRES_CONFIG).attach();
+      config.load({ sources: [envSource()] });
+      const options = engine.$leyyo.options();
+      expect(options).toMatchObject({ host: 'db', database: 'app', user: 'app', schema: 'search' });
+      expect(options.password).toBeUndefined();
+      const empty = SearchPostgres.create('none').configure(SEARCH_POSTGRES_CONFIG).attach();
+      vi.stubEnv('SQL_POSTGRES_HOST', undefined);
+      config.$testReset();
+      config.load({ sources: [envSource()] });
+      await expect(empty.connect()).rejects.toBeInstanceOf(ConfigLoadError);
+    } finally {
+      unstub(keys);
+    }
+  });
+
+  it('[3.2.3] another name reads SEARCH_POSTGRES_<NAME>_*, without the fallback', async () => {
+    const keys = {
+      SEARCH_POSTGRES_REPORTS_HOST: 'reports-db',
+      SEARCH_POSTGRES_REPORTS_DATABASE: 'reports',
+      SEARCH_POSTGRES_REPORTS_USER: 'reports',
+      SEARCH_POSTGRES_REPORTS_SCHEMA: 'r',
+      SQL_POSTGRES_PORT: '6000',
+    };
+    stub(keys);
+    try {
+      const engine = SearchPostgres.create('reports').configure(SEARCH_POSTGRES_CONFIG).attach();
+      config.load({ sources: [envSource()] });
+      const options = engine.$leyyo.options();
+      expect(options).toMatchObject({
+        host: 'reports-db',
+        database: 'reports',
+        user: 'reports',
+        schema: 'r',
+      });
+      expect(options.port).toBeUndefined();
+      const missing = SearchPostgres.create('other').configure(SEARCH_POSTGRES_CONFIG).attach();
+      vi.stubEnv('SQL_POSTGRES_HOST', 'db');
+      await expect(missing.connect()).rejects.toBeInstanceOf(ConfigLoadError);
+    } finally {
+      unstub(keys);
+      vi.stubEnv('SQL_POSTGRES_HOST', undefined);
+    }
+  });
+
+  it("[3.2.4] pg's own variables are aliases, before the fallback", () => {
+    const keys = {
+      PGHOST: 'pg-host',
+      PGPORT: '5434',
+      PGDATABASE: 'pg-db',
+      PGUSER: 'pg-user',
+      SQL_POSTGRES_HOST: 'not-read',
+    };
+    stub(keys);
+    try {
+      const engine = SearchPostgres.create().configure(SEARCH_POSTGRES_CONFIG).attach();
+      config.load({ sources: [envSource()] });
+      expect(engine.$leyyo.options()).toMatchObject({
+        host: 'pg-host',
+        port: 5434,
+        database: 'pg-db',
+        user: 'pg-user',
+      });
+    } finally {
+      unstub(keys);
     }
   });
 });

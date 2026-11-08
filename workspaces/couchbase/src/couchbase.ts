@@ -1,9 +1,14 @@
-import { container, DeveloperError, Token } from '@leyyo/core';
+import { DeveloperError } from '@leyyo/core';
 import { DocumentUnavailableError, documents } from '@leyyo/document';
-import { CouchbaseStore, couchbase } from '@leyyo/document-couchbase';
+import {
+  couchbase,
+  DocumentCouchbase,
+  type DocumentCouchbaseNative,
+  type DocumentCouchbaseOptions,
+} from '@leyyo/document-couchbase';
 import {
   SearchAuthenticationError,
-  SearchEngine,
+  SearchBase,
   SearchEngineError,
   SearchQueryError,
   SearchQuotaError,
@@ -18,47 +23,26 @@ import {
   type SearchPage,
   type SearchQuery,
   type SearchScalar,
-  type SearchSetupOptions,
+  type SearchSettings,
 } from '@leyyo/search';
-
-/** The options of `.couchbase(...)`. */
-export interface CouchbaseSearchOptions {
-  /** The scope of the bucket that holds the collections of the indexes; `search` by default. */
-  readonly scope?: string;
-  /**
-   * How long making or changing an index waits for its search index to answer, and a write for
-   * the search index to take it in; 60 s by default.
-   */
-  readonly waitMs?: number;
-}
-
-/** Options a Couchbase search setup collects, by setup method. */
-export interface CouchbaseSearchSetupOptions extends SearchSetupOptions {
-  readonly store?: string | Token<CouchbaseStore> | CouchbaseStore;
-  readonly couchbase?: CouchbaseSearchOptions;
-}
+import { SearchCouchbaseConfig, type SearchCouchbaseOptions } from './config/couchbase.config.ts';
 
 /**
- * The setup of `CouchbaseSearchEngine`: `.store(...)`, `.couchbase(...)`, `.search(...)`,
- * `.attach()`; all optional.
+ * The library's own options of `.native(...)`: the SDK's connect options and the durability of
+ * transactions, as `@leyyo/document-couchbase` takes them.
  */
-export class CouchbaseSearchSetup extends SearchSetup<
-  CouchbaseSearchEngine,
-  CouchbaseSearchSetupOptions
-> {
-  /**
-   * The store of `@leyyo/document-couchbase` it works on, by its name, a DI token or itself
-   * (`prv.6.3`); `default` when left out. The indexes live in its bucket.
-   */
-  store(store: string | Token<CouchbaseStore> | CouchbaseStore): this {
-    return this.set('store', store);
-  }
+export type SearchCouchbaseNative = DocumentCouchbaseNative;
 
-  /** Where the indexes live and how long the engine waits for the Search service. */
-  couchbase(options: CouchbaseSearchOptions): this {
-    return this.set('couchbase', options);
-  }
-}
+/**
+ * The setup of `SearchCouchbase`: `.configure(...)`, `.native(...)` with the SDK's connect options
+ * for a store of its own, `.attach()`.
+ */
+export class SearchCouchbaseSetup extends SearchSetup<
+  SearchCouchbase,
+  SearchCouchbaseOptions,
+  SearchCouchbaseOptions,
+  SearchCouchbaseNative
+> {}
 
 /** A field of a type mapping of a search index. */
 interface MappedField {
@@ -119,43 +103,67 @@ const QUERY = [
   couchbase.ValueTooLargeError,
 ];
 
+/** The scope every bucket has. */
+const DEFAULT_SCOPE = '_default';
+
 /** How long the engine waits between two tries of a new search index or collection. */
 const RETRY_MS = 250;
 
 /**
  * A search engine on the Search service (FTS) of Couchbase, over a store of
- * `@leyyo/document-couchbase`: `CouchbaseSearchEngine.create('docs').store('main').attach()`. An
- * index is a collection of the scope `search` in the store's bucket, with a search index of the
- * same name on it; a document is kept in the collection under its id, as it was given. Every write
- * waits until the search index has taken it in. The cluster belongs to the store: closing this
- * engine leaves it open.
+ * `@leyyo/document-couchbase`: `SearchCouchbase.create().configure(SEARCH_COUCHBASE_CONFIG).attach()`
+ * reads `SEARCH_COUCHBASE_*`, `.configure({ url, username, password, bucket })` takes the options.
+ * At bootstrap it shares an attached `DocumentCouchbase` with the same parameters and
+ * `.native(...)`, or opens one of its own, which it closes with itself. An index is a collection
+ * of the store's scope (made with the scope when missing), with a search index of the same name on
+ * it; a document is kept in the collection under its id, as it was given. Every write waits until
+ * the search index has taken it in.
  */
-export class CouchbaseSearchEngine extends SearchEngine<couchbase.Scope> {
-  private readonly _store: string | Token<CouchbaseStore> | CouchbaseStore | undefined;
-  private readonly _scope: string;
-  private readonly _waitMs: number;
+export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbaseOptions> {
+  private readonly _library: SearchCouchbaseNative | undefined;
   private readonly _known = new Set<string>();
+  private _store: DocumentCouchbase | undefined;
+  private _isOwned = false;
 
   /** The setup of a Couchbase search engine. */
-  static create(name?: string): CouchbaseSearchSetup {
-    return new CouchbaseSearchSetup(name, (o, n) => new CouchbaseSearchEngine(n, o), []);
+  static create(name?: string): SearchCouchbaseSetup {
+    return new SearchCouchbaseSetup(
+      name,
+      (settings, n, library) => new SearchCouchbase(n, settings, library),
+      SearchCouchbaseConfig,
+    );
   }
 
-  protected constructor(name: string | undefined, options: Readonly<CouchbaseSearchSetupOptions>) {
-    super('couchbase', name, options.search?.timeoutMs);
-    this._store = options.store;
-    this._scope = options.couchbase?.scope ?? 'search';
-    this._waitMs = options.couchbase?.waitMs ?? 60_000;
+  protected constructor(
+    name: string,
+    settings: SearchSettings<SearchCouchbaseOptions, SearchCouchbaseOptions>,
+    library: SearchCouchbaseNative | undefined,
+  ) {
+    super('couchbase', name, settings, library);
+    this._library = library;
+  }
+
+  /** The store of `@leyyo/document-couchbase` it works on, its own or a shared one, once it is open. */
+  get store(): DocumentCouchbase | undefined {
+    return this._store;
   }
 
   /**
-   * Resolves the store, opens it when it is not, and gives the scope of the indexes.
-   * @throws {DeveloperError} `leyyo.document.not-found`, `leyyo.search.couchbase.not-a-couchbase-store`
-   * for a store of another driver.
+   * Shares an attached Couchbase store with the same parameters, or opens one of its own, and gives
+   * the scope of the indexes.
+   * @throws {DeveloperError} `leyyo.search.ambiguous-share` when several attached stores match.
    */
   protected async open(): Promise<couchbase.Scope> {
-    const store = this._resolve();
+    const setup = DocumentCouchbase.create(this.name).configure(this._serverOf());
+    const own = (this._library === undefined ? setup : setup.native(this._library)).$leyyo.build();
+    const attached = documents
+      .list()
+      .filter((d): d is DocumentCouchbase => d instanceof DocumentCouchbase);
+    const shared = this.shareOf(own, attached);
+    const store = shared ?? own;
     try {
+      // A shared store may not be open yet when this engine starts first; opening it again is
+      // nothing, and its own host closes it.
       await store.connect();
     } catch (e) {
       if (e instanceof DeveloperError) {
@@ -165,14 +173,29 @@ export class CouchbaseSearchEngine extends SearchEngine<couchbase.Scope> {
         e instanceof DocumentUnavailableError ? SearchUnavailableError : SearchEngineError;
       throw cls.from(e, { engine: this.name, op: 'connect' });
     }
-    const scope = store.connected.bucket.scope(this._scope);
-    await this.check(scope);
+    const scope = store.connected.scope;
+    try {
+      await this.check(scope);
+    } catch (e) {
+      if (shared === undefined) {
+        await own.close();
+      }
+      throw e;
+    }
+    this._store = store;
+    this._isOwned = shared === undefined;
     return scope;
   }
 
-  protected shut(): Promise<void> {
+  protected async shut(): Promise<void> {
+    const store = this._store;
+    const isOwned = this._isOwned;
+    this._store = undefined;
+    this._isOwned = false;
     this._known.clear();
-    return Promise.resolve();
+    if (isOwned) {
+      await store?.close();
+    }
   }
 
   protected async check(native: couchbase.Scope): Promise<void> {
@@ -209,7 +232,10 @@ export class CouchbaseSearchEngine extends SearchEngine<couchbase.Scope> {
   ): Promise<void> {
     const manager = native.bucket.collections();
     try {
-      await manager.createScope(native.name);
+      // The default scope always exists, and Couchbase refuses to create it.
+      if (native.name !== DEFAULT_SCOPE) {
+        await manager.createScope(native.name);
+      }
     } catch (e) {
       if (!(e instanceof couchbase.ScopeExistsError)) {
         throw e;
@@ -224,41 +250,14 @@ export class CouchbaseSearchEngine extends SearchEngine<couchbase.Scope> {
     }
     // A new collection takes requests after a moment.
     await this._retry(index, 'ensure-index', () => native.collection(index).exists('leyyo_probe'));
-    await native.searchIndexes().upsertIndex({
-      name: index,
-      type: 'fulltext-index',
-      sourceType: 'gocbcore',
-      sourceName: native.bucket.name,
-      sourceUuid: '',
-      sourceParams: {},
-      planParams: { indexPartitions: 1 },
-      params: {
-        // No document field starts with `_`, so every document of the collection has this type.
-        doc_config: { mode: 'scope.collection.type_field', type_field: '_type' },
-        mapping: {
-          default_mapping: { enabled: false, dynamic: false },
-          default_analyzer: 'keyword',
-          analysis: {
-            tokenizers: { [TEXT_ANALYZER]: { type: 'regexp', regexp: '[\\p{L}\\p{N}]+' } },
-            analyzers: {
-              [TEXT_ANALYZER]: {
-                type: 'custom',
-                tokenizer: TEXT_ANALYZER,
-                token_filters: ['to_lower'],
-              },
-            },
-          },
-          types: {
-            [this._typeOf(native, index)]: {
-              enabled: true,
-              dynamic: false,
-              properties: this._propertiesOf(shape),
-            },
-          },
-        },
-        store: { indexType: 'scorch' },
-      },
-    });
+    // The Search service learns of a new collection after the data service: until then it refuses
+    // the index, which is tried again.
+    await this._retry(
+      index,
+      'ensure-index',
+      () => native.searchIndexes().upsertIndex(this._definitionOf(native, index, shape)),
+      (e) => this._failureOf(e).includes("doesn't belong to scope"),
+    );
     await this._waitQueryable(native, index);
     this._known.add(index);
   }
@@ -546,18 +545,26 @@ export class CouchbaseSearchEngine extends SearchEngine<couchbase.Scope> {
     if (Object.keys(vector).length === 0) {
       return;
     }
-    await this._search(native, index, couchbase.SearchQuery.matchNone(), {
-      limit: 0,
-      raw: {
-        ctl: {
-          timeout: this._waitMs,
-          consistency: {
-            level: 'at_plus',
-            vectors: { [`${native.bucket.name}.${native.name}.${index}`]: vector },
+    // A search index whose definition just changed is built again: its old partitions close, and
+    // a search on them fails until the new ones answer.
+    await this._retry(
+      index,
+      'upsert',
+      () =>
+        this._search(native, index, couchbase.SearchQuery.matchNone(), {
+          limit: 0,
+          raw: {
+            ctl: {
+              timeout: this._waitMs(),
+              consistency: {
+                level: 'at_plus',
+                vectors: { [`${native.bucket.name}.${native.name}.${index}`]: vector },
+              },
+            },
           },
-        },
-      },
-    });
+        }),
+      (e) => this._failureOf(e).includes('bleve: close'),
+    );
   }
 
   /**
@@ -571,16 +578,24 @@ export class CouchbaseSearchEngine extends SearchEngine<couchbase.Scope> {
   }
 
   /**
-   * Runs a call until it succeeds or the wait is over.
+   * Runs a call until it succeeds or the wait is over; an error `isRetried` refuses fails at once.
    * @throws {SearchUnavailableError} when it still fails then, the last error as its cause.
    */
-  private async _retry(index: string, op: string, call: () => Promise<unknown>): Promise<void> {
-    const until = Date.now() + this._waitMs;
+  private async _retry(
+    index: string,
+    op: string,
+    call: () => Promise<unknown>,
+    isRetried: (e: unknown) => boolean = () => true,
+  ): Promise<void> {
+    const until = Date.now() + this._waitMs();
     for (;;) {
       try {
         await call();
         return;
       } catch (e) {
+        if (!isRetried(e)) {
+          throw e;
+        }
         if (Date.now() >= until) {
           throw SearchUnavailableError.from(e, {
             engine: this.name,
@@ -594,31 +609,9 @@ export class CouchbaseSearchEngine extends SearchEngine<couchbase.Scope> {
     }
   }
 
-  /**
-   * The store the engine works on.
-   * @throws {DeveloperError} `leyyo.document.not-found`,
-   * `leyyo.search.couchbase.not-a-couchbase-store`.
-   */
-  private _resolve(): CouchbaseStore {
-    const given = this._store;
-    const value: unknown =
-      given === undefined || typeof given === 'string'
-        ? documents.get(given)
-        : given instanceof Token
-          ? container.get(given)
-          : given;
-    if (!(value instanceof CouchbaseStore)) {
-      throw new DeveloperError(
-        'leyyo.search.couchbase.not-a-couchbase-store',
-        'Only a store of @leyyo/document-couchbase can carry the search indexes',
-        {
-          engine: this.name,
-          ...(typeof given === 'string' ? { given } : {}),
-          ...(given instanceof Token ? { token: given.toString() } : {}),
-        },
-      );
-    }
-    return value;
+  /** How long the engine waits for the Search service. */
+  private _waitMs(): number {
+    return this.resolved().waitMs ?? 60_000;
   }
 
   /** The free text: every word in one of the text fields, the last also as a prefix. */
@@ -682,5 +675,83 @@ export class CouchbaseSearchEngine extends SearchEngine<couchbase.Scope> {
       case 'between':
         return [false, range().min(first, true).max(second, true)];
     }
+  }
+
+  /** The definition of a new search index on the collection of an index. */
+  private _definitionOf(
+    native: couchbase.Scope,
+    index: string,
+    shape: SearchIndexShape,
+  ): couchbase.ISearchIndex {
+    return {
+      name: index,
+      type: 'fulltext-index',
+      sourceType: 'gocbcore',
+      sourceName: native.bucket.name,
+      sourceUuid: '',
+      sourceParams: {},
+      planParams: { indexPartitions: 1 },
+      params: {
+        // No document field starts with `_`, so every document of the collection has this type.
+        doc_config: { mode: 'scope.collection.type_field', type_field: '_type' },
+        mapping: {
+          default_mapping: { enabled: false, dynamic: false },
+          default_analyzer: 'keyword',
+          analysis: {
+            tokenizers: { [TEXT_ANALYZER]: { type: 'regexp', regexp: '[\\p{L}\\p{N}]+' } },
+            analyzers: {
+              [TEXT_ANALYZER]: {
+                type: 'custom',
+                tokenizer: TEXT_ANALYZER,
+                token_filters: ['to_lower'],
+              },
+            },
+          },
+          types: {
+            [this._typeOf(native, index)]: {
+              enabled: true,
+              dynamic: false,
+              properties: this._propertiesOf(shape),
+            },
+          },
+        },
+        store: { indexType: 'scorch' },
+      },
+    };
+  }
+
+  /**
+   * The body of the Search service's answer to a call that failed on the server (an
+   * `InternalServerFailureError`); empty for any other error.
+   */
+  private _failureOf(e: unknown): string {
+    if (!(e instanceof couchbase.InternalServerFailureError)) {
+      return '';
+    }
+    const context: unknown = e.context;
+    if (typeof context !== 'object' || context === null) {
+      return '';
+    }
+    // Management calls name it `response_body`, searches `http_response_body`.
+    const body =
+      'response_body' in context
+        ? context.response_body
+        : 'http_response_body' in context
+          ? context.http_response_body
+          : undefined;
+    return typeof body === 'string' ? body : '';
+  }
+
+  /** The connection parameters of the options: those of `@leyyo/document-couchbase` (`dsr.5.5`). */
+  private _serverOf(): DocumentCouchbaseOptions {
+    const o = this.resolved();
+    return {
+      url: o.url,
+      username: o.username,
+      password: o.password,
+      bucket: o.bucket,
+      scope: o.scope,
+      scanLimit: o.scanLimit,
+    };
   }
 }

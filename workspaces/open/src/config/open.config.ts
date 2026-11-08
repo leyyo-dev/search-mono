@@ -1,0 +1,35 @@
+import { Config, Field, Secret } from '@leyyo/core';
+import type { SearchOptions } from '@leyyo/search';
+
+/** The FQN of `SearchOpenConfig`, its token in `.configure(...)`. */
+export const SEARCH_OPEN_CONFIG = 'leyyo.search.open.SearchOpenConfig';
+
+/**
+ * The options of an OpenSearch engine. The other options of the client (TLS, its own request
+ * timeout and retries, headers, sniffing, the AWS SigV4 signer) go to `.native(...)`.
+ */
+export interface SearchOpenOptions extends SearchOptions {
+  /** The addresses of the nodes, e.g. `http://localhost:9200`, or the endpoint of a cloud domain. */
+  readonly nodes: readonly string[];
+  /** The user of Basic auth, with `password`; missing without security. */
+  readonly username?: string | undefined;
+  /** The password of `username`. */
+  readonly password?: string | undefined;
+}
+
+/**
+ * The config of an OpenSearch engine, `SEARCH_OPEN_*`, read only when an engine uses it
+ * (`.configure(SEARCH_OPEN_CONFIG)`). The OpenSearch client reads no environment variable
+ * for its connection, so there are no aliases.
+ */
+@Config(SEARCH_OPEN_CONFIG, { prefix: 'SEARCH_OPEN', onDemand: true })
+export class SearchOpenConfig implements SearchOpenOptions {
+  /** `SEARCH_OPEN_NODES`: the addresses of the nodes, separated by `;`. */
+  @Field('List<text>') nodes!: string[];
+  /** `SEARCH_OPEN_USERNAME`: the user of Basic auth; missing without security. */
+  @Field('text | undefined') username: string | undefined;
+  /** `SEARCH_OPEN_PASSWORD`: the password of the user. */
+  @Field('text | undefined') @Secret() password: string | undefined;
+  /** `SEARCH_OPEN_TIMEOUT_MS`: how long a call may take; no limit when missing. */
+  @Field('integer | undefined') timeoutMs: number | undefined;
+}

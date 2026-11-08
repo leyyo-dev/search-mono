@@ -1,3 +1,4 @@
+import { logger } from '@leyyo/core';
 import {
   Client,
   Errors,
@@ -9,7 +10,7 @@ import {
 } from 'typesense';
 import {
   SearchAuthenticationError,
-  SearchEngine,
+  SearchBase,
   SearchQueryError,
   SearchQuotaError,
   SearchSetup,
@@ -22,24 +23,34 @@ import {
   type SearchPage,
   type SearchQuery,
   type SearchScalar,
-  type SearchSetupOptions,
+  type SearchSettings,
 } from '@leyyo/search';
+import { SearchTypesenseConfig, type SearchTypesenseOptions } from './config/typesense.config.ts';
 
-/** Options a Typesense setup collects, by setup method. */
-export interface TypesenseSearchSetupOptions extends SearchSetupOptions {
-  readonly typesense?: ConfigurationOptions;
-}
+/**
+ * The library's own options of `.native(...)`: the nearest node, the client's timeouts and retries,
+ * headers, HTTP agents, the log level. The nodes and the API key are the options'.
+ */
+export type SearchTypesenseNative = Omit<
+  ConfigurationOptions,
+  'apiKey' | 'nodes' | 'masterNode' | 'readReplicaNodes'
+>;
 
-/** The setup of `TypesenseSearchEngine`: `.search(...)`, `.typesense({ nodes, apiKey })`, `.attach()`. */
-export class TypesenseSearchSetup extends SearchSetup<
-  TypesenseSearchEngine,
-  TypesenseSearchSetupOptions
-> {
-  /** The options of Typesense's `Client`, passed through; required. */
-  typesense(options: ConfigurationOptions): this {
-    return this.set('typesense', options);
-  }
-}
+/**
+ * The setup of `SearchTypesense`: `.configure(...)`, `.native(...)` with the options of the
+ * client, `.attach()`.
+ */
+export class SearchTypesenseSetup extends SearchSetup<
+  SearchTypesense,
+  SearchTypesenseOptions,
+  SearchTypesenseOptions,
+  SearchTypesenseNative
+> {}
+
+const log = logger.named('leyyo.search.typesense');
+
+/** The keys of the client's options that the options of the engine set. */
+const OWN_KEYS = ['apiKey', 'nodes', 'masterNode', 'readReplicaNodes'] as const;
 
 /**
  * The field that keeps a copy of the id: Typesense cannot sort by its own `id`. A declared field
@@ -51,28 +62,46 @@ const ID_KEY = '_id';
 const MAX_PAGE = 250;
 
 /**
- * A Typesense engine: `TypesenseSearchEngine.create('docs').typesense({ nodes, apiKey }).attach()`.
- * An index is a Typesense collection: every declared field is in its schema as optional, with a
- * copy of the id in `_id` to sort by; undeclared fields are kept without being indexed. A query
- * needs every one of its words, the last one as a prefix; Typesense's typo tolerance stays on.
- * A search sorts by at most three keys, `id` among them.
+ * A Typesense engine: `SearchTypesense.create().configure(SEARCH_TYPESENSE_CONFIG).attach()` reads
+ * `SEARCH_TYPESENSE_*`, `.configure({ nodes, apiKey })` takes the options. An index is a Typesense
+ * collection: every declared field is in its schema as optional, with a copy of the id in `_id`
+ * to sort by; undeclared fields are kept without being indexed. A query needs every one of its
+ * words, the last one as a prefix; Typesense's typo tolerance stays on. A search sorts by at most
+ * three keys, `id` among them.
  */
-export class TypesenseSearchEngine extends SearchEngine<Client> {
-  private readonly _options: ConfigurationOptions;
+export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> {
+  private readonly _library: SearchTypesenseNative;
 
   /** The setup of a Typesense engine. */
-  static create(name?: string): TypesenseSearchSetup {
-    return new TypesenseSearchSetup(name, (o, n) => new TypesenseSearchEngine(n, o), ['typesense']);
+  static create(name?: string): SearchTypesenseSetup {
+    return new SearchTypesenseSetup(
+      name,
+      (settings, n, library) => new SearchTypesense(n, settings, library),
+      SearchTypesenseConfig,
+    );
   }
 
-  protected constructor(name: string | undefined, options: Readonly<TypesenseSearchSetupOptions>) {
-    super('typesense', name, options.search?.timeoutMs);
-    // attach() checks that .typesense(...) was called.
-    this._options = options.typesense ?? { apiKey: '', nodes: [] };
+  protected constructor(
+    name: string,
+    settings: SearchSettings<SearchTypesenseOptions, SearchTypesenseOptions>,
+    library: SearchTypesenseNative | undefined,
+  ) {
+    super('typesense', name, settings, library);
+    this._library = library ?? {};
   }
 
+  /** Creates the client; the nodes and the API key of the options win over `.native(...)`. */
   protected async open(): Promise<Client> {
-    const client = new Client(this._options);
+    const { nodes, apiKey } = this.resolved();
+    for (const key of OWN_KEYS) {
+      if ((this._library as Partial<ConfigurationOptions>)[key] !== undefined) {
+        log.warn(`${key} of .native(...) is overridden by the options`, { engine: this.name });
+      }
+    }
+    const library = Object.fromEntries(
+      Object.entries(this._library).filter(([k]) => !(OWN_KEYS as readonly string[]).includes(k)),
+    ) as SearchTypesenseNative;
+    const client = new Client({ ...library, nodes: nodes.map((url) => ({ url })), apiKey });
     // The list of collections needs the key, unlike the health check.
     await client.collections().retrieve({ exclude_fields: 'fields' });
     return client;

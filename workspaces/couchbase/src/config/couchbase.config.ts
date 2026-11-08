@@ -1,0 +1,40 @@
+import { Config, Field } from '@leyyo/core';
+import { DocumentCouchbaseConfig, type DocumentCouchbaseOptions } from '@leyyo/document-couchbase';
+import type { SearchOptions } from '@leyyo/search';
+
+/** The FQN of `SearchCouchbaseConfig`, its token in `.configure(...)`. */
+export const SEARCH_COUCHBASE_CONFIG = 'leyyo.search.couchbase.SearchCouchbaseConfig';
+
+/**
+ * The options of a Couchbase search engine: those of the store of `@leyyo/document-couchbase` it
+ * runs on (`url`, `username`, `password`, `bucket`, `scope`; the indexes live in that bucket and
+ * scope), and how long it waits for the Search service.
+ */
+export interface SearchCouchbaseOptions extends DocumentCouchbaseOptions, SearchOptions {
+  /**
+   * How long making or changing an index waits for its search index to answer, and a write for
+   * the search index to take it in; 60 s when missing.
+   */
+  readonly waitMs?: number | undefined;
+}
+
+/**
+ * The config of a Couchbase search engine, `SEARCH_COUCHBASE_*`, read only when an engine uses it
+ * (`.configure(SEARCH_COUCHBASE_CONFIG)`). It is `DocumentCouchbaseConfig` under its own prefix: a
+ * key that is not set falls back to `DOCUMENT_COUCHBASE_*`, except the password, which is a secret
+ * (`SEARCH_COUCHBASE_PASSWORD` is set on its own).
+ */
+@Config(SEARCH_COUCHBASE_CONFIG, {
+  prefix: 'SEARCH_COUCHBASE',
+  onDemand: true,
+  fallback: 'DOCUMENT_COUCHBASE',
+})
+export class SearchCouchbaseConfig
+  extends DocumentCouchbaseConfig
+  implements SearchCouchbaseOptions
+{
+  /** `SEARCH_COUCHBASE_WAIT_MS`: how long the engine waits for the Search service; 60 s when missing. */
+  @Field('integer | undefined') waitMs: number | undefined;
+  /** `SEARCH_COUCHBASE_TIMEOUT_MS`: how long a call may take; no limit when missing. */
+  @Field('integer | undefined') timeoutMs: number | undefined;
+}

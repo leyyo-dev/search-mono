@@ -1,3 +1,27 @@
+<!-- prettier-ignore-start -->
+<!-- banner:start -->
+```text
+                                              ░██
+                                              ░██
+ ░███████  ░███████ ░██████  ░██░████░███████ ░████████
+░██       ░██    ░██     ░██ ░███   ░██    ░██░██    ░██
+ ░███████ ░█████████░███████ ░██    ░██       ░██    ░██
+       ░██░██      ░██   ░██ ░██    ░██    ░██░██    ░██
+ ░███████  ░███████ ░█████░██░██     ░███████ ░██    ░██
+
+                                ░██
+                                ░██
+░████████  ░███████  ░███████░████████░████████░██░████░███████  ░███████
+░██    ░██░██    ░██░██         ░██  ░██    ░██░███   ░██    ░██░██
+░██    ░██░██    ░██ ░███████   ░██  ░██    ░██░██    ░█████████ ░███████
+░███   ░██░██    ░██       ░██  ░██  ░██   ░███░██    ░██              ░██
+░██░█████  ░███████  ░███████    ░████░█████░██░██     ░███████  ░███████
+░██                                         ░██
+░██                                   ░███████
+```
+<!-- banner:end -->
+<!-- prettier-ignore-end -->
+
 🟩 leyyo
 🟩 search
 🟩 full-text-search
@@ -11,23 +35,35 @@
 
 # @leyyo/search-postgres
 
-The PostgreSQL driver of `@leyyo/search`, with PostgreSQL's full-text search, over a database of
+The PostgreSQL driver of `@leyyo/search`, with PostgreSQL's full-text search, on a connection of
 `@leyyo/sql-postgres`. It installs no library: the statements run on the pg pool of that
-database.
+connection.
 
 ```ts
-import { PostgresDatabase } from '@leyyo/sql-postgres';
-import { PostgresSearchEngine } from '@leyyo/search-postgres';
+import { SEARCH_POSTGRES_CONFIG, SearchPostgres } from '@leyyo/search-postgres';
 
-PostgresDatabase.create('main').sql({ host, database, user, password }).attach();
-PostgresSearchEngine.create('catalog').database('main').postgres({ schema: 'search' }).attach();
+// SEARCH_POSTGRES_*, or SQL_POSTGRES_* (except the password)
+const catalog = SearchPostgres.create().configure(SEARCH_POSTGRES_CONFIG).attach();
+
+// or the options in code, and pg's own pool config
+SearchPostgres.create('catalog')
+  .configure({ host, database, user, password, schema: 'search' })
+  .native({ application_name: 'catalog' })
+  .attach();
 ```
 
-`.database(...)` takes the database by its name (`default` when left out), a DI token or the
-database itself; it is resolved and opened when the engine connects, and a missing one stops the
-start with a `DeveloperError`. `.postgres({ schema })` names the schema of the index tables
-(`public` by default); the schema must exist. The pool belongs to the SQL database: closing the
-search engine leaves it open.
+`SEARCH_POSTGRES_*` (`SearchPostgresConfig`) is the config of `@leyyo/sql-postgres` under its own
+prefix, with pg's own variables (`PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`) as aliases: a key
+that is not set falls back to `SQL_POSTGRES_*`, except the password, which is set on its own
+(`SEARCH_POSTGRES_PASSWORD`). An engine named other than `main` reads
+`SEARCH_POSTGRES_<NAME>_*`, without the fallback. Its own keys are `SEARCH_POSTGRES_SCHEMA`, the
+schema of the index tables (`public` when missing; the schema must exist), and
+`SEARCH_POSTGRES_TIMEOUT_MS`, how long a call may take.
+
+At bootstrap the engine shares an attached `SqlPostgres` with the same connection parameters and
+the same `.native(...)` (`schema` and `timeoutMs` don't count), or opens one of its own, which it
+closes with itself; a shared one stays its own host's. `database` gives that connection once the
+engine is open.
 
 ## Indexes
 
@@ -79,3 +115,39 @@ statement. Errors are mapped through `@leyyo/sql-postgres`: an unreachable serve
 `SearchUnavailableError`, refused credentials `SearchAuthenticationError`, a missing table or a bad
 statement `SearchQueryError`, and the SQLSTATE classes `53` (insufficient resources) and `54`
 (program limits, e.g. a text too long for a `tsvector`) `SearchQuotaError`.
+
+<!-- lists:start -->
+
+## Environment variables
+
+| Key                                    | Type                 | Default                                              | Secret | Aliases      |
+| -------------------------------------- | -------------------- | ---------------------------------------------------- | ------ | ------------ |
+| `SEARCH_POSTGRES_HOST`                 | text                 | (required), else `SQL_POSTGRES_HOST`                 |        | `PGHOST`     |
+| `SEARCH_POSTGRES_PORT`                 | integer \| undefined | (optional), else `SQL_POSTGRES_PORT`                 |        | `PGPORT`     |
+| `SEARCH_POSTGRES_DATABASE`             | text                 | (required), else `SQL_POSTGRES_DATABASE`             |        | `PGDATABASE` |
+| `SEARCH_POSTGRES_USER`                 | text                 | (required), else `SQL_POSTGRES_USER`                 |        | `PGUSER`     |
+| `SEARCH_POSTGRES_PASSWORD`             | text \| undefined    | (optional)                                           | secret |              |
+| `SEARCH_POSTGRES_POOL_MIN`             | integer \| undefined | (optional), else `SQL_POSTGRES_POOL_MIN`             |        |              |
+| `SEARCH_POSTGRES_POOL_MAX`             | integer \| undefined | (optional), else `SQL_POSTGRES_POOL_MAX`             |        |              |
+| `SEARCH_POSTGRES_POOL_IDLE_TIMEOUT_MS` | integer \| undefined | (optional), else `SQL_POSTGRES_POOL_IDLE_TIMEOUT_MS` |        |              |
+| `SEARCH_POSTGRES_CONNECT_TIMEOUT_MS`   | integer \| undefined | (optional), else `SQL_POSTGRES_CONNECT_TIMEOUT_MS`   |        |              |
+| `SEARCH_POSTGRES_STATEMENT_TIMEOUT_MS` | integer \| undefined | (optional), else `SQL_POSTGRES_STATEMENT_TIMEOUT_MS` |        |              |
+| `SEARCH_POSTGRES_SSL`                  | boolean \| undefined | (optional), else `SQL_POSTGRES_SSL`                  |        |              |
+| `SEARCH_POSTGRES_SCHEMA`               | text \| undefined    | (optional)                                           |        |              |
+| `SEARCH_POSTGRES_TIMEOUT_MS`           | integer \| undefined | (optional)                                           |        |              |
+
+Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
+
+## Errors
+
+The package defines no error classes.
+
+## Developer error codes
+
+The package defines no developer error codes.
+
+## Literals
+
+The package defines no literals.
+
+<!-- lists:end -->

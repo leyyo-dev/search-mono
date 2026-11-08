@@ -1,8 +1,8 @@
 import './guard.ts';
 
 export {
-  MongoSearchEngine,
-  MongoSearchSetup,
-  type MongoSearchOptions,
-  type MongoSearchSetupOptions,
-} from './mongo.ts';
+  SEARCH_MONGO_CONFIG,
+  SearchMongoConfig,
+  type SearchMongoOptions,
+} from './config/mongo.config.ts';
+export { SearchMongo, SearchMongoSetup, type SearchMongoNative } from './mongo.ts';

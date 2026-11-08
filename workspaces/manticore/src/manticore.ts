@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
   SearchAuthenticationError,
-  SearchEngine,
+  SearchBase,
   SearchQueryError,
   SearchQuotaError,
   SearchSetup,
@@ -14,7 +14,7 @@ import {
   type SearchPage,
   type SearchQuery,
   type SearchScalar,
-  type SearchSetupOptions,
+  type SearchSettings,
   type SearchValue,
 } from '@leyyo/search';
 import {
@@ -24,36 +24,30 @@ import {
   type ManticoreSearchApi,
   type ManticoreUtilsApi,
 } from './library.ts';
+import { SearchManticoreConfig, type SearchManticoreOptions } from './config/manticore.config.ts';
 
-/** The options of `.manticore(...)`. */
-export interface ManticoreOptions {
-  /** The address of the HTTP endpoint of the server: `http://manticore:9308`. */
-  readonly url: string;
-  /** The user of Basic auth, when the server takes one; with `password`. */
-  readonly username?: string;
-  /** The password of Basic auth. */
-  readonly password?: string;
-  /** The bearer token, when the server takes one; or `username` and `password`. */
-  readonly token?: string;
-  /** The timeout of every HTTP call, in milliseconds; 60 000 by default. */
-  readonly timeoutMs?: number;
+/**
+ * The library's own options of `.native(...)`: the timeout of every HTTP call in milliseconds (the
+ * `timeoutMs` of the options when missing, 60 000 without either) and headers of every call. The
+ * address and the credentials are the options'.
+ */
+export interface SearchManticoreNative {
+  /** The timeout of every HTTP call, in milliseconds. */
+  readonly timeout?: number | undefined;
+  /** Headers of every call. */
+  readonly defaultHeaders?: Readonly<Record<string, string>> | undefined;
 }
 
-/** Options a Manticore setup collects, by setup method. */
-export interface ManticoreSearchSetupOptions extends SearchSetupOptions {
-  readonly manticore?: ManticoreOptions;
-}
-
-/** The setup of `ManticoreSearchEngine`: `.search(...)`, `.manticore({ url })`, `.attach()`. */
-export class ManticoreSearchSetup extends SearchSetup<
-  ManticoreSearchEngine,
-  ManticoreSearchSetupOptions
-> {
-  /** Where the server is and how to reach it; required. */
-  manticore(options: ManticoreOptions): this {
-    return this.set('manticore', options);
-  }
-}
+/**
+ * The setup of `SearchManticore`: `.configure(...)`, `.native(...)` with the options of the HTTP
+ * client, `.attach()`.
+ */
+export class SearchManticoreSetup extends SearchSetup<
+  SearchManticore,
+  SearchManticoreOptions,
+  SearchManticoreOptions,
+  SearchManticoreNative
+> {}
 
 /** The clients of `manticoresearch` on one server: the native client of the engine. */
 export interface ManticoreClient {
@@ -93,33 +87,47 @@ const QUOTA = /maxed out|too many requests|queue is full/i;
 const ID_MASK = (1n << 63n) - 1n;
 
 /**
- * A Manticore Search engine: `ManticoreSearchEngine.create('docs').manticore({ url }).attach()`.
- * Talks SQL over the HTTP endpoint (`/sql`) of `manticoresearch`. An index is a real-time table:
- * the `text` fields are its full-text fields (indexed, prefixes from one letter), the document as
- * written is kept in a string attribute and given back from there, and the other declared fields
- * are kept in a JSON attribute that the filters and sorts read (keywords as the hex of their
- * UTF-8, so they compare exactly). Manticore's numeric id is a hash of the id. Writes are
- * `REPLACE` statements, searchable when they return.
+ * A Manticore Search engine: `SearchManticore.create().configure(SEARCH_MANTICORE_CONFIG).attach()`
+ * reads `SEARCH_MANTICORE_*`, `.configure({ url })` takes the options. Talks SQL over the HTTP
+ * endpoint (`/sql`) of `manticoresearch`. An index is a real-time table: the `text` fields are its
+ * full-text fields (indexed, prefixes from one letter), the document as written is kept in a
+ * string attribute and given back from there, and the other declared fields are kept in a JSON
+ * attribute that the filters and sorts read (keywords as the hex of their UTF-8, so they compare
+ * exactly). Manticore's numeric id is a hash of the id. Writes are `REPLACE` statements,
+ * searchable when they return.
  */
-export class ManticoreSearchEngine extends SearchEngine<ManticoreClient> {
-  private readonly _options: ManticoreOptions;
+export class SearchManticore extends SearchBase<ManticoreClient, SearchManticoreOptions> {
+  private readonly _library: SearchManticoreNative;
 
   /** The setup of a Manticore engine. */
-  static create(name?: string): ManticoreSearchSetup {
-    return new ManticoreSearchSetup(name, (o, n) => new ManticoreSearchEngine(n, o), ['manticore']);
+  static create(name?: string): SearchManticoreSetup {
+    return new SearchManticoreSetup(
+      name,
+      (settings, n, library) => new SearchManticore(n, settings, library),
+      SearchManticoreConfig,
+    );
   }
 
-  protected constructor(name: string | undefined, options: Readonly<ManticoreSearchSetupOptions>) {
-    super('manticore', name, options.search?.timeoutMs);
-    // attach() checks that .manticore(...) was called.
-    this._options = options.manticore ?? { url: '' };
+  protected constructor(
+    name: string,
+    settings: SearchSettings<SearchManticoreOptions, SearchManticoreOptions>,
+    library: SearchManticoreNative | undefined,
+  ) {
+    super('manticore', name, settings, library);
+    this._library = library ?? {};
   }
 
+  /** Creates the clients of the endpoints and checks that the server answers. */
   protected async open(): Promise<ManticoreClient> {
-    const { url, username, password, token, timeoutMs } = this._options;
+    const { url, username, password, token, timeoutMs } = this.resolved();
+    const { timeout, defaultHeaders } = this._library;
     const client = new manticoresearch.ApiClient(url);
-    if (timeoutMs !== undefined) {
-      client.timeout = timeoutMs;
+    const httpTimeoutMs = timeout ?? timeoutMs;
+    if (httpTimeoutMs !== undefined) {
+      client.timeout = httpTimeoutMs;
+    }
+    if (defaultHeaders !== undefined) {
+      client.defaultHeaders = { ...client.defaultHeaders, ...defaultHeaders };
     }
     if (username !== undefined) {
       client.authentications.basicAuth.username = username;
