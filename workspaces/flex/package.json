@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/search-flex",
-  "version": "4.1.7",
+  "version": "4.1.8",
   "description": "The FlexSearch driver of the Leyyo search base, in process, on flexsearch",
   "keywords": [
     "leyyo",
