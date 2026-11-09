@@ -164,7 +164,6 @@ The codes of the `DeveloperError`s the package throws: a mistake in the code or 
 | `leyyo.search.invalid-request`  | Invalid search: ${reason}                                                   |
 | `leyyo.search.invalid-spec`     | Invalid index spec: ${reason}                                               |
 | `leyyo.search.missing-options`  | A search setup needs .configure(...) before .attach()                       |
-| `leyyo.search.not-attached`     | A search setup was created but never attached                               |
 | `leyyo.search.not-found`        | No search engine of this name                                               |
 | `leyyo.search.not-open`         | The native client exists once the connection is open                        |
 | `leyyo.search.repeated-option`  | .${method}() can be called once on a search setup                           |

@@ -318,6 +318,8 @@ export abstract class SearchBase<
     if (!NAME.test(given)) {
       throw new DeveloperError('leyyo.search.invalid-name', 'A search engine name is kebab-case', {
         name: given,
+        hint: 'An engine name is a lookup key, a config prefix part (SEARCH_MEILI_<NAME>_*) and a metric label; kebab-case keeps it one form everywhere.',
+        fix: `Give the setup a kebab-case name: ${this.constructor.name}.named('product-catalog').configure(...), or ${this.constructor.name}.configure(...) for main.`,
       });
     }
     this.tech = tech;
@@ -384,7 +386,12 @@ export abstract class SearchBase<
       throw new DeveloperError(
         'leyyo.search.ambiguous-share',
         'Several connections have the parameters of this search engine',
-        { engine: this.name, connections: matches.map((r) => r.name) },
+        {
+          engine: this.name,
+          connections: matches.map((r) => r.name),
+          hint: 'The engine shares the attached connection with the same parameters; with several of them it cannot tell which one to share.',
+          fix: `Keep one connection with these parameters (the others are the same connection twice), or make the "${this.name}" engine's parameters differ from all but one, e.g. another database or bucket.`,
+        },
       );
     }
     const shared = matches[0];
@@ -407,7 +414,11 @@ export abstract class SearchBase<
       throw new DeveloperError(
         'leyyo.search.not-open',
         'The native client exists once the connection is open',
-        { engine: this.name },
+        {
+          engine: this.name,
+          hint: 'The client of the library is created when the engine opens at bootstrap; before that there is none.',
+          fix: `Read .native of the "${this.name}" engine after bootstrap (in a method that runs after start, not in a constructor or a field initializer), or check .isConnected first.`,
+        },
       );
     }
     return this._native;
@@ -545,6 +556,8 @@ export abstract class SearchBase<
       const document = this._storedOf(shape, d);
       if (ids.has(document.id)) {
         throw new DeveloperError('leyyo.search.invalid-document', 'A document id is given twice', {
+          hint: 'One upsert writes each document once; two documents with the same id would leave it unclear which one is kept.',
+          fix: 'Give each id once in the documents of one upsert(...) call; merge the duplicates first, or upsert them in separate calls.',
           engine: this.name,
           index,
           id: document.id,
@@ -726,7 +739,12 @@ export abstract class SearchBase<
       throw new DeveloperError(
         'leyyo.search.invalid-index',
         'An index name is snake_case, 3 to 63 characters',
-        { engine: this.name, index },
+        {
+          engine: this.name,
+          index,
+          hint: 'Index names become names of indexes, collections or tables in every engine; snake_case of 3 to 63 characters fits them all.',
+          fix: "Name the index in lowercase snake_case, starting with a letter: ensureIndex('products', spec), ensureIndex('order_lines', spec).",
+        },
       );
     }
   }
@@ -742,7 +760,12 @@ export abstract class SearchBase<
       throw new DeveloperError(
         'leyyo.search.unknown-index',
         'The index is not declared in this process; call ensureIndex or define first',
-        { engine: this.name, index },
+        {
+          engine: this.name,
+          index,
+          hint: 'The base checks every document, condition and sort against the fields of the index, so it must know them before the index is used.',
+          fix: `Declare the index once at start, before using it: await engine.ensureIndex('${index}', { fields: { ... } }) to make it, or engine.define('${index}', { fields: { ... } }) when another process makes it.`,
+        },
       );
     }
     return shape;
@@ -754,6 +777,8 @@ export abstract class SearchBase<
       new DeveloperError('leyyo.search.invalid-spec', `Invalid index spec: ${reason}`, {
         engine: this.name,
         index,
+        hint: 'Every engine maps the fields of a spec to its own types; only known types and names fit all of them, and id is the key field of every index.',
+        fix: "Name fields with a letter followed by letters, digits or _ (never id) and give each a type of text, keyword, number, boolean or date; arrays only of keyword, number or date: { fields: { name: 'text', tags: { type: 'keyword', isArray: true } } }.",
       });
     const fields: Record<string, SearchField> = {};
     for (const [name, given] of Object.entries(spec.fields)) {
@@ -785,6 +810,8 @@ export abstract class SearchBase<
       new DeveloperError('leyyo.search.invalid-document', `Invalid document: ${reason}`, {
         engine: this.name,
         id: document.id,
+        hint: 'A document is checked against the fields of its index, so every engine stores the same values the same way.',
+        fix: 'Give each document an id of 1 to 200 letters, digits, - or _ and values of the declared field types (dates as ISO 8601 texts); undeclared fields hold only texts, numbers, booleans or arrays of them.',
       });
     if (typeof document.id !== 'string' || !ID.test(document.id)) {
       throw invalid('the id is 1 to 200 letters, digits, - or _');
@@ -841,7 +868,13 @@ export abstract class SearchBase<
       throw new DeveloperError(
         'leyyo.search.invalid-id',
         'An id is 1 to 200 letters, digits, - or _',
-        { engine: this.name, index, id: wrong },
+        {
+          engine: this.name,
+          index,
+          id: wrong,
+          hint: 'Document ids are keys in every engine; this form is the one all of them accept.',
+          fix: "Pass ids as texts of 1 to 200 letters, digits, - or _, as they were given to upsert: engine.get('products', ['p-1', 'p-2']).",
+        },
       );
     }
   }
@@ -852,6 +885,8 @@ export abstract class SearchBase<
       new DeveloperError('leyyo.search.invalid-request', `Invalid search: ${reason}`, {
         engine: this.name,
         index,
+        hint: 'A search is checked against the fields of the index and the limits of the leyyo list filters before any engine sees it.',
+        fix: "Use declared fields with an operator of their type and the right number of values, sort only by keyword, number, date fields or id, limit 1 to 250 and offset + limit at most 1000: search('products', { query, where: [{ name: 'price', op: 'between', values: [10, 50] }], orderBy: [{ name: 'createdAt', direction: 'desc' }], limit: 20, offset: 0 }).",
       });
     const query = request.query ?? '';
     if (typeof query !== 'string') {

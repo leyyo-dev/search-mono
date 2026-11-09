@@ -119,14 +119,22 @@ export class SearchAzure extends SearchBase<
       throw new DeveloperError(
         'leyyo.search.azure.missing-credential',
         'An Azure AI Search engine needs apiKey or credential',
-        { engine: this.name },
+        {
+          engine: this.name,
+          hint: 'Azure AI Search accepts every call only with an admin key or a token credential; the engine has neither.',
+          fix: `Give the "${this.name}" engine one of the two: SEARCH_AZURE_API_KEY in the config (or .configure({ endpoint, apiKey })), or .configure({ endpoint, credential: new DefaultAzureCredential() }) in code.`,
+        },
       );
     }
     if (apiKey !== undefined && credential !== undefined) {
       throw new DeveloperError(
         'leyyo.search.azure.repeated-credential',
         'An Azure AI Search engine takes apiKey or credential, not both',
-        { engine: this.name },
+        {
+          engine: this.name,
+          hint: 'The client authenticates one way; with both it would be unclear which one the calls use.',
+          fix: `Keep one on the "${this.name}" engine: remove apiKey (and SEARCH_AZURE_API_KEY) to use the credential, or remove credential from .configure(...) to use the key.`,
+        },
       );
     }
     const client = new SearchIndexClient(

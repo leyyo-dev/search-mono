@@ -64,13 +64,21 @@ export class SearchPoolImpl implements SearchPool {
     if (found === undefined) {
       throw new DeveloperError('leyyo.search.not-found', 'No search engine of this name', {
         name: given,
+        hint: 'Only the engines of setups made in the application are in the pool, under the name given to the setup (main without one).',
+        fix: `Create the engine's setup with this name, e.g. SearchMeili.named('${given}').configure(SEARCH_MEILI_CONFIG), or ask for a name that was given.`,
       });
     }
     if (cls !== undefined && !Object.prototype.isPrototypeOf.call(cls.prototype, found)) {
       throw new DeveloperError(
         'leyyo.search.wrong-class',
         'The search engine of this name is of another class',
-        { name: given, expected: cls.name, actual: found.constructor.name },
+        {
+          name: given,
+          expected: cls.name,
+          actual: found.constructor.name,
+          hint: 'A name belongs to one engine; asking for it with a class checks that the engine is of that class.',
+          fix: `Ask with the engine's own class, searches.get(${found.constructor.name}, '${given}'), or with SearchBase; or use the name of the ${cls.name} engine.`,
+        },
       );
     }
     return found;
@@ -114,7 +122,11 @@ export class SearchPoolImpl implements SearchPool {
       throw new DeveloperError(
         'leyyo.search.duplicate-name',
         'A search engine of this name is already attached',
-        { name: engine.name },
+        {
+          name: engine.name,
+          hint: 'Engines are looked up and injected by name, so every name is attached once.',
+          fix: `Give the other setup another name: ${engine.constructor.name}.named('other-name').configure(...); a setup without a name is main.`,
+        },
       );
     }
     this._engines.set(engine.name, engine);

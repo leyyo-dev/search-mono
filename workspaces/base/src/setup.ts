@@ -42,8 +42,8 @@ export interface SearchSetupLeyyo<D extends SearchBase> {
 
 /**
  * The setup of a search engine: `.configure(...)` (required), `.native(...)` (optional),
- * `.hook(...)` (optional), `.attach()`. Each method but `.hook(...)` is called at most once; a setup is attached once, and one never attached stops the
- * start. `L` is the type of the library's own options.
+ * `.hook(...)` (optional), `.attach()`. Each method but `.hook(...)` is called at most once; a setup is attached once; one left without `.attach()` is
+ * attached at the start. `L` is the type of the library's own options.
  */
 export class SearchSetup<D extends SearchBase, O extends object, C extends object = O, L = never> {
   private readonly _name: string;
@@ -160,7 +160,12 @@ export class SearchSetup<D extends SearchBase, O extends object, C extends objec
       throw new DeveloperError(
         'leyyo.search.missing-options',
         'A search setup needs .configure(...) before .attach()',
-        { name: this._name, method: 'configure' },
+        {
+          name: this._name,
+          method: 'configure',
+          hint: 'An engine is built from its settings: the options themselves or the config section read at bootstrap.',
+          fix: `Configure the "${this._name}" setup before it is attached: .configure({ url, apiKey }) or .configure(SEARCH_MEILI_CONFIG) (the FQN of the driver's config).\nOr start with the static form: SearchMeili.named('${this._name}').configure(...).`,
+        },
       );
     }
     this._isUsed = true;
@@ -178,7 +183,11 @@ export class SearchSetup<D extends SearchBase, O extends object, C extends objec
       throw new DeveloperError(
         'leyyo.search.repeated-option',
         `.${method}() can be called once on a search setup`,
-        { method },
+        {
+          method,
+          hint: 'Each setup method sets one group of options; a second call would silently replace the first.',
+          fix: `Pass everything in one .${method}(...) call on the "${this._name}" setup; for a second engine create another setup with another name.`,
+        },
       );
     }
   }
@@ -188,6 +197,10 @@ export class SearchSetup<D extends SearchBase, O extends object, C extends objec
       throw new DeveloperError(
         'leyyo.search.attached',
         'This search setup is already attached; create a new one',
+        {
+          hint: 'A setup builds its engine once, at .attach() or at bootstrap; changing it afterwards would not reach the engine.',
+          fix: `Call .configure(...), .native(...) and .hook(...) before .attach() on the "${this._name}" setup; for another engine create a new setup, e.g. SearchMeili.named('other-name').configure(...).`,
+        },
       );
     }
   }
