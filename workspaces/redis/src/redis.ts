@@ -5,7 +5,6 @@ import {
   redisSingleServer,
   type CacheRedisSetup,
   type RedisClient,
-  type SingleServerUser,
 } from '@leyyo/cache-redis';
 import {
   SearchAuthenticationError,
@@ -120,11 +119,12 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
    */
   protected async open(): Promise<RedisSearchClient> {
     const { url, prefix } = this.resolved();
-    const setup = CacheRedis.create(this.name).configure({ url, prefix });
+    const user = { area: 'search', name: this.name };
+    // Its own connection asks the server what it is before it opens (`@leyyo/cache-redis`).
+    const setup = CacheRedis.create(this.name).configure({ url, prefix }).singleServer(user);
     const own = (this._library === undefined ? setup : setup.native(this._library)).$leyyo.build();
     const attached = cache.list().filter((c): c is CacheRedis => c instanceof CacheRedis);
     const shared = this.shareOf(own, attached, 'cache');
-    const user = { area: 'search', name: this.name };
     if (shared !== undefined) {
       // What the setup says comes first, before anything connects.
       redisSingleServer.assertShareable(shared, user);
@@ -135,7 +135,6 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
       // above), so its client is a single one.
       await redisSingleServer.verify(shared.native as RedisClient, user);
     } else {
-      await this._probe(url, prefix, user);
       try {
         await own.connect();
         await own.native.ping();
@@ -148,34 +147,6 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
     this._isOwned = shared === undefined;
     // Both checks above guarantee a single server, so the client is a single one.
     return this._connection.native as RedisClient;
-  }
-
-  /**
-   * Asks the server of its own connection what it is, before that connection opens. node-redis
-   * opens a connection with `HELLO` (RESP3) and `CLIENT SETINFO`; a proxy such as Twemproxy closes
-   * the socket on them, and node-redis reconnects forever, so the start would hang instead of
-   * failing. The probe is set up as `.proxy()` (RESP2, no client info) and does not reconnect, so
-   * it talks to a single server, a cluster node and a proxy alike, once.
-   * @throws {DeveloperError} `leyyo.cache.redis.not-single-server` for a cluster node or a proxy.
-   */
-  private async _probe(
-    url: string,
-    prefix: string | undefined,
-    user: SingleServerUser,
-  ): Promise<void> {
-    const library = this._library;
-    const probe = CacheRedis.create(this.name)
-      .configure({ url, prefix })
-      .native({ ...library, socket: { ...library?.socket, reconnectStrategy: false } })
-      .proxy()
-      .$leyyo.build();
-    try {
-      await probe.connect();
-      // A probe set up as .proxy() is a single client.
-      await redisSingleServer.verify(probe.native as RedisClient, user);
-    } finally {
-      await probe.close();
-    }
   }
 
   protected async shut(): Promise<void> {
