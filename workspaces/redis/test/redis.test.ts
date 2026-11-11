@@ -163,7 +163,8 @@ describe('[3.1] Redis', { timeout: 60_000 }, () => {
     await expect(shared.connect()).rejects.toMatchObject({ code: 'leyyo.cache.not-open' });
     expect(opened).toHaveBeenCalledOnce();
     expect(root.isConnected).toBe(false);
-    // Another prefix of the cache, or other options of node-redis: a connection of its own.
+    // Another prefix of the cache, or other options of node-redis: a connection of its own, whose
+    // server its probe asks first (the stub stops it there).
     const own = vi.spyOn(CacheRedis.prototype, 'connect').mockResolvedValue();
     const other = SearchRedis.create('other').configure({ url: NOWHERE, prefix: 'other' }).attach();
     await expect(other.connect()).rejects.toMatchObject({ code: 'leyyo.cache.not-open' });
@@ -175,7 +176,7 @@ describe('[3.1] Redis', { timeout: 60_000 }, () => {
     expect(own).toHaveBeenCalledTimes(2);
     const connections = own.mock.contexts as CacheRedis[];
     expect(connections).not.toContain(root);
-    expect(connections[1]?.$leyyo.library).toEqual({ name: 'search' });
+    expect(connections[1]?.$leyyo.library).toMatchObject({ name: 'search' });
     expect(opened).toHaveBeenCalledOnce();
   });
 

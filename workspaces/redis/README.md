@@ -61,6 +61,15 @@ At bootstrap the engine shares an attached `CacheRedis` with the same `url`, `pr
 with itself; a shared one stays its own host's. `connection` gives that connection once the engine
 is open.
 
+The engine runs on one Redis server (or Sentinel) only: the Query Engine does not span the shards
+of a Redis Cluster, and a proxy such as Twemproxy does not pass its commands. A cluster or a proxy
+is the developer error `leyyo.cache.redis.not-single-server` (of `@leyyo/cache-redis`,
+`redisSingleServer`) at the start, also for an optional engine: a shared cache connection set up
+with `.cluster()` or `.proxy()` before anything connects, and then whatever the server answers
+(`PING`, `INFO cluster`), so a URL given without `.cluster()` hides nothing. Its own connection is
+asked by a short probe first, set up as `.proxy()` without reconnecting, since a proxy closes the
+socket on the `HELLO` that node-redis opens with.
+
 Redis keeps data in memory: use a Redis kept for search, with persistence, never the cache one.
 
 ## Mapping
