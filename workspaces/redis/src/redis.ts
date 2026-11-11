@@ -111,7 +111,10 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
     const { url, prefix } = this.resolved();
     const setup = CacheRedis.create(this.name).configure({ url, prefix });
     const own = (this._library === undefined ? setup : setup.native(this._library)).$leyyo.build();
-    const attached = cache.list().filter((c): c is CacheRedis => c instanceof CacheRedis);
+    // A Redis Cluster connection is never shared: the Query Engine runs on one server here.
+    const attached = cache
+      .list()
+      .filter((c): c is CacheRedis => c instanceof CacheRedis && c.topology !== 'cluster');
     const shared = this.shareOf(own, attached, 'cache');
     const connection = shared ?? own;
     try {
@@ -127,7 +130,8 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
     }
     this._connection = connection;
     this._isOwned = shared === undefined;
-    return connection.native;
+    // Neither its own connection nor a shared one is a cluster, so the client is a single one.
+    return connection.native as RedisClient;
   }
 
   protected async shut(): Promise<void> {

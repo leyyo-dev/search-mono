@@ -1,4 +1,4 @@
-import { builtin, registry } from '@leyyo/core';
+import { builtin, connections, registry } from '@leyyo/core';
 import type { SearchBase } from './base.ts';
 import { searches, type SearchBaseClass } from './pool.ts';
 
@@ -15,7 +15,12 @@ const injectSearchDef = builtin('leyyo.search.InjectSearch', () =>
     category: 'di',
     tags: ['search'],
     replace: ({ cls, name }) => ({
-      get: (): SearchBase => (cls === undefined ? searches.get(name) : searches.get(cls, name)),
+      get(this: object): SearchBase {
+        const engine = cls === undefined ? searches.get(name) : searches.get(cls, name);
+        // The class that injects it uses it (`usedBy` of /infra/ready).
+        connections.find('search', engine.name)?.use(this.constructor.name);
+        return engine;
+      },
     }),
   }),
 );

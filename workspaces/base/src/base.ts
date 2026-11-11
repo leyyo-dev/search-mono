@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import {
   BaseError,
+  connections,
   DeveloperError,
   logger,
   sourceHookTool,
@@ -699,6 +700,12 @@ export abstract class SearchBase<
    * @throws {SearchUnavailableError} when the connection is not open or the call timed out.
    */
   private async _call<T>(op: string, call: (native: N) => Promise<T>): Promise<T> {
+    // The state of an optional connection: down, its operations fail at once (not the ping, which
+    // tells whether it is back).
+    const connection = connections.find('search', this.name);
+    if (op !== 'ping') {
+      connection?.assertUp();
+    }
     const native = this._native;
     if (native === undefined) {
       throw new SearchUnavailableError({ engine: this.name, op });
@@ -707,10 +714,13 @@ export abstract class SearchBase<
     try {
       const value = await this._withTimeout(op, () => call(native));
       searchMetrics.measured(this.name, op, 'ok', (performance.now() - startedAt) / 1000);
+      connection?.report();
       return value;
     } catch (e) {
       searchMetrics.measured(this.name, op, 'error', (performance.now() - startedAt) / 1000);
-      throw this.mapError(e, op);
+      const error = this.mapError(e, op);
+      connection?.report(error);
+      throw error;
     }
   }
 

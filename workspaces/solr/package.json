@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/search-solr",
-  "version": "4.1.9",
+  "version": "4.1.10",
   "description": "The Apache Solr driver of the Leyyo search base, on HttpClient of @leyyo/http",
   "keywords": [
     "leyyo",
@@ -55,16 +55,16 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^4.1.127",
+    "@leyyo/core": "^4.1.188",
     "@leyyo/search": "^4.1.0",
-    "@leyyo/common-http": "^4.1.127",
-    "@leyyo/http": "^4.1.21"
+    "@leyyo/common-http": "^4.1.188",
+    "@leyyo/http": "^4.1.25"
   },
   "devDependencies": {
-    "@leyyo/core": "^4.1.127",
+    "@leyyo/core": "^4.1.188",
     "@leyyo/search": "*",
-    "@leyyo/common-http": "^4.1.127",
-    "@leyyo/http": "^4.1.21",
-    "@leyyo/http-axios": "^4.1.21"
+    "@leyyo/common-http": "^4.1.188",
+    "@leyyo/http": "^4.1.25",
+    "@leyyo/http-axios": "^4.1.25"
   }
 }
