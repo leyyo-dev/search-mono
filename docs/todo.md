@@ -7,4 +7,3 @@
 - [9][low] Add **languages**: an analyzer, stop words and stemming per index or field.
 - [10][low] Add **synonyms, ranking rules, typo settings** through a common shape; through
   `native` until then.
-- [11][low] Support **nested fields** (`address.city`).

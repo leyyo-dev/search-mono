@@ -243,7 +243,7 @@ export class SearchManticore extends SearchBase<ManticoreClient, SearchManticore
         this._text(this._hex(document.id)),
         this._text(JSON.stringify(document)),
         this._text(JSON.stringify(this._valuesOf(document, shape))),
-        ...texts.map((t) => this._text(this._fullTextOf(document[t]))),
+        ...texts.map((t) => this._text(this._fullTextOf(document[t] as SearchValue | undefined))),
       ].join(', ')})`;
       if (rows.length >= BATCH || (rows.length > 0 && size + row.length > BATCH_CHARS)) {
         await flush();
@@ -464,7 +464,7 @@ export class SearchManticore extends SearchBase<ManticoreClient, SearchManticore
           ? value
           : Array.isArray(value)
             ? (value as readonly string[]).map((v) => this._hex(v))
-            : this._hex(String(value));
+            : this._hex(value as string);
     }
     return values;
   }

@@ -30,16 +30,24 @@ export type SearchScalar = string | number | boolean;
 /** The value of a field: a single value, or an array of texts or numbers. */
 export type SearchValue = SearchScalar | readonly string[] | readonly number[];
 
+/** A nested object of a document: its fields, which may nest again. */
+export interface SearchObject {
+  /** The fields. */
+  readonly [field: string]: SearchValue | SearchObject | null | undefined;
+}
+
 /**
- * A document of an index: its id and its fields, flat. A field of the value `null` or `undefined`
- * is left out. Fields the index does not declare are kept and given back, never searched,
- * filtered or sorted.
+ * A document of an index: its id and its fields. A field of the value `null` or `undefined` is
+ * left out. A field may hold an object (`address: { city: 'Izmir' }`, 4 levels at most, never an
+ * array of objects); its fields are declared and named with dots (`address.city`). Fields the
+ * index does not declare are kept and given back, never searched, filtered or sorted. Drivers
+ * receive documents flat, a nested name joined with `__` (`address__city`).
  */
 export interface SearchDocument {
   /** The id, unique in the index: 1 to 200 letters, digits, `-` or `_`. */
   readonly id: string;
   /** The fields. */
-  readonly [field: string]: SearchValue | null | undefined;
+  readonly [field: string]: SearchValue | SearchObject | null | undefined;
 }
 
 /** A field of an index: its type, and whether it holds an array. */
@@ -50,7 +58,10 @@ export interface SearchFieldSpec {
   readonly isArray?: boolean;
 }
 
-/** How an index is made: its fields, by name. `id` is always there and never declared. */
+/**
+ * How an index is made: its fields, by name. `id` is always there and never declared. A field of
+ * a nested object is named with dots: `'address.city': 'keyword'`.
+ */
 export interface SearchIndexSpec {
   /** The fields, as a type (`title: 'text'`) or a spec (`tags: { type: 'keyword', isArray: true }`). */
   readonly fields: Readonly<Record<string, SearchFieldType | SearchFieldSpec>>;
@@ -64,7 +75,10 @@ export interface SearchField {
   readonly isArray: boolean;
 }
 
-/** An index spec as drivers receive it: every field as a spec, `id` not among them. */
+/**
+ * An index spec as drivers receive it: every field as a spec, `id` not among them, a nested name
+ * joined with `__` (`address__city`).
+ */
 export interface SearchIndexShape {
   /** The declared fields, by name. */
   readonly fields: Readonly<Record<string, SearchField>>;
@@ -365,6 +379,10 @@ const NO_VALUE: readonly SearchFilterOp[] = ['null', 'not-null'];
 const MAX_DEPTH = 5;
 /** How many fields a search counts facets of. */
 const MAX_FACETS = 10;
+/** How deep fields nest: `a.b.c.d`. */
+const MAX_NESTING = 4;
+/** Joins the parts of a nested name as drivers see it. */
+const JOIN = '__';
 const ARRAY_TYPES: readonly SearchFieldType[] = ['text', 'keyword', 'number'];
 const SORT_TYPES: readonly SearchFieldType[] = ['keyword', 'number', 'date'];
 const ID_FIELD: SearchField = { type: 'keyword', isArray: false };
@@ -787,18 +805,32 @@ export abstract class SearchBase<
     const shape = this._knownShape(index);
     const query = this._queryOf(index, shape, request);
     const page = await this._call('search', (n) => this.searchDocuments(n, index, query));
-    const items = page.items.slice(0, query.limit).map((d) => this._givenOf(shape, d));
+    const flat = page.items.slice(0, query.limit);
     const highlight = request.highlight;
     return {
-      items,
+      items: flat.map((d) => this._givenOf(shape, d)),
       ...(highlight === undefined || query.query === ''
         ? {}
-        : { highlights: searchHighlighter.mark(items, shape, query.query, highlight) }),
+        : {
+            highlights: this._namedHighlights(
+              searchHighlighter.mark(flat, shape, query.query, highlight),
+            ),
+          }),
       total: page.total,
       ...(query.facets.length === 0
         ? {}
         : { facets: this._trimmedFacets(query.facets, page.facets) }),
     };
+  }
+
+  /** Highlights with the names of the fields as callers see them. */
+  private _namedHighlights(highlights: SearchHighlights): SearchHighlights {
+    return Object.fromEntries(
+      Object.entries(highlights).map(([id, fields]) => [
+        id,
+        Object.fromEntries(Object.entries(fields).map(([k, v]) => [this._fieldNameOf(k), v])),
+      ]),
+    );
   }
 
   /**
@@ -808,7 +840,7 @@ export abstract class SearchBase<
   private _trimmedFacets(fields: readonly string[], found: SearchFacets | undefined): SearchFacets {
     return Object.fromEntries(
       fields.map((f) => [
-        f,
+        this._fieldNameOf(f),
         Object.fromEntries(
           Object.entries(found?.[f] ?? {})
             .filter(([, n]) => n > 0)
@@ -819,11 +851,6 @@ export abstract class SearchBase<
     );
   }
 
-  /**
-   * Turns an error of the library into an error class of the package, the original as its cause.
-   * An error of the package and an error of the platform that the driver does not map (a
-   * `DeveloperError`) come back as they are.
-   */
   /**
    * The filter operators this engine runs; a search with another is a `DeveloperError`
    * (`leyyo.search.unsupported-filter`). Every operator by default; a driver whose engine lacks
@@ -1022,8 +1049,15 @@ export abstract class SearchBase<
       });
     const fields: Record<string, SearchField> = {};
     for (const [name, given] of Object.entries(spec.fields)) {
-      if (!FIELD.test(name) || name === 'id') {
-        throw invalid(`the field name ${name} is not a letter followed by letters, digits or _`);
+      const parts = name.split('.');
+      if (
+        parts[0] === 'id' ||
+        parts.length > MAX_NESTING ||
+        parts.some((p) => !FIELD.test(p) || p.includes(JOIN))
+      ) {
+        throw invalid(
+          `the field name ${name} is not a letter followed by letters, digits or single _, in at most ${String(MAX_NESTING)} parts joined with dots`,
+        );
       }
       const field: SearchField =
         typeof given === 'string'
@@ -1035,7 +1069,12 @@ export abstract class SearchBase<
       if (field.isArray && !ARRAY_TYPES.includes(field.type)) {
         throw invalid(`a ${field.type} field cannot be an array (${name})`);
       }
-      fields[name] = field;
+      fields[parts.join(JOIN)] = field;
+    }
+    const names = Object.keys(spec.fields);
+    const parent = names.find((n) => names.some((m) => m.startsWith(`${n}.`)));
+    if (parent !== undefined) {
+      throw invalid(`${parent} is a field and holds declared fields too`);
     }
     return { fields };
   }
@@ -1057,15 +1096,19 @@ export abstract class SearchBase<
       throw invalid('the id is 1 to 200 letters, digits, - or _');
     }
     const stored: Record<string, SearchValue> = { id: document.id };
-    for (const [name, value] of Object.entries(document)) {
-      if (name === 'id' || value === null || value === undefined) {
-        continue;
-      }
-      if (!FIELD.test(name)) {
-        throw invalid(`the field name ${name} is not a letter followed by letters, digits or _`);
-      }
+    for (const [name, value] of this._flatOf(document, '', 1, invalid)) {
       const field = shape.fields[name];
       if (field === undefined) {
+        const parts = name.split(JOIN);
+        const parent = parts.findIndex(
+          (_, i) => i > 0 && shape.fields[parts.slice(0, i).join(JOIN)] !== undefined,
+        );
+        if (parent > 0) {
+          throw invalid(`${parts.slice(0, parent).join('.')} is a declared value, not an object`);
+        }
+        if (Object.keys(shape.fields).some((k) => k.startsWith(`${name}${JOIN}`))) {
+          throw invalid(`${this._fieldNameOf(name)} holds declared fields; it is an object`);
+        }
         if (!this._isValue(value)) {
           throw invalid(`the value of ${name} is not a text, a number, a boolean or an array`);
         }
@@ -1080,25 +1123,81 @@ export abstract class SearchBase<
       } else if (!this._fits(field.type, value)) {
         throw invalid(`${name} is a ${field.type} value`);
       } else {
-        stored[name] = field.type === 'date' ? Date.parse(value as string) : value;
+        stored[name] =
+          field.type === 'date' ? Date.parse(value as string) : (value as SearchScalar);
       }
     }
     return stored as SearchDocument;
   }
 
-  /** A document as callers see it: dates as ISO 8601 times in UTC. */
+  /**
+   * The fields of a document or a nested object, flat: a nested name joined with `__`, fields
+   * without a value left out.
+   * @throws {DeveloperError} `leyyo.search.invalid-document` for a wrong name or too deep a nesting.
+   */
+  private _flatOf(
+    object: SearchObject,
+    prefix: string,
+    depth: number,
+    invalid: (reason: string) => DeveloperError,
+  ): [string, unknown][] {
+    const flat: [string, unknown][] = [];
+    for (const [name, value] of Object.entries(object)) {
+      if ((prefix === '' && name === 'id') || value === null || value === undefined) {
+        continue;
+      }
+      if (!FIELD.test(name) || name.includes(JOIN)) {
+        throw invalid(
+          `the field name ${name} is not a letter followed by letters, digits or single _`,
+        );
+      }
+      const path = prefix === '' ? name : `${prefix}${JOIN}${name}`;
+      if (typeof value === 'object' && !Array.isArray(value)) {
+        if (depth >= MAX_NESTING) {
+          throw invalid(`fields nest ${String(MAX_NESTING)} levels deep at most`);
+        }
+        flat.push(...this._flatOf(value as SearchObject, path, depth + 1, invalid));
+      } else {
+        flat.push([path, value]);
+      }
+    }
+    return flat;
+  }
+
+  /** A document as callers see it: nested fields as objects, dates as ISO 8601 times in UTC. */
   private _givenOf(shape: SearchIndexShape, document: SearchDocument): SearchDocument {
-    const given: Record<string, SearchValue> = {};
+    const given: Record<string, SearchValue | Record<string, unknown>> = {};
     for (const [name, value] of Object.entries(document)) {
       if (value === null || value === undefined) {
         continue;
       }
-      given[name] =
+      const shown =
         shape.fields[name]?.type === 'date' && typeof value === 'number'
           ? new Date(value).toISOString()
           : value;
+      const parts = name.split(JOIN);
+      const last = parts.pop() ?? name;
+      let into: Record<string, unknown> = given;
+      for (const part of parts) {
+        const next = into[part];
+        if (typeof next !== 'object' || next === null || Array.isArray(next)) {
+          into[part] = {};
+        }
+        into = into[part] as Record<string, unknown>;
+      }
+      into[last] = shown;
     }
     return given as SearchDocument;
+  }
+
+  /** The name of a field as drivers see it: `address.city` as `address__city`. */
+  private _fieldKeyOf(name: string): string {
+    return name.includes(JOIN) ? '' : name.split('.').join(JOIN);
+  }
+
+  /** The name of a field as callers see it: `address__city` as `address.city`. */
+  private _fieldNameOf(key: string): string {
+    return key.split(JOIN).join('.');
   }
 
   /** @throws {DeveloperError} `leyyo.search.invalid-id`. */
@@ -1145,7 +1244,8 @@ export abstract class SearchBase<
     const where = (request.where ?? []).map((w) => this._whereItemOf(shape, w, invalid, 1));
     const orderBy: SearchOrder[] = [];
     for (const order of request.orderBy ?? []) {
-      const field = order.name === 'id' ? ID_FIELD : shape.fields[order.name];
+      const key = this._fieldKeyOf(order.name);
+      const field = order.name === 'id' ? ID_FIELD : shape.fields[key];
       if (field === undefined || field.isArray || !SORT_TYPES.includes(field.type)) {
         throw invalid(`${order.name} is not a declared keyword, number or date field to sort by`);
       }
@@ -1155,7 +1255,7 @@ export abstract class SearchBase<
       if (orderBy.some((o) => o.name === order.name)) {
         throw invalid(`${order.name} is sorted by twice`);
       }
-      orderBy.push({ name: order.name, direction: order.direction });
+      orderBy.push({ name: key, direction: order.direction });
     }
     const trimmed = query.trim();
     if (orderBy.length > 0 || trimmed === '') {
@@ -1182,7 +1282,7 @@ export abstract class SearchBase<
       );
     }
     for (const name of facets) {
-      const field = shape.fields[name];
+      const field = shape.fields[this._fieldKeyOf(name)];
       if (field === undefined || (field.type !== 'keyword' && field.type !== 'boolean')) {
         throw invalid(`${name} is not a declared keyword or boolean field to count`);
       }
@@ -1203,7 +1303,15 @@ export abstract class SearchBase<
     if (new Set(facets).size !== facets.length) {
       throw invalid('a facet is asked for twice');
     }
-    return { query: trimmed, where, orderBy, limit, offset, facets: [...facets], shape };
+    return {
+      query: trimmed,
+      where,
+      orderBy,
+      limit,
+      offset,
+      facets: facets.map((f) => this._fieldKeyOf(f)),
+      shape,
+    };
   }
 
   /**
@@ -1267,7 +1375,8 @@ export abstract class SearchBase<
     invalid: (reason: string) => DeveloperError,
   ): SearchClause {
     const { name, op, values } = condition;
-    const field = name === 'id' ? ID_FIELD : shape.fields[name];
+    const key = this._fieldKeyOf(name);
+    const field = name === 'id' ? ID_FIELD : shape.fields[key];
     if (field === undefined) {
       throw invalid(`${name} is not a declared field`);
     }
@@ -1295,7 +1404,7 @@ export abstract class SearchBase<
       throw invalid(`a value for ${name} is not a ${field.type} value`);
     }
     return {
-      name,
+      name: key,
       op,
       values:
         field.type === 'date'

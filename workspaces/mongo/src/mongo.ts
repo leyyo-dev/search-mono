@@ -570,7 +570,9 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
     const stored: Record<string, SearchValue> = { [STAMP]: stamp };
     for (const [name, value] of Object.entries(document)) {
       if (name !== 'id' && value !== null && value !== undefined) {
-        stored[name] = Array.isArray(value) ? [...(value as readonly string[])] : value;
+        stored[name] = Array.isArray(value)
+          ? [...(value as readonly string[])]
+          : (value as SearchValue);
       }
     }
     return stored;

@@ -67,6 +67,11 @@ class ProductSearch {
 - An index is used once it is declared in the process: `ensureIndex` declares it and makes it (or
   adds new fields to it), `define` only declares it, for a process that uses an index another one
   makes. The base checks every document, condition and sort against the fields.
+- A field of a nested object is declared with dots, `'address.city': 'keyword'`, and the
+  documents hold the object: `{ id: 'p1', address: { city: 'Izmir' } }` (4 levels at most, no
+  arrays of objects). Conditions, sorts, facets and highlights name it with dots too. Drivers
+  receive documents flat, the parts joined with `__` (`address__city`), so no field name holds
+  `__`, and a field is never both a value and an object.
 - `text` fields are searched by the query: a document matches when it has every word of the query,
   the last one also as a prefix; how words are matched (typos, stems, languages) is the engine's.
   The other types are filtered and sorted; `date` values are ISO 8601 times.

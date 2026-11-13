@@ -103,7 +103,14 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
   const n = String(file);
   const suffix = `${String(process.pid)}_${String(Date.now())}`;
   const index = `leyyo_suite_${suffix}`;
-  const others = [`${index}_x`, `${index}_a`, `${index}_m`, `${index}_w`, `${index}_n`];
+  const others = [
+    `${index}_x`,
+    `${index}_a`,
+    `${index}_m`,
+    `${index}_w`,
+    `${index}_n`,
+    `${index}_d`,
+  ];
   let engine: SearchBase;
 
   /** `it` with the timeout of a remote engine, skipped for a gap of the target. */
@@ -700,6 +707,55 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
         expect(prefix.highlights).toEqual({ a: { title: '[Quiet] harbor …' } });
         const plain = await engine.search(index, { query: 'harbor' });
         expect(plain.highlights).toBeUndefined();
+      },
+    );
+  });
+
+  describe(`[${n}.14] nested fields`, () => {
+    test('14.1')(
+      `[${n}.14.1] fields of nested objects are declared, searched, filtered, sorted, counted and given back with dots`,
+      async () => {
+        const deep = `${index}_d`;
+        await engine.ensureIndex(deep, {
+          fields: {
+            name: 'text',
+            'address.city': 'keyword',
+            'address.geo.zip': 'number',
+            'address.note': 'text',
+          },
+        });
+        const first: SearchDocument = {
+          id: 'p1',
+          name: 'Blue door',
+          address: { city: 'Izmir', geo: { zip: 35000 }, note: 'near the harbor' },
+          extra: { color: 'blue' },
+        };
+        await engine.upsert(deep, [
+          first,
+          { id: 'p2', name: 'Red door', address: { city: 'Ankara', geo: { zip: 6000 } } },
+          { id: 'p3', name: 'Green door', address: { city: 'Izmir', geo: { zip: 35100 } } },
+        ]);
+        await settled(async () => {
+          const found = await engine.search(deep, {
+            where: [{ name: 'address.city', op: 'eq', values: ['Izmir'] }],
+            orderBy: [{ name: 'address.geo.zip', direction: 'desc' }],
+          });
+          expect(found.items.map((d) => d.id)).toEqual(['p3', 'p1']);
+        });
+        expect(await engine.get(deep, ['p1'])).toEqual([first]);
+        await settled(async () => {
+          const text = await engine.search(deep, { query: 'harbor', highlight: {} });
+          expect(text.items.map((d) => d.id)).toEqual(['p1']);
+          expect(text.highlights).toEqual({ p1: { 'address.note': 'near the <em>harbor</em>' } });
+        });
+        if (engine.hasFacets) {
+          const counted = await engine.search(deep, { facets: ['address.city'] });
+          expect(counted.facets).toEqual({ 'address.city': { Izmir: 2, Ankara: 1 } });
+        }
+        const wrong = await engine
+          .ensureIndex(`${deep}x`, { fields: { address: 'keyword', 'address.city': 'keyword' } })
+          .catch((e: unknown) => e);
+        expect((wrong as DeveloperError).code).toBe('leyyo.search.invalid-spec');
       },
     );
   });

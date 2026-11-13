@@ -15,6 +15,7 @@ export {
   type SearchFacets,
   type SearchHighlight,
   type SearchHighlights,
+  type SearchObject,
   type SearchFilter,
   type SearchFold,
   type SearchGroup,

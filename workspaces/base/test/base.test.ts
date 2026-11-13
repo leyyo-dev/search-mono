@@ -359,9 +359,7 @@ describe('[3.6] checks of the arguments', () => {
     expect(await upsert({ id: 'a', tags: 'x' })).toBe('leyyo.search.invalid-document');
     expect(await upsert({ id: 'a', tags: ['x', 1] })).toBe('leyyo.search.invalid-document');
     expect(await upsert({ id: 'a', lang: ['en'] })).toBe('leyyo.search.invalid-document');
-    expect(await upsert({ id: 'a', extra: { nested: true } })).toBe(
-      'leyyo.search.invalid-document',
-    );
+    expect(await upsert({ id: 'a', year: { nested: true } })).toBe('leyyo.search.invalid-document');
     expect(await upsert({ id: 'a', extra: ['x', 1] })).toBe('leyyo.search.invalid-document');
     expect(await keyOf(engine.upsert('items', [{ id: 'a' }, { id: 'a' }]))).toBe(
       'leyyo.search.invalid-document',
