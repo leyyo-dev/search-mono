@@ -28,6 +28,8 @@ import {
   type SearchScalar,
   type SearchSettings,
   type SearchHook,
+  SearchFilterOpItems,
+  type SearchFilterOp,
 } from '@leyyo/search';
 import { SearchMeiliConfig, type SearchMeiliOptions } from './config/meili.config.ts';
 
@@ -37,6 +39,9 @@ import { SearchMeiliConfig, type SearchMeiliOptions } from './config/meili.confi
  * options'.
  */
 export type SearchMeiliNative = Omit<Config, 'host' | 'apiKey'>;
+
+/** The text operators of the filters. */
+const TEXT_OPS: readonly SearchFilterOp[] = ['starts', 'contains', 'matches'];
 
 /**
  * The setup of `SearchMeili`: `.configure(...)`, `.native(...)` with the options of the client,
@@ -215,7 +220,17 @@ export class SearchMeili extends SearchBase<Meilisearch, SearchMeiliOptions> {
       page: 1,
       hitsPerPage: query.offset + query.limit,
       matchingStrategy: 'all',
-      ...(query.where.length === 0 ? {} : { filter: query.where.map((c) => this._filterOf(c)) }),
+      ...(query.where.length === 0
+        ? {}
+        : {
+            filter: query.where.map((f) =>
+              this.foldFilter(f, {
+                leaf: (c) => this._filterOf(c),
+                and: (parts) => `(${parts.join(' AND ')})`,
+                or: (parts) => `(${parts.join(' OR ')})`,
+              }),
+            ),
+          }),
       ...(query.orderBy.length === 0
         ? {}
         : { sort: query.orderBy.map((o) => `${o.name}:${o.direction}`) }),
@@ -316,7 +331,25 @@ export class SearchMeili extends SearchBase<Meilisearch, SearchMeiliOptions> {
         return `${name} NOT IN ${list}`;
       case 'includes':
         return `(${values.map((v) => `${name} = ${this._valueOf(v)}`).join(' AND ')})`;
+      // A document never keeps a null: the field is missing.
+      case 'null':
+        return `${name} NOT EXISTS`;
+      case 'not-null':
+        return `${name} EXISTS`;
+      // Not in filterOps: Meilisearch has them only as an experimental feature of the server.
+      case 'starts':
+      case 'contains':
+      case 'matches':
+        return 'false';
     }
+  }
+
+  /**
+   * Every operator but the text ones: `CONTAINS` and `STARTS WITH` are an experimental feature
+   * that changes the whole server, which a driver does not switch on.
+   */
+  override get filterOps(): readonly SearchFilterOp[] {
+    return SearchFilterOpItems.filter((o) => !TEXT_OPS.includes(o));
   }
 
   /** A value of a filter expression: a text quoted, with `"` and `\` escaped. */

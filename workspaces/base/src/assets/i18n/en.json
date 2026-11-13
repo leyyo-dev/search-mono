@@ -18,7 +18,12 @@
     "not-in": "None of",
     "includes": "Has all of",
     "intersects": "Has any of",
-    "not-intersects": "Has none of"
+    "not-intersects": "Has none of",
+    "null": "Has no value",
+    "not-null": "Has a value",
+    "starts": "Starts with",
+    "contains": "Contains",
+    "matches": "Matches the pattern"
   },
   "leyyo.search.SearchDirection": {
     "asc": "Ascending",

@@ -290,7 +290,13 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
     }
     const parts = [
       ...this._textOf(query.query, texts),
-      ...query.where.map((c) => this._conditionOf(c)),
+      ...query.where.map((f) =>
+        this.foldFilter(f, {
+          leaf: (c) => this._conditionOf(c),
+          and: (items) => `(${items.join(' ')})`,
+          or: (items) => `(${items.join(' | ')})`,
+        }),
+      ),
     ];
     const where = parts.length === 0 ? '*' : parts.join(' ');
     const name = this._indexOf(index);
@@ -442,16 +448,36 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
     const path = field.isArray ? `$.${name}[*]` : `$.${name}`;
     const sortable = field.isArray ? [] : ['SORTABLE', 'UNF'];
     switch (field.type) {
+      // INDEXMISSING (Redis 7.4+): `ismissing()` finds the documents without the field.
       case 'text':
         // Words are matched as they are: no stemming, no stop words (the index has none).
-        return [path, 'AS', name, 'TEXT', 'NOSTEM'];
+        return [path, 'AS', name, 'TEXT', 'NOSTEM', 'INDEXMISSING'];
       case 'keyword':
-        return [path, 'AS', name, 'TAG', 'SEPARATOR', SEPARATOR, 'CASESENSITIVE', ...sortable];
+        // The suffix trie serves `contains` and `matches`.
+        return [
+          path,
+          'AS',
+          name,
+          'TAG',
+          'SEPARATOR',
+          SEPARATOR,
+          'CASESENSITIVE',
+          'WITHSUFFIXTRIE',
+          'INDEXMISSING',
+          ...sortable,
+        ];
       case 'boolean':
-        return [path, 'AS', name, 'TAG'];
+        return [path, 'AS', name, 'TAG', 'INDEXMISSING'];
       case 'number':
       case 'date':
-        return [path, 'AS', name, 'NUMERIC', ...(field.isArray ? [] : ['SORTABLE'])];
+        return [
+          path,
+          'AS',
+          name,
+          'NUMERIC',
+          'INDEXMISSING',
+          ...(field.isArray ? [] : ['SORTABLE']),
+        ];
     }
   }
 
@@ -494,7 +520,7 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
       case 'not-intersects':
         return `-${any()}`;
       case 'includes':
-        return values.map(one).join(' ');
+        return `(${values.map(one).join(' ')})`;
       case 'gt':
         return `${field}:[(${String(first)} +inf]`;
       case 'gte':
@@ -505,6 +531,17 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
         return `${field}:[-inf ${String(first)}]`;
       case 'between':
         return `${field}:[${String(first)} ${String(second)}]`;
+      case 'starts':
+        return `${field}:{${this._tagOf(first)}*}`;
+      case 'contains':
+        return `${field}:{*${this._tagOf(first)}*}`;
+      // A wildcard pattern of `*` and `?`; only its quote is escaped.
+      case 'matches':
+        return `${field}:{w'${String(first).replaceAll("'", "\\'")}'}`;
+      case 'null':
+        return `ismissing(${field})`;
+      case 'not-null':
+        return `-ismissing(${field})`;
     }
   }
 

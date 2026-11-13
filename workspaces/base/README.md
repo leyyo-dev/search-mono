@@ -70,6 +70,28 @@ class ProductSearch {
 - `text` fields are searched by the query: a document matches when it has every word of the query,
   the last one also as a prefix; how words are matched (typos, stems, languages) is the engine's.
   The other types are filtered and sorted; `date` values are ISO 8601 times.
+- `where` joins its conditions with AND; a group joins its own with OR or AND, as deep as five
+  levels: `where: [{ name: 'lang', op: 'in', values: ['en', 'de'] }, { or: [{ name: 'isDraft',
+op: 'eq', values: [true] }, { name: 'year', op: 'gt', values: [2021] }] }]`. `null` and
+  `not-null` (no values) find the documents without a field and with it (a document never keeps a
+  `null`). On a keyword, `starts`, `contains` and `matches` (a pattern of `*` and `?`) compare the
+  text, case-sensitive. An engine that cannot run a group or an operator refuses the search with
+  a `DeveloperError` (`leyyo.search.unsupported-filter`) rather than ignore it;
+  `engine.filterOps` and `engine.hasFilterGroups` say what it runs:
+
+  | Engine                                                                                                      | Not supported                         |
+  | ----------------------------------------------------------------------------------------------------------- | ------------------------------------- |
+  | memory, FlexSearch, Fuse.js, Orama, MiniSearch, PostgreSQL, Elasticsearch, OpenSearch, MongoDB, Solr, Redis | -                                     |
+  | Meilisearch                                                                                                 | text operators (experimental there)   |
+  | Manticore                                                                                                   | text operators (keywords kept as hex) |
+  | Couchbase                                                                                                   | `null`, `not-null`                    |
+  | Azure AI Search                                                                                             | text operators                        |
+  | Typesense                                                                                                   | text operators, `null`, `not-null`    |
+  | Algolia                                                                                                     | groups, text operators, `null`        |
+
+  Redis finds missing fields with `INDEXMISSING` (Redis 7.4+), which an index made before this
+  version lacks; make it again for `null`.
+
 - Without a sort a search with a query gives the best matches first; one without a query is sorted
   by `id`. `limit` is 1 to 250 (20 by default), `offset + limit` at most 1000.
 - Writes are visible to searches when `upsert` and `delete` return. A bulk load that need not
@@ -171,31 +193,32 @@ The error classes the package defines.
 
 The codes of the `DeveloperError`s the package throws: a mistake in the code or its setup, never a runtime failure.
 
-| Code                            | Message                                                                     |
-| ------------------------------- | --------------------------------------------------------------------------- |
-| `leyyo.search.ambiguous-share`  | Several connections have the parameters of this search engine               |
-| `leyyo.search.attached`         | This search setup is already attached; create a new one                     |
-| `leyyo.search.duplicate-name`   | A search engine of this name is already attached                            |
-| `leyyo.search.invalid-document` | A document id is given twice                                                |
-| `leyyo.search.invalid-id`       | An id is 1 to 200 letters, digits, - or _                                   |
-| `leyyo.search.invalid-index`    | An index name is snake_case, 3 to 63 characters                             |
-| `leyyo.search.invalid-name`     | A search engine name is kebab-case                                          |
-| `leyyo.search.invalid-request`  | Invalid search: ${reason}                                                   |
-| `leyyo.search.invalid-spec`     | Invalid index spec: ${reason}                                               |
-| `leyyo.search.invalid-write`    | A batch size is a whole number from 1 to 10000                              |
-| `leyyo.search.missing-options`  | A search setup needs .configure(...) before .attach()                       |
-| `leyyo.search.not-found`        | No search engine of this name                                               |
-| `leyyo.search.not-open`         | The native client exists once the connection is open                        |
-| `leyyo.search.repeated-option`  | .${method}() can be called once on a search setup                           |
-| `leyyo.search.unknown-index`    | The index is not declared in this process; call ensureIndex or define first |
-| `leyyo.search.wrong-class`      | The search engine of this name is of another class                          |
+| Code                              | Message                                                                     |
+| --------------------------------- | --------------------------------------------------------------------------- |
+| `leyyo.search.ambiguous-share`    | Several connections have the parameters of this search engine               |
+| `leyyo.search.attached`           | This search setup is already attached; create a new one                     |
+| `leyyo.search.duplicate-name`     | A search engine of this name is already attached                            |
+| `leyyo.search.invalid-document`   | A document id is given twice                                                |
+| `leyyo.search.invalid-id`         | An id is 1 to 200 letters, digits, - or _                                   |
+| `leyyo.search.invalid-index`      | An index name is snake_case, 3 to 63 characters                             |
+| `leyyo.search.invalid-name`       | A search engine name is kebab-case                                          |
+| `leyyo.search.invalid-request`    | Invalid search: ${reason}                                                   |
+| `leyyo.search.invalid-spec`       | Invalid index spec: ${reason}                                               |
+| `leyyo.search.invalid-write`      | A batch size is a whole number from 1 to 10000                              |
+| `leyyo.search.missing-options`    | A search setup needs .configure(...) before .attach()                       |
+| `leyyo.search.not-found`          | No search engine of this name                                               |
+| `leyyo.search.not-open`           | The native client exists once the connection is open                        |
+| `leyyo.search.repeated-option`    | .${method}() can be called once on a search setup                           |
+| `leyyo.search.unsupported-filter` | The engine has no such group or operator                                    |
+| `leyyo.search.unknown-index`      | The index is not declared in this process; call ensureIndex or define first |
+| `leyyo.search.wrong-class`        | The search engine of this name is of another class                          |
 
 ## Literals
 
-| Type              | List                   | Values                                                                                                          |
-| ----------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `SearchDirection` | `SearchDirectionItems` | `asc`, `desc`                                                                                                   |
-| `SearchFieldType` | `SearchFieldTypeItems` | `text`, `keyword`, `number`, `boolean`, `date`                                                                  |
-| `SearchFilterOp`  | `SearchFilterOpItems`  | `eq`, `not-eq`, `gt`, `gte`, `lt`, `lte`, `between`, `in`, `not-in`, `includes`, `intersects`, `not-intersects` |
+| Type              | List                   | Values                                                                                                                                                               |
+| ----------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SearchDirection` | `SearchDirectionItems` | `asc`, `desc`                                                                                                                                                        |
+| `SearchFieldType` | `SearchFieldTypeItems` | `text`, `keyword`, `number`, `boolean`, `date`                                                                                                                       |
+| `SearchFilterOp`  | `SearchFilterOpItems`  | `eq`, `not-eq`, `gt`, `gte`, `lt`, `lte`, `between`, `in`, `not-in`, `includes`, `intersects`, `not-intersects`, `null`, `not-null`, `starts`, `contains`, `matches` |
 
 <!-- lists:end -->

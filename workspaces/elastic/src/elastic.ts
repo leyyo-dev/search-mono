@@ -295,8 +295,13 @@ export class SearchElastic extends SearchBase<Client, SearchElasticOptions> {
    * prefix, and the clauses as filters.
    */
   private _dslOf(query: SearchQuery): Dsl {
-    const filter = query.where.map((c) => this._filterOf(c));
-    const mustNot = query.where.flatMap((c) => this._negationOf(c));
+    const filter = query.where.map((f) =>
+      this.foldFilter<Dsl>(f, {
+        leaf: (c) => this._leafOf(c),
+        and: (parts) => ({ bool: { filter: parts } }),
+        or: (parts) => ({ bool: { should: parts, minimum_should_match: 1 } }),
+      }),
+    );
     const must: Dsl[] = [];
     if (query.query !== '') {
       const fields = Object.entries(query.shape.fields)
@@ -317,13 +322,15 @@ export class SearchElastic extends SearchBase<Client, SearchElasticOptions> {
         });
       });
     }
-    return {
-      bool: {
-        must,
-        filter: filter.filter((c) => c !== undefined),
-        must_not: mustNot,
-      },
-    };
+    return { bool: { must, filter } };
+  }
+
+  /** A clause as a query: a negation as the exclusion of what it names. */
+  private _leafOf(clause: SearchClause): Dsl {
+    const negation = this._negationOf(clause);
+    return negation.length > 0
+      ? { bool: { must_not: negation } }
+      : (this._filterOf(clause) ?? { match_all: {} });
   }
 
   /** The filter of a clause; `undefined` for a negation. */
@@ -346,9 +353,21 @@ export class SearchElastic extends SearchBase<Client, SearchElasticOptions> {
         return { range: { [name]: { [op]: first as number } } };
       case 'between':
         return { range: { [name]: { gte: first as number, lte: second as number } } };
+      case 'starts':
+        return { prefix: { [name]: { value: String(first) } } };
+      // A wildcard pattern has `*`, `?` and the `\\` that escapes them.
+      case 'contains':
+        return {
+          wildcard: { [name]: { value: `*${String(first).replace(/[\\*?]/g, '\\$&')}*` } },
+        };
+      case 'matches':
+        return { wildcard: { [name]: { value: String(first).replaceAll('\\', '\\\\') } } };
+      case 'not-null':
+        return { exists: { field: name } };
       case 'not-eq':
       case 'not-in':
       case 'not-intersects':
+      case 'null':
         return undefined;
     }
   }
@@ -361,6 +380,8 @@ export class SearchElastic extends SearchBase<Client, SearchElasticOptions> {
       case 'not-in':
       case 'not-intersects':
         return [{ terms: { [name]: [...values] } }];
+      case 'null':
+        return [{ exists: { field: name } }];
       case 'eq':
       case 'in':
       case 'intersects':
@@ -370,6 +391,10 @@ export class SearchElastic extends SearchBase<Client, SearchElasticOptions> {
       case 'lt':
       case 'lte':
       case 'between':
+      case 'starts':
+      case 'contains':
+      case 'matches':
+      case 'not-null':
         return [];
     }
   }

@@ -95,8 +95,8 @@ export interface SearchOrder {
 export interface SearchRequest {
   /** The free text, searched in the `text` fields; every document when empty. */
   readonly query?: string;
-  /** The conditions, joined with AND. */
-  readonly where?: readonly SearchCondition[];
+  /** The conditions and groups of them, joined with AND. */
+  readonly where?: readonly SearchWhere[];
   /**
    * The sort. Without one, a search with a query gives the best matches first, one without a
    * query sorts by `id`.
@@ -142,6 +142,34 @@ export interface SearchResult {
   readonly total: number;
 }
 
+/**
+ * Conditions joined in a group: `{ or: [a, b] }` (at least one), `{ and: [a, b] }` (every one);
+ * a group holds conditions and groups, as deep as needed.
+ */
+export type SearchGroup =
+  { readonly or: readonly SearchWhere[] } | { readonly and: readonly SearchWhere[] };
+
+/** One item of `where`: a condition, or a group of them. */
+export type SearchWhere = SearchCondition | SearchGroup;
+
+/** A group as drivers receive it. */
+export interface SearchClauseGroup {
+  /** How its items are joined. */
+  readonly join: 'and' | 'or';
+  /** Its clauses and groups; never empty. */
+  readonly items: readonly SearchFilter[];
+}
+
+/** One item of the filter of a search as drivers receive it: a clause, or a group of them. */
+export type SearchFilter = SearchClause | SearchClauseGroup;
+
+/** How a driver writes a filter: a clause, and the joins of its parts. */
+export interface SearchFold<T> {
+  readonly leaf: (clause: SearchClause) => T;
+  readonly and: (parts: T[]) => T;
+  readonly or: (parts: T[]) => T;
+}
+
 /** A condition as drivers receive it: the type of its field, dates as epoch milliseconds. */
 export interface SearchClause {
   /** The field, or `id`. */
@@ -160,8 +188,8 @@ export interface SearchClause {
 export interface SearchQuery {
   /** The free text, trimmed; `''` for none. */
   readonly query: string;
-  /** The conditions, joined with AND; empty for none. */
-  readonly where: readonly SearchClause[];
+  /** The clauses and groups of them, joined with AND; empty for none. */
+  readonly where: readonly SearchFilter[];
   /**
    * The sort; `id` is its last key. Empty only for a search with a query and no sort given: the
    * engine's relevance.
@@ -259,14 +287,33 @@ const MAX_WINDOW = 1000;
 
 /** The operators of a single value, by the type of the field. */
 const SINGLE_OPS: Readonly<Record<SearchFieldType, readonly SearchFilterOp[]>> = {
-  text: [],
-  keyword: ['eq', 'not-eq', 'in', 'not-in'],
-  number: ['eq', 'not-eq', 'gt', 'gte', 'lt', 'lte', 'between', 'in', 'not-in'],
-  date: ['eq', 'not-eq', 'gt', 'gte', 'lt', 'lte', 'between', 'in', 'not-in'],
-  boolean: ['eq', 'not-eq'],
+  text: ['null', 'not-null'],
+  keyword: ['eq', 'not-eq', 'in', 'not-in', 'starts', 'contains', 'matches', 'null', 'not-null'],
+  number: ['eq', 'not-eq', 'gt', 'gte', 'lt', 'lte', 'between', 'in', 'not-in', 'null', 'not-null'],
+  date: ['eq', 'not-eq', 'gt', 'gte', 'lt', 'lte', 'between', 'in', 'not-in', 'null', 'not-null'],
+  boolean: ['eq', 'not-eq', 'null', 'not-null'],
 };
-const ARRAY_OPS: readonly SearchFilterOp[] = ['includes', 'intersects', 'not-intersects'];
-const ONE_VALUE: readonly SearchFilterOp[] = ['eq', 'not-eq', 'gt', 'gte', 'lt', 'lte'];
+const ARRAY_OPS: readonly SearchFilterOp[] = [
+  'includes',
+  'intersects',
+  'not-intersects',
+  'null',
+  'not-null',
+];
+const ONE_VALUE: readonly SearchFilterOp[] = [
+  'eq',
+  'not-eq',
+  'gt',
+  'gte',
+  'lt',
+  'lte',
+  'starts',
+  'contains',
+  'matches',
+];
+const NO_VALUE: readonly SearchFilterOp[] = ['null', 'not-null'];
+/** How deep groups of conditions go. */
+const MAX_DEPTH = 5;
 const ARRAY_TYPES: readonly SearchFieldType[] = ['text', 'keyword', 'number'];
 const SORT_TYPES: readonly SearchFieldType[] = ['keyword', 'number', 'date'];
 const ID_FIELD: SearchField = { type: 'keyword', isArray: false };
@@ -700,6 +747,33 @@ export abstract class SearchBase<
    * An error of the package and an error of the platform that the driver does not map (a
    * `DeveloperError`) come back as they are.
    */
+  /**
+   * The filter operators this engine runs; a search with another is a `DeveloperError`
+   * (`leyyo.search.unsupported-filter`). Every operator by default; a driver whose engine lacks
+   * some names the others.
+   */
+  get filterOps(): readonly SearchFilterOp[] {
+    return SearchFilterOpItems;
+  }
+
+  /** Whether this engine runs groups of conditions (`{ or }`, `{ and }`); `true` by default. */
+  readonly hasFilterGroups: boolean = true;
+
+  /**
+   * Writes one item of a filter with the driver's own clause and joins, its groups folded down to
+   * their clauses.
+   */
+  protected foldFilter<T>(filter: SearchFilter, fold: SearchFold<T>): T {
+    if ('join' in filter) {
+      const parts = filter.items.map((i) => this.foldFilter(i, fold));
+      return filter.join === 'and' ? fold.and(parts) : fold.or(parts);
+    }
+    return fold.leaf(filter);
+  }
+
+  /**
+   *
+   */
   mapError(e: unknown, op = 'search'): BaseError {
     if (OWN_ERRORS.some((c) => e instanceof c)) {
       return e as BaseError;
@@ -979,7 +1053,7 @@ export abstract class SearchBase<
         `the offset is an integer from 0, offset + limit at most ${String(MAX_WINDOW)}`,
       );
     }
-    const where = (request.where ?? []).map((c) => this._clauseOf(shape, c, invalid));
+    const where = (request.where ?? []).map((w) => this._whereItemOf(shape, w, invalid, 1));
     const orderBy: SearchOrder[] = [];
     for (const order of request.orderBy ?? []) {
       const field = order.name === 'id' ? ID_FIELD : shape.fields[order.name];
@@ -1003,6 +1077,60 @@ export abstract class SearchBase<
     return { query: trimmed, where, orderBy, limit, offset, shape };
   }
 
+  /**
+   * An item of `where` as drivers receive it: a clause, or a group of them.
+   * @throws {DeveloperError} `leyyo.search.unsupported-filter` for a group or an operator the
+   * engine has not.
+   */
+  private _whereItemOf(
+    shape: SearchIndexShape,
+    item: SearchWhere,
+    invalid: (reason: string) => DeveloperError,
+    depth: number,
+  ): SearchFilter {
+    // A caller without types may give anything.
+    if (typeof item !== 'object' || (item as unknown) === null) {
+      throw invalid('a condition is an object');
+    }
+    if ('or' in item || 'and' in item) {
+      const join = 'or' in item ? 'or' : 'and';
+      const items = 'or' in item ? item.or : item.and;
+      if (!Array.isArray(items) || items.length === 0) {
+        throw invalid(`a group of ${join} holds at least one condition`);
+      }
+      if (depth > MAX_DEPTH) {
+        throw invalid(`groups go ${String(MAX_DEPTH)} levels deep at most`);
+      }
+      if (!this.hasFilterGroups) {
+        throw this._unsupported(`groups of conditions (${join})`);
+      }
+      return {
+        join,
+        items: items.map((i: SearchWhere) => this._whereItemOf(shape, i, invalid, depth + 1)),
+      };
+    }
+    const clause = this._clauseOf(shape, item, invalid);
+    if (!this.filterOps.includes(clause.op)) {
+      throw this._unsupported(`the operator ${clause.op}`);
+    }
+    return clause;
+  }
+
+  /** The developer error of a filter the engine cannot run. */
+  private _unsupported(what: string): DeveloperError {
+    return new DeveloperError(
+      'leyyo.search.unsupported-filter',
+      `The ${this.tech} engine ${this.name} has no ${what}`,
+      {
+        engine: this.name,
+        tech: this.tech,
+        supported: this.filterOps,
+        hint: 'Engines differ in what their filters do; one the engine cannot run is refused rather than ignored, so a search never finds more than it asked for.',
+        fix: 'Check engine.filterOps and engine.hasFilterGroups, and filter without it, or use an engine that has it.',
+      },
+    );
+  }
+
   /** A condition as drivers receive it. */
   private _clauseOf(
     shape: SearchIndexShape,
@@ -1024,7 +1152,13 @@ export abstract class SearchBase<
     if (!Array.isArray(values)) {
       throw invalid(`the values of ${name} are an array`);
     }
-    const count = ONE_VALUE.includes(op) ? 1 : op === 'between' ? 2 : undefined;
+    const count = ONE_VALUE.includes(op)
+      ? 1
+      : op === 'between'
+        ? 2
+        : NO_VALUE.includes(op)
+          ? 0
+          : undefined;
     if (count === undefined ? values.length === 0 : values.length !== count) {
       throw invalid(`wrong number of values for ${op} on ${name}`);
     }

@@ -34,6 +34,7 @@ const SPEC: SearchIndexSpec = {
     isDraft: 'boolean',
     publishedAt: 'date',
     tags: { type: 'keyword', isArray: true },
+    code: 'keyword',
   },
 };
 
@@ -41,6 +42,7 @@ const SPEC: SearchIndexSpec = {
 const DOCUMENTS: readonly SearchDocument[] = [
   {
     id: 'a',
+    code: 'SKU-100',
     title: 'Quiet harbor lighthouse',
     lang: 'en',
     year: 2020,
@@ -50,6 +52,7 @@ const DOCUMENTS: readonly SearchDocument[] = [
   },
   {
     id: 'b',
+    code: 'SKU-200',
     title: 'Mountain cabin in winter',
     lang: 'tr',
     year: 2021,
@@ -59,6 +62,7 @@ const DOCUMENTS: readonly SearchDocument[] = [
   },
   {
     id: 'c',
+    code: 'ART-101',
     title: 'Harbor market at dawn',
     lang: 'en',
     year: 2022,
@@ -68,6 +72,7 @@ const DOCUMENTS: readonly SearchDocument[] = [
   },
   {
     id: 'd',
+    code: 'ART-201',
     title: 'Desert caravan under stars',
     lang: 'de',
     year: 2023,
@@ -77,6 +82,7 @@ const DOCUMENTS: readonly SearchDocument[] = [
   },
   {
     id: 'e',
+    code: 'SKU-300X',
     title: 'Forest river canoe trip',
     lang: 'fr',
     year: 2019,
@@ -97,7 +103,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
   const n = String(file);
   const suffix = `${String(process.pid)}_${String(Date.now())}`;
   const index = `leyyo_suite_${suffix}`;
-  const others = [`${index}_x`, `${index}_a`, `${index}_m`, `${index}_w`];
+  const others = [`${index}_x`, `${index}_a`, `${index}_m`, `${index}_w`, `${index}_n`];
   let engine: SearchBase;
 
   /** `it` with the timeout of a remote engine, skipped for a gap of the target. */
@@ -525,6 +531,117 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
             interval: 250,
           })
           .toBe(0);
+      },
+    );
+  });
+
+  /** Whether the engine runs every operator; else the search must be refused as unsupported. */
+  const refuses = async (ops: readonly string[], run: () => Promise<unknown>): Promise<boolean> => {
+    if (ops.every((o) => (engine.filterOps as readonly string[]).includes(o))) {
+      return false;
+    }
+    const error = await run().catch((e: unknown) => e);
+    expect((error as DeveloperError).code).toBe('leyyo.search.unsupported-filter');
+    return true;
+  };
+
+  describe(`[${n}.9] groups of conditions`, () => {
+    test('9.1')(`[${n}.9.1] or joins conditions; groups nest`, async () => {
+      const either = (): Promise<string[]> =>
+        idsOf({
+          where: [
+            {
+              or: [
+                { name: 'lang', op: 'eq', values: ['tr'] },
+                { name: 'year', op: 'gte', values: [2023] },
+              ],
+            },
+          ],
+        });
+      if (!engine.hasFilterGroups) {
+        const error = await either().catch((e: unknown) => e);
+        expect((error as DeveloperError).code).toBe('leyyo.search.unsupported-filter');
+        return;
+      }
+      await settled(async () => {
+        expect(await either()).toEqual(['b', 'd']);
+      });
+      const nested = await idsOf({
+        where: [
+          { name: 'lang', op: 'in', values: ['en', 'de'] },
+          {
+            or: [
+              {
+                and: [
+                  { name: 'isDraft', op: 'eq', values: [true] },
+                  { name: 'year', op: 'gt', values: [2021] },
+                ],
+              },
+              { name: 'tags', op: 'intersects', values: ['sand'] },
+            ],
+          },
+        ],
+      });
+      expect(nested).toEqual(['c', 'd']);
+      const withText = await idsOf({
+        query: 'harbor',
+        where: [
+          {
+            or: [
+              { name: 'lang', op: 'eq', values: ['tr'] },
+              { name: 'year', op: 'gte', values: [2022] },
+            ],
+          },
+        ],
+      });
+      expect(withText).toEqual(['c']);
+    });
+  });
+
+  describe(`[${n}.10] missing values`, () => {
+    const sparse = `${index}_n`;
+
+    test('10.1')(
+      `[${n}.10.1] null finds documents without the field, not-null those with it`,
+      async () => {
+        await engine.ensureIndex(sparse, SPEC);
+        await engine.upsert(sparse, [
+          { id: 'n1', title: 'full', lang: 'en', year: 1 },
+          { id: 'n2', title: 'half', lang: 'tr' },
+          { id: 'n3', title: 'bare' },
+        ]);
+        const ids = async (where: SearchCondition[]): Promise<string[]> =>
+          (await engine.search(sparse, { where })).items.map((d) => d.id);
+        if (
+          await refuses(['null', 'not-null'], () => ids([{ name: 'year', op: 'null', values: [] }]))
+        ) {
+          return;
+        }
+        await settled(async () => {
+          expect(await ids([{ name: 'year', op: 'null', values: [] }])).toEqual(['n2', 'n3']);
+        });
+        expect(await ids([{ name: 'year', op: 'not-null', values: [] }])).toEqual(['n1']);
+        expect(await ids([{ name: 'lang', op: 'null', values: [] }])).toEqual(['n3']);
+      },
+    );
+  });
+
+  describe(`[${n}.11] text operators on keywords`, () => {
+    test('11.1')(
+      `[${n}.11.1] starts, contains and matches compare the text, case-sensitive`,
+      async () => {
+        const code = (op: 'starts' | 'contains' | 'matches', value: string): Promise<string[]> =>
+          where({ name: 'code', op, values: [value] });
+        if (await refuses(['starts', 'contains', 'matches'], () => code('starts', 'SKU-'))) {
+          return;
+        }
+        await settled(async () => {
+          expect(await code('starts', 'SKU-')).toEqual(['a', 'b', 'e']);
+        });
+        expect(await code('starts', 'sku-')).toEqual([]);
+        expect(await code('contains', '20')).toEqual(['b', 'd']);
+        expect(await code('matches', 'ART-?01')).toEqual(['c', 'd']);
+        expect(await code('matches', '*X')).toEqual(['e']);
       },
     );
   });

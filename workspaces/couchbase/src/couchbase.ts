@@ -25,6 +25,8 @@ import {
   type SearchScalar,
   type SearchSettings,
   type SearchHook,
+  SearchFilterOpItems,
+  type SearchFilterOp,
 } from '@leyyo/search';
 import { SearchCouchbaseConfig, type SearchCouchbaseOptions } from './config/couchbase.config.ts';
 
@@ -380,24 +382,22 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
       await this.countDocuments(native, index);
       return { items: [], total: 0 };
     }
-    const must: couchbase.SearchQuery[] = [...this._textOf(query.query, texts)];
-    const mustNot: couchbase.SearchQuery[] = [];
-    for (const clause of query.where) {
-      const [isNegated, part] = this._conditionOf(clause);
-      (isNegated ? mustNot : must).push(part);
-    }
-    const positive =
+    const must: couchbase.SearchQuery[] = [
+      ...this._textOf(query.query, texts),
+      ...query.where.map((f) =>
+        this.foldFilter<couchbase.SearchQuery>(f, {
+          leaf: (c) => this._leafOf(c),
+          and: (parts) => couchbase.SearchQuery.conjuncts(...parts),
+          or: (parts) => couchbase.SearchQuery.disjuncts(...parts),
+        }),
+      ),
+    ];
+    const search =
       must.length === 0
         ? couchbase.SearchQuery.matchAll()
         : must.length === 1 && must[0] !== undefined
           ? must[0]
           : couchbase.SearchQuery.conjuncts(...must);
-    const search =
-      mustNot.length === 0
-        ? positive
-        : couchbase.SearchQuery.boolean()
-            .must(couchbase.SearchQuery.conjuncts(positive))
-            .mustNot(couchbase.SearchQuery.disjuncts(...mustNot));
     const reply = await this._search(native, index, search, {
       skip: query.offset,
       limit: query.limit,
@@ -635,6 +635,16 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
   }
 
   /** A clause as a query, and whether the documents it finds are left out. */
+  /** A clause as a query of its own: a negation as every document but those it names. */
+  private _leafOf(clause: SearchClause): couchbase.SearchQuery {
+    const [isNegated, part] = this._conditionOf(clause);
+    return isNegated
+      ? couchbase.SearchQuery.boolean()
+          .must(couchbase.SearchQuery.conjuncts(couchbase.SearchQuery.matchAll()))
+          .mustNot(couchbase.SearchQuery.disjuncts(part))
+      : part;
+  }
+
   private _conditionOf(clause: SearchClause): [boolean, couchbase.SearchQuery] {
     const { name, op, values, type } = clause;
     const one = (v: SearchScalar): couchbase.SearchQuery => {
@@ -676,7 +686,39 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
         return [false, range().max(first, true)];
       case 'between':
         return [false, range().min(first, true).max(second, true)];
+      case 'starts':
+        return [false, couchbase.SearchQuery.prefix(String(values[0])).field(name)];
+      // A wildcard of `*` and `?`; the other characters of a regular expression are escaped.
+      case 'contains':
+        return [
+          false,
+          couchbase.SearchQuery.wildcard(`*${this._literal(String(values[0]))}*`).field(name),
+        ];
+      case 'matches':
+        return [
+          false,
+          couchbase.SearchQuery.wildcard(
+            String(values[0])
+              .split(/([*?])/)
+              .map((part) => (part === '*' || part === '?' ? part : this._literal(part)))
+              .join(''),
+          ).field(name),
+        ];
+      // Not in filterOps: the full-text search has no query of a missing field.
+      case 'null':
+      case 'not-null':
+        return [false, couchbase.SearchQuery.matchNone()];
     }
+  }
+
+  /** A text with the characters of a regular expression escaped. */
+  private _literal(text: string): string {
+    return text.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  }
+
+  /** Every operator but `null` and `not-null`: the full-text search has no query of a missing field. */
+  override get filterOps(): readonly SearchFilterOp[] {
+    return SearchFilterOpItems.filter((o) => o !== 'null' && o !== 'not-null');
   }
 
   /** The definition of a new search index on the collection of an index. */

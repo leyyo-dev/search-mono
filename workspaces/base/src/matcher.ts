@@ -1,6 +1,7 @@
 import type {
   SearchClause,
   SearchDocument,
+  SearchFilter,
   SearchOrder,
   SearchPage,
   SearchQuery,
@@ -13,8 +14,11 @@ import type {
  * dates as epoch milliseconds.
  */
 export interface SearchMatcher {
-  /** Whether a document meets every clause; one without the field meets only the negations. */
-  matches(document: SearchDocument, where: readonly SearchClause[]): boolean;
+  /**
+   * Whether a document meets every item of the filter (a group by its join); one without the
+   * field meets only the negations and `null`.
+   */
+  matches(document: SearchDocument, where: readonly SearchFilter[]): boolean;
   /** Compares two documents by the sort; a document without the field comes last. */
   compare(a: SearchDocument, b: SearchDocument, orderBy: readonly SearchOrder[]): number;
   /**
@@ -34,8 +38,24 @@ export interface SearchMatcher {
 const WORD = /[\p{L}\p{N}]+/gu;
 
 class SearchMatcherImpl implements SearchMatcher {
-  matches(document: SearchDocument, where: readonly SearchClause[]): boolean {
-    return where.every((c) => this._meets(document[c.name], c));
+  matches(document: SearchDocument, where: readonly SearchFilter[]): boolean {
+    return where.every((f) => this._passes(document, f));
+  }
+
+  /** Whether a document meets one item of a filter. */
+  private _passes(document: SearchDocument, filter: SearchFilter): boolean {
+    if ('join' in filter) {
+      return filter.join === 'and'
+        ? filter.items.every((i) => this._passes(document, i))
+        : filter.items.some((i) => this._passes(document, i));
+    }
+    return this._meets(document[filter.name], filter);
+  }
+
+  /** Whether a text matches a pattern of `*` (any text) and `?` (one character). */
+  private _isLike(text: string, pattern: string): boolean {
+    const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`^${escaped.replaceAll('*', '.*').replaceAll('?', '.')}$`, 'su').test(text);
   }
 
   compare(a: SearchDocument, b: SearchDocument, orderBy: readonly SearchOrder[]): number {
@@ -88,6 +108,10 @@ class SearchMatcherImpl implements SearchMatcher {
   private _meets(value: SearchDocument[string], clause: SearchClause): boolean {
     const { op, values } = clause;
     const [first, second] = values;
+    const isMissing = value === undefined || value === null;
+    if (op === 'null' || op === 'not-null') {
+      return (op === 'null') === isMissing;
+    }
     if (Array.isArray(value)) {
       const items = value as readonly SearchScalar[];
       switch (op) {
@@ -106,6 +130,9 @@ class SearchMatcherImpl implements SearchMatcher {
         case 'between':
         case 'in':
         case 'not-in':
+        case 'starts':
+        case 'contains':
+        case 'matches':
           return false;
       }
     }
@@ -136,6 +163,12 @@ class SearchMatcherImpl implements SearchMatcher {
         return isPresent && values.includes(single);
       case 'not-in':
         return !isPresent || !values.includes(single);
+      case 'starts':
+        return typeof single === 'string' && single.startsWith(String(first));
+      case 'contains':
+        return typeof single === 'string' && single.includes(String(first));
+      case 'matches':
+        return typeof single === 'string' && this._isLike(single, String(first));
       case 'includes':
       case 'intersects':
         return false;

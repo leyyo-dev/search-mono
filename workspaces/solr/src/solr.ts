@@ -291,7 +291,13 @@ export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
       `${index}/query`,
       {
         query: this._textQueryOf(query.query, texts),
-        filter: query.where.map((c) => this._filterOf(c)),
+        filter: query.where.map((f) =>
+          this.foldFilter(f, {
+            leaf: (c) => this._filterOf(c),
+            and: (parts) => `(${parts.join(' AND ')})`,
+            or: (parts) => `(${parts.join(' OR ')})`,
+          }),
+        ),
         sort:
           query.orderBy.length === 0
             ? `score desc, ${ID} asc`
@@ -436,8 +442,9 @@ export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
     switch (op) {
       case 'eq':
         return `${name}:${value(first)}`;
+      // A clause of exclusion alone matches nothing inside a group, so it excludes from all.
       case 'not-eq':
-        return `-${name}:${value(first)}`;
+        return `(*:* -${name}:${value(first)})`;
       case 'gt':
         return `${name}:{${value(first)} TO *]`;
       case 'gte':
@@ -453,10 +460,28 @@ export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
         return `${name}:(${any})`;
       case 'not-in':
       case 'not-intersects':
-        return `-${name}:(${any})`;
+        return `(*:* -${name}:(${any}))`;
       case 'includes':
-        return values.map((v) => `+${name}:${value(v)}`).join(' ');
+        return `(${values.map((v) => `+${name}:${value(v)}`).join(' ')})`;
+      case 'starts':
+        return `${name}:${this._escaped(String(first))}*`;
+      case 'contains':
+        return `${name}:*${this._escaped(String(first))}*`;
+      case 'matches':
+        return `${name}:${String(first)
+          .split(/([*?])/)
+          .map((part) => (part === '*' || part === '?' ? part : this._escaped(part)))
+          .join('')}`;
+      case 'null':
+        return `(*:* -${name}:[* TO *])`;
+      case 'not-null':
+        return `${name}:[* TO *]`;
     }
+  }
+
+  /** A term of the Lucene syntax with its special characters escaped, for a wildcard query. */
+  private _escaped(text: string): string {
+    return text.replace(/[+\-&|!(){}[\]^"~*?:\\/\s]/g, '\\$&');
   }
 
   /** A quoted term or phrase of the Lucene syntax. */

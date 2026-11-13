@@ -23,6 +23,9 @@ import {
   type SearchScalar,
   type SearchSettings,
   type SearchHook,
+  SearchFilterOpItems,
+  type SearchFilter,
+  type SearchFilterOp,
 } from '@leyyo/search';
 import { SearchAlgoliaConfig, type SearchAlgoliaOptions } from './config/algolia.config.ts';
 
@@ -32,6 +35,15 @@ import { SearchAlgoliaConfig, type SearchAlgoliaOptions } from './config/algolia
  * options'.
  */
 export type SearchAlgoliaNative = NonNullable<Parameters<typeof algoliasearch>[2]>;
+
+/** The operators Algolia cannot filter with. */
+const UNSUPPORTED_OPS: readonly SearchFilterOp[] = [
+  'starts',
+  'contains',
+  'matches',
+  'null',
+  'not-null',
+];
 
 /**
  * The setup of `SearchAlgolia`: `.configure(...)`, `.native(...)` with the options of the client,
@@ -268,9 +280,27 @@ export class SearchAlgolia extends SearchBase<Algoliasearch, SearchAlgoliaOption
   }
 
   /** The clauses in Algolia's filter syntax, joined with AND. */
-  private _filtersOf(where: readonly SearchClause[]): string {
-    return where.map((c) => this._filterOf(c)).join(' AND ');
+  private _filtersOf(where: readonly SearchFilter[]): string {
+    // No groups reach here (hasFilterGroups is false).
+    return where
+      .filter((f): f is SearchClause => !('join' in f))
+      .map((c) => this._filterOf(c))
+      .join(' AND ');
   }
+
+  /**
+   * The operators Algolia filters with: not `null` and `not-null` (it filters no missing field)
+   * nor the text ones (no prefix or pattern of a facet).
+   */
+  override get filterOps(): readonly SearchFilterOp[] {
+    return SearchFilterOpItems.filter((o) => !UNSUPPORTED_OPS.includes(o));
+  }
+
+  /**
+   * No groups: Algolia's filters take an OR only between conditions of one kind, inside one AND,
+   * never `(a AND b) OR c`.
+   */
+  override readonly hasFilterGroups: boolean = false;
 
   /** One clause in Algolia's filter syntax. */
   private _filterOf(clause: SearchClause): string {
@@ -303,6 +333,13 @@ export class SearchAlgolia extends SearchBase<Algoliasearch, SearchAlgoliaOption
         return `${name} <= ${String(first)}`;
       case 'between':
         return `${name}:${String(first)} TO ${String(second)}`;
+      // Not in filterOps (UNSUPPORTED_OPS).
+      case 'starts':
+      case 'contains':
+      case 'matches':
+      case 'null':
+      case 'not-null':
+        return '';
     }
   }
 

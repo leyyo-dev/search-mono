@@ -18,6 +18,8 @@ import {
   type SearchSettings,
   type SearchValue,
   type SearchHook,
+  SearchFilterOpItems,
+  type SearchFilterOp,
 } from '@leyyo/search';
 import {
   manticoresearch,
@@ -69,6 +71,8 @@ interface SqlResult {
   readonly error?: string;
 }
 
+/** The text operators of the filters. */
+const TEXT_OPS: readonly SearchFilterOp[] = ['starts', 'contains', 'matches'];
 /** The attribute that keeps the id, as the hex of its UTF-8, for exact filters and sorts. */
 const KEY = '_key';
 /** The attribute that keeps the document as written, JSON text. */
@@ -308,7 +312,15 @@ export class SearchManticore extends SearchBase<ManticoreClient, SearchManticore
       const match = words.map((w, position) => (position === last ? `${w}*` : w)).join(' ');
       conditions.push(`MATCH(${this._text(match)})`);
     }
-    conditions.push(...query.where.map((c) => this._conditionOf(c)));
+    conditions.push(
+      ...query.where.map((f) =>
+        this.foldFilter(f, {
+          leaf: (c) => this._conditionOf(c),
+          and: (parts) => `(${parts.join(' AND ')})`,
+          or: (parts) => `(${parts.join(' OR ')})`,
+        }),
+      ),
+    );
     const { columns, orderBy } = this._sortOf(query);
     const statement =
       `SELECT ${[SOURCE, ...columns].join(', ')} FROM ${this._name(index)}` +
@@ -445,17 +457,35 @@ export class SearchManticore extends SearchBase<ManticoreClient, SearchManticore
       case 'lte':
         return `${column} <= ${literal(first)}`;
       case 'between':
-        return `${column} >= ${literal(first)} AND ${column} <= ${literal(second)}`;
+        return `(${column} >= ${literal(first)} AND ${column} <= ${literal(second)})`;
       case 'in':
       case 'intersects':
         // IN on a JSON array: any of its items.
         return `${column} IN (${list})`;
       case 'includes':
-        return values.map((v) => `${column} IN (${literal(v)})`).join(' AND ');
+        return `(${values.map((v) => `${column} IN (${literal(v)})`).join(' AND ')})`;
       case 'not-in':
       case 'not-intersects':
         return orMissing(`${column} NOT IN (${list})`);
+      // Every document has an id; a field without a value is NULL in the JSON attribute.
+      case 'null':
+        return name === 'id' ? '0 = 1' : `${column} IS NULL`;
+      case 'not-null':
+        return name === 'id' ? '1 = 1' : `${column} IS NOT NULL`;
+      // Not in filterOps: keywords are kept as the hex of their UTF-8.
+      case 'starts':
+      case 'contains':
+      case 'matches':
+        return '0 = 1';
     }
+  }
+
+  /**
+   * Every operator but the text ones: keywords are kept as the hex of their UTF-8 (so they compare
+   * exactly), which no prefix or pattern of the text can be matched against.
+   */
+  override get filterOps(): readonly SearchFilterOp[] {
+    return SearchFilterOpItems.filter((o) => !TEXT_OPS.includes(o));
   }
 
   /**

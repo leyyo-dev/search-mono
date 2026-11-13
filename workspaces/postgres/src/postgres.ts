@@ -275,7 +275,15 @@ export class SearchPostgres extends SearchBase<PgPool, SearchPostgresOptions> {
       conditions.push(`tsv @@ ${tsquery}`);
       rank = `ts_rank(tsv, ${tsquery})`;
     }
-    conditions.push(...query.where.map((c) => this._conditionOf(c, param)));
+    conditions.push(
+      ...query.where.map((f) =>
+        this.foldFilter(f, {
+          leaf: (c) => this._conditionOf(c, param),
+          and: (parts) => `(${parts.join(' AND ')})`,
+          or: (parts) => `(${parts.join(' OR ')})`,
+        }),
+      ),
+    );
     const where = conditions.length === 0 ? '' : ` WHERE ${conditions.join(' AND ')}`;
     const filtered = values.length;
     const orderBy =
@@ -399,6 +407,15 @@ export class SearchPostgres extends SearchBase<PgPool, SearchPostgresOptions> {
           return `NOT (id = ANY(${param([...values])}::text[]))`;
         case 'in':
           return `id = ANY(${param([...values])}::text[])`;
+        case 'starts':
+        case 'contains':
+        case 'matches':
+          return `id LIKE ${param(this._likeOf(op, String(first)))} ESCAPE '\\'`;
+        // Every document has an id.
+        case 'null':
+          return 'false';
+        case 'not-null':
+          return 'true';
         // The base allows only the operators above on `id`.
         case 'gt':
         case 'gte':
@@ -439,6 +456,28 @@ export class SearchPostgres extends SearchBase<PgPool, SearchPostgresOptions> {
         return containsAny(values.map((v) => [v]));
       case 'not-intersects':
         return `NOT (${containsAny(values.map((v) => [v]))})`;
+      case 'starts':
+      case 'contains':
+      case 'matches':
+        return `(doc->>${this._literal(name)}) LIKE ${param(this._likeOf(op, String(first)))} ESCAPE '\\'`;
+      // A document never keeps a null: the field is missing.
+      case 'null':
+        return `NOT (doc ? ${param(name)})`;
+      case 'not-null':
+        return `doc ? ${param(name)}`;
+    }
+  }
+
+  /** The LIKE pattern of a text operator, its own `%`, `_` and `\\` escaped. */
+  private _likeOf(op: 'starts' | 'contains' | 'matches', value: string): string {
+    const escaped = value.replace(/[\\%_]/g, '\\$&');
+    switch (op) {
+      case 'starts':
+        return `${escaped}%`;
+      case 'contains':
+        return `%${escaped}%`;
+      case 'matches':
+        return escaped.replaceAll('*', '%').replaceAll('?', '_');
     }
   }
 

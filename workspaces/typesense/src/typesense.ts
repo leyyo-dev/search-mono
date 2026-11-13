@@ -25,6 +25,8 @@ import {
   type SearchScalar,
   type SearchSettings,
   type SearchHook,
+  SearchFilterOpItems,
+  type SearchFilterOp,
 } from '@leyyo/search';
 import { SearchTypesenseConfig, type SearchTypesenseOptions } from './config/typesense.config.ts';
 
@@ -36,6 +38,15 @@ export type SearchTypesenseNative = Omit<
   ConfigurationOptions,
   'apiKey' | 'nodes' | 'masterNode' | 'readReplicaNodes'
 >;
+
+/** The operators Typesense cannot filter with. */
+const UNSUPPORTED_OPS: readonly SearchFilterOp[] = [
+  'starts',
+  'contains',
+  'matches',
+  'null',
+  'not-null',
+];
 
 /**
  * The setup of `SearchTypesense`: `.configure(...)`, `.native(...)` with the options of the
@@ -232,7 +243,17 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
         : { query_by: texts.join(','), prefix: true, drop_tokens_threshold: 0 }),
       ...(query.where.length === 0
         ? {}
-        : { filter_by: query.where.map((c) => this._filterOf(c)).join(' && ') }),
+        : {
+            filter_by: query.where
+              .map((f) =>
+                this.foldFilter(f, {
+                  leaf: (c) => this._filterOf(c),
+                  and: (parts) => `(${parts.join(' && ')})`,
+                  or: (parts) => `(${parts.join(' || ')})`,
+                }),
+              )
+              .join(' && '),
+          }),
       ...(query.orderBy.length === 0
         ? {}
         : {
@@ -336,7 +357,22 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
         return `${name}:!=${this._listOf(values)}`;
       case 'includes':
         return `(${values.map((v) => `${name}:=${this._valueOf(v)}`).join(' && ')})`;
+      // Not in filterOps (UNSUPPORTED_OPS).
+      case 'starts':
+      case 'contains':
+      case 'matches':
+      case 'null':
+      case 'not-null':
+        return '';
     }
+  }
+
+  /**
+   * Every operator but `null` and `not-null` (Typesense filters no missing field) and the text
+   * ones (its filters have no prefix or pattern of a keyword).
+   */
+  override get filterOps(): readonly SearchFilterOp[] {
+    return SearchFilterOpItems.filter((o) => !UNSUPPORTED_OPS.includes(o));
   }
 
   /** A list of values of a filter expression. */

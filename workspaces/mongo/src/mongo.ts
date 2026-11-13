@@ -16,6 +16,8 @@ import {
   SearchUnavailableError,
   searchMatcher,
   type SearchClause,
+  type SearchFilter,
+  type SearchFilterOp,
   type SearchDocument,
   type SearchErrorClass,
   type SearchField,
@@ -67,6 +69,21 @@ const MAPPINGS = {
 } as const;
 
 const RANGES = { gt: '$gt', gte: '$gte', lt: '$lt', lte: '$lte' } as const;
+/** The operators Atlas Search filters itself; a search with another runs its filter in a $match. */
+const PLAIN_OPS: readonly SearchFilterOp[] = [
+  'eq',
+  'not-eq',
+  'in',
+  'not-in',
+  'intersects',
+  'not-intersects',
+  'includes',
+  'gt',
+  'gte',
+  'lt',
+  'lte',
+  'between',
+];
 
 /** A document of a collection: the id in `_id`, the stamp of its write, the fields. */
 interface StoredDocument {
@@ -308,8 +325,16 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
           { wildcard: { query: `${w}*`, path: texts, allowAnalyzedField: true } }
         : { text: { query: w, path: texts } },
     );
-    const filter = query.where.filter((c) => !this._isNegation(c)).map((c) => this._operatorOf(c));
-    const mustNot = query.where.filter((c) => this._isNegation(c)).map((c) => this._operatorOf(c));
+    // Groups and the operators Atlas Search has no filter for run in a $match after the search.
+    const plain = query.where.every((f) => !('join' in f) && PLAIN_OPS.includes(f.op))
+      ? (query.where as readonly SearchClause[])
+      : undefined;
+    const filter = (plain ?? [])
+      .filter((c) => !this._isNegation(c))
+      .map((c) => this._operatorOf(c));
+    const mustNot = (plain ?? [])
+      .filter((c) => this._isNegation(c))
+      .map((c) => this._operatorOf(c));
     const [result] = await target
       .aggregate<Faceted>([
         {
@@ -333,20 +358,27 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
                       },
                     ]),
                   ),
-            count: { type: 'total' },
+            ...(plain === undefined ? {} : { count: { type: 'total' } }),
           },
         },
-        {
-          $facet: {
-            items: page,
-            meta: [{ $replaceWith: '$$SEARCH_META' }, { $limit: 1 }],
-          },
-        },
+        ...(plain === undefined
+          ? [
+              { $match: this._matchOf(query.where) },
+              { $facet: { items: page, meta: [{ $count: 'n' }] } },
+            ]
+          : [
+              {
+                $facet: {
+                  items: page,
+                  meta: [{ $replaceWith: '$$SEARCH_META' }, { $limit: 1 }],
+                },
+              },
+            ]),
       ])
       .toArray();
     return {
       items: (result?.items ?? []).map((d) => this._documentOf(d)),
-      total: result?.meta[0]?.count?.total ?? 0,
+      total: result?.meta[0]?.count?.total ?? result?.meta[0]?.n ?? 0,
     };
   }
 
@@ -512,7 +544,7 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
     return clause.op === 'not-eq' || clause.op === 'not-in' || clause.op === 'not-intersects';
   }
 
-  /** A clause as an operator of Atlas Search; a negation as its positive form. */
+  /** A plain clause as an operator of Atlas Search; a negation as its positive form. */
   private _operatorOf(clause: SearchClause): mongodb.Document {
     const { op, values } = clause;
     const path = clause.name === 'id' ? '_id' : clause.name;
@@ -535,38 +567,80 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
         return { range: { path, [op]: first } };
       case 'between':
         return { range: { path, gte: first, lte: second } };
+      // Never given: they run in the $match (PLAIN_OPS).
+      case 'starts':
+      case 'contains':
+      case 'matches':
+      case 'null':
+      case 'not-null':
+        return {};
     }
   }
 
-  /** The clauses as a filter of MongoDB's query language. */
-  private _matchOf(where: readonly SearchClause[]): mongodb.Document {
-    const parts = where.map((clause) => {
-      const { op, values } = clause;
-      const path = clause.name === 'id' ? '_id' : clause.name;
-      const [first, second] = values;
-      switch (op) {
-        case 'eq':
-          return { [path]: { $eq: first } };
-        case 'not-eq':
-          return { [path]: { $ne: first } };
-        case 'in':
-        case 'intersects':
-          return { [path]: { $in: [...values] } };
-        case 'not-in':
-        case 'not-intersects':
-          return { [path]: { $nin: [...values] } };
-        case 'includes':
-          return { [path]: { $all: [...values] } };
-        case 'gt':
-        case 'gte':
-        case 'lt':
-        case 'lte':
-          return { [path]: { [RANGES[op]]: first } };
-        case 'between':
-          return { [path]: { $gte: first, $lte: second } };
-      }
-    });
+  /** The filter as one of MongoDB's query language. */
+  private _matchOf(where: readonly SearchFilter[]): mongodb.Document {
+    const parts = where.map((f) =>
+      this.foldFilter<mongodb.Document>(f, {
+        leaf: (c) => this._conditionOf(c),
+        and: (items) => ({ $and: items }),
+        or: (items) => ({ $or: items }),
+      }),
+    );
     return parts.length === 0 ? {} : { $and: parts };
+  }
+
+  /** A clause as a condition of MongoDB's query language. */
+  private _conditionOf(clause: SearchClause): mongodb.Document {
+    const { op, values } = clause;
+    const path = clause.name === 'id' ? '_id' : clause.name;
+    const [first, second] = values;
+    const escaped = String(first).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    switch (op) {
+      case 'eq':
+        return { [path]: { $eq: first } };
+      case 'not-eq':
+        return { [path]: { $ne: first } };
+      case 'in':
+      case 'intersects':
+        return { [path]: { $in: [...values] } };
+      case 'not-in':
+      case 'not-intersects':
+        return { [path]: { $nin: [...values] } };
+      case 'includes':
+        return { [path]: { $all: [...values] } };
+      case 'gt':
+      case 'gte':
+      case 'lt':
+      case 'lte':
+        return { [path]: { [RANGES[op]]: first } };
+      case 'between':
+        return { [path]: { $gte: first, $lte: second } };
+      case 'starts':
+        return { [path]: { $regex: `^${escaped}` } };
+      case 'contains':
+        return { [path]: { $regex: escaped } };
+      case 'matches':
+        return {
+          [path]: {
+            $regex: `^${String(first)
+              .split(/([*?])/)
+              .map((part) =>
+                part === '*'
+                  ? '.*'
+                  : part === '?'
+                    ? '.'
+                    : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+              )
+              .join('')}$`,
+            $options: 's',
+          },
+        };
+      // A document never keeps a null: the field is missing.
+      case 'null':
+        return { [path]: { $exists: false } };
+      case 'not-null':
+        return { [path]: { $exists: true } };
+    }
   }
 
   /**

@@ -25,6 +25,8 @@ import {
   type SearchScalar,
   type SearchSettings,
   type SearchHook,
+  SearchFilterOpItems,
+  type SearchFilterOp,
 } from '@leyyo/search';
 import {
   SearchAzureConfig,
@@ -432,7 +434,17 @@ export class SearchAzure extends SearchBase<
       ...(searchFields === undefined ? {} : { searchFields: [...searchFields] }),
       ...(query.where.length === 0
         ? {}
-        : { filter: query.where.map((c) => this._filterOf(c)).join(' and ') }),
+        : {
+            filter: query.where
+              .map((f) =>
+                this.foldFilter(f, {
+                  leaf: (c) => this._filterOf(c),
+                  and: (parts) => `(${parts.join(' and ')})`,
+                  or: (parts) => `(${parts.join(' or ')})`,
+                }),
+              )
+              .join(' and '),
+          }),
       ...(query.orderBy.length === 0
         ? {}
         : { orderBy: query.orderBy.map((o) => `${o.name} ${o.direction}`) }),
@@ -473,7 +485,22 @@ export class SearchAzure extends SearchBase<
         return any(this._inOf('t', values));
       case 'not-intersects':
         return `not ${any(this._inOf('t', values))}`;
+      // A collection without items is null or empty.
+      case 'null':
+        return clause.isArray ? `not ${name}/any()` : `${name} eq null`;
+      case 'not-null':
+        return clause.isArray ? `${name}/any()` : `${name} ne null`;
+      // Not in filterOps: OData filters have no prefix or pattern of a text.
+      case 'starts':
+      case 'contains':
+      case 'matches':
+        return 'false';
     }
+  }
+
+  /** Every operator but the text ones: OData filters have no prefix or pattern of a text. */
+  override get filterOps(): readonly SearchFilterOp[] {
+    return SearchFilterOpItems.filter((o) => o !== 'starts' && o !== 'contains' && o !== 'matches');
   }
 
   /**
