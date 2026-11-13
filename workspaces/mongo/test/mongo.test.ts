@@ -200,6 +200,40 @@ describe('[3.1] MongoDB Atlas Search', { timeout: 60_000 }, () => {
     const engine = SearchMongo.create().configure(NOWHERE).attach();
     await expect(engine.connect()).rejects.toMatchObject({ code: 'leyyo.search.ambiguous-share' });
   });
+
+  it.skipIf(url === undefined)(
+    '[3.1.8] keeps the analyzer of a language per text field, and changes the index only when it changes',
+    async () => {
+      const { store, engine } = await open();
+      const index = `leyyo_langs_${String(process.pid)}`;
+      const collection = store.connected.db.collection(index);
+      await engine.ensureIndex(index, {
+        fields: { title: { type: 'text', language: 'en' }, code: 'keyword' },
+      });
+      try {
+        const [made]: Record<string, unknown>[] = await collection
+          .listSearchIndexes('search')
+          .toArray();
+        expect(made?.['latestDefinition']).toMatchObject({
+          mappings: { fields: { title: { type: 'string', analyzer: 'lucene.english' } } },
+        });
+        await engine.upsert(index, [{ id: 'a', title: 'Harbors closed' }]);
+        expect((await engine.search(index, { query: 'harbor closed' })).total).toBe(1);
+        const updated = vi.spyOn(Object.getPrototypeOf(collection), 'updateSearchIndex');
+        await engine.ensureIndex(index, {
+          fields: { title: { type: 'text', language: 'en' }, code: 'keyword' },
+        });
+        expect(updated).not.toHaveBeenCalled();
+        await engine.ensureIndex(index, { fields: { title: 'text', code: 'keyword' } });
+        expect(updated).toHaveBeenCalledOnce();
+        await engine.upsert(index, [{ id: 'a', title: 'Harbors closed' }]);
+        // Without a stem, the whole word is needed again.
+        expect((await engine.search(index, { query: 'harbor closed' })).total).toBe(0);
+      } finally {
+        await engine.dropIndex(index);
+      }
+    },
+  );
 });
 
 describe('[3.2] config', () => {

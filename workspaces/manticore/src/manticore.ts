@@ -18,6 +18,7 @@ import {
   type SearchSettings,
   type SearchValue,
   type SearchHook,
+  type SearchLanguage,
   SearchFilterOpItems,
   type SearchFilterOp,
   SEARCH_FACET_VALUES,
@@ -93,6 +94,22 @@ const MAX_MATCHES = 1000;
 const QUOTA = /maxed out|too many requests|queue is full/i;
 /** A positive 63-bit mask, for the numeric ids. */
 const ID_MASK = (1n << 63n) - 1n;
+/** The `morphology` of a table, by language. */
+const MORPHOLOGIES: Readonly<Record<SearchLanguage, string>> = {
+  en: 'stem_en',
+  tr: 'libstemmer_tr',
+  de: 'libstemmer_de',
+  fr: 'libstemmer_fr',
+  es: 'libstemmer_es',
+  it: 'libstemmer_it',
+  pt: 'libstemmer_pt',
+  nl: 'libstemmer_nl',
+  ru: 'stem_ru',
+};
+/** How many words of the dictionary `CALL SUGGEST` gives for a word with a typo. */
+const SUGGESTIONS = 10;
+/** A word of the dictionary that can stand in a `MATCH` as it is. */
+const PLAIN_WORD = /^[\p{L}\p{N}]+$/u;
 
 /**
  * A Manticore Search engine: `SearchManticore.create().configure(SEARCH_MANTICORE_CONFIG).attach()`
@@ -108,6 +125,17 @@ export class SearchManticore extends SearchBase<ManticoreClient, SearchManticore
   override readonly hasFacets: boolean = true;
   /** A GROUP BY of the JSON attribute takes an array as one value. */
   override readonly hasArrayFacets: boolean = false;
+  /** `morphology` is a setting of the whole table. */
+  override readonly hasFieldLanguages: boolean = false;
+  /** `OPTION field_weights` of a search. */
+  override readonly hasFieldWeights: boolean = true;
+  /** Synonyms in the query: every word an `OR` group of itself and its synonyms. */
+  override readonly hasSynonyms: boolean = true;
+  /**
+   * Typos through `CALL SUGGEST` on a table with `min_infix_len`: the words of the dictionary 1 edit
+   * away (from 5 letters) or 2 (from 9) join a word of the query as alternatives.
+   */
+  override readonly hasTypoSettings: boolean = true;
   private readonly _library: SearchManticoreNative;
 
   /** The setup of a Manticore engine. */
@@ -127,6 +155,11 @@ export class SearchManticore extends SearchBase<ManticoreClient, SearchManticore
   ) {
     super('manticore', name, settings, library, hooks);
     this._library = library ?? {};
+  }
+
+  /** The stemmers of Manticore: its own for English and Russian, libstemmer for the others. */
+  override get languages(): readonly SearchLanguage[] {
+    return Object.keys(MORPHOLOGIES) as SearchLanguage[];
   }
 
   /** Creates the clients of the endpoints and checks that the server answers. */
@@ -184,10 +217,17 @@ export class SearchManticore extends SearchBase<ManticoreClient, SearchManticore
       `${SOURCE} string`,
       `${VALUES} json`,
     ];
+    const language = Object.values(shape.fields).find((f) => f.language !== undefined)?.language;
+    const settings = [
+      "min_prefix_len='1'",
+      // The infixes feed the dictionary that `CALL SUGGEST` reads.
+      ...(shape.typos === true ? ["min_infix_len='2'"] : []),
+      ...(language === undefined ? [] : [`morphology='${MORPHOLOGIES[language]}'`]),
+    ];
     await this._sql(
       native,
       'ensure-index',
-      `CREATE TABLE ${this._name(index)} (${columns.join(', ')}) min_prefix_len='1'`,
+      `CREATE TABLE ${this._name(index)} (${columns.join(', ')}) ${settings.join(' ')}`,
     );
   }
 
@@ -312,9 +352,7 @@ export class SearchManticore extends SearchBase<ManticoreClient, SearchManticore
         await this.countDocuments(native, index);
         return { items: [], total: 0 };
       }
-      // Lowercase words of letters and digits: no operator of the full-text syntax among them.
-      const last = words.length - 1;
-      const match = words.map((w, position) => (position === last ? `${w}*` : w)).join(' ');
+      const match = await this._matchOf(native, index, query.shape, words);
       conditions.push(`MATCH(${this._text(match)})`);
     }
     conditions.push(
@@ -332,7 +370,7 @@ export class SearchManticore extends SearchBase<ManticoreClient, SearchManticore
       (conditions.length === 0 ? '' : ` WHERE ${conditions.join(' AND ')}`) +
       ` ORDER BY ${orderBy.join(', ')}` +
       ` LIMIT ${String(query.offset)}, ${String(query.limit)}` +
-      ` OPTION max_matches=${String(MAX_MATCHES)}, cutoff=0; SHOW META`;
+      ` OPTION max_matches=${String(MAX_MATCHES)}, cutoff=0${this._weightsOf(query.shape)}; SHOW META`;
     const [rows, meta] = await this._sql(native, 'search', statement);
     const total = (meta?.data ?? []).find((r) => r['Variable_name'] === 'total_found')?.['Value'];
     return {
@@ -342,6 +380,65 @@ export class SearchManticore extends SearchBase<ManticoreClient, SearchManticore
         ? {}
         : { facets: await this._facetsOf(native, index, query, conditions) }),
     };
+  }
+
+  /**
+   * The full-text query of the words: each word, its synonyms and (with typos) the words of the
+   * dictionary a typo away, as an `OR` group; the last word also as a prefix. Words are lowercase
+   * runs of letters and digits, so no operator of the full-text syntax gets through.
+   */
+  private async _matchOf(
+    native: ManticoreClient,
+    index: string,
+    shape: SearchIndexShape,
+    words: readonly string[],
+  ): Promise<string> {
+    const last = words.length - 1;
+    const terms = await Promise.all(
+      words.map(async (w, position) => {
+        const alternatives = new Set([w, ...shape.synonyms.filter((g) => g.includes(w)).flat()]);
+        if (shape.typos === true) {
+          for (const typo of await this._typosOf(native, index, w)) {
+            alternatives.add(typo);
+          }
+        }
+        const prefix = position === last ? `${w}*` : undefined;
+        if (alternatives.size === 1) {
+          return prefix ?? w;
+        }
+        return `(${[...alternatives, ...(prefix === undefined ? [] : [prefix])].join(' | ')})`;
+      }),
+    );
+    return terms.join(' ');
+  }
+
+  /** The words of the dictionary of a table a typo away from a word (`CALL SUGGEST`). */
+  private async _typosOf(native: ManticoreClient, index: string, word: string): Promise<string[]> {
+    const edits = word.length < 5 ? 0 : word.length < 9 ? 1 : 2;
+    if (edits === 0) {
+      return [];
+    }
+    const [suggested] = await this._sql(
+      native,
+      'search',
+      `CALL SUGGEST(${this._text(word)}, ${this._text(index)}, ${String(edits)} AS max_edits, ${String(SUGGESTIONS)} AS limit)`,
+    );
+    return (suggested?.data ?? []).flatMap((r) => {
+      const suggestion = r['suggest'];
+      return typeof suggestion === 'string' &&
+        PLAIN_WORD.test(suggestion) &&
+        Number(r['distance']) <= edits
+        ? [suggestion]
+        : [];
+    });
+  }
+
+  /** `, field_weights=(...)` of the text fields with a weight other than 1, or nothing. */
+  private _weightsOf(shape: SearchIndexShape): string {
+    const weights = Object.entries(shape.fields)
+      .filter(([, f]) => f.type === 'text' && f.weight !== 1)
+      .map(([name, f]) => `${name}=${String(f.weight)}`);
+    return weights.length === 0 ? '' : `, field_weights=(${weights.join(', ')})`;
   }
 
   /**

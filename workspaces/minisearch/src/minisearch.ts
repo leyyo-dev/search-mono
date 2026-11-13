@@ -1,4 +1,8 @@
-import MiniSearch, { type Options, type SearchOptions as MiniOptions } from 'minisearch';
+import MiniSearch, {
+  type Options,
+  type Query,
+  type SearchOptions as MiniOptions,
+} from 'minisearch';
 import { logger, type HookSet } from '@leyyo/core';
 import {
   SearchBase,
@@ -23,6 +27,9 @@ type TextRecord = Record<string, string>;
 
 /** The keys of MiniSearch's search options that the options of the engine set. */
 const OWN_KEYS = ['fuzzy', 'maxFuzzy', 'prefix'] as const;
+
+/** The edits a word of a query may be away when typos are on: none below 5 letters, 2 from 9. */
+const typoEdits = (term: string): number => (term.length < 5 ? 0 : term.length < 9 ? 1 : 2);
 
 /**
  * The library's own options of `.native(...)`: the options of MiniSearch that no value carries,
@@ -76,6 +83,12 @@ export type MiniSearchData = Map<string, MiniSearchIndex>;
 export class SearchMinisearch extends SearchBase<MiniSearchData, SearchMinisearchOptions> {
   /** Counts facets in the process (`searchMatcher`). */
   override readonly hasFacets: boolean = true;
+  /** Boosts the text fields by their weight (`boost` of a search). */
+  override readonly hasFieldWeights: boolean = true;
+  /** Searches the synonyms of every word of a query too (a query tree of `OR` groups). */
+  override readonly hasSynonyms: boolean = true;
+  /** Turns `fuzzy` on (1 edit from 5 letters, 2 from 9) or off. */
+  override readonly hasTypoSettings: boolean = true;
   private readonly _library: SearchMinisearchNative;
   private _search: MiniOptions = {};
 
@@ -233,7 +246,10 @@ export class SearchMinisearch extends SearchBase<MiniSearchData, SearchMinisearc
     }
     const scores = new Map<string, number>();
     const found: SearchDocument[] = [];
-    for (const { id, score } of mini.search(query.query, this._search)) {
+    const options = this._optionsOf(shape);
+    const asked: Query =
+      shape.synonyms.length === 0 ? query.query : this._treeOf(shape, query.query, options);
+    for (const { id, score } of mini.search(asked, options)) {
       const document = documents.get(String(id));
       if (document !== undefined) {
         scores.set(document.id, score);
@@ -245,6 +261,46 @@ export class SearchMinisearch extends SearchBase<MiniSearchData, SearchMinisearc
 
   protected errorClassOf(): SearchErrorClass | undefined {
     return undefined;
+  }
+
+  /** The options of a search in an index: the weights as `boost`, `fuzzy` from `typos`. */
+  private _optionsOf(shape: SearchIndexShape): MiniOptions {
+    const boost: Record<string, number> = { ...this._search.boost };
+    for (const [name, field] of Object.entries(shape.fields)) {
+      if (field.type === 'text' && field.weight !== 1) {
+        boost[name] = field.weight;
+      }
+    }
+    return {
+      ...this._search,
+      boost,
+      ...(shape.typos === undefined ? {} : { fuzzy: shape.typos ? typoEdits : false }),
+    };
+  }
+
+  /**
+   * The query as a tree: every word an `OR` group of itself and its synonyms, the groups joined
+   * with `AND`; each word keeps the prefix and fuzzy of its place in the whole query.
+   */
+  private _treeOf(shape: SearchIndexShape, text: string, options: MiniOptions): Query {
+    const tokenize: (text: string) => string[] =
+      this._library.tokenize ?? (MiniSearch.getDefault('tokenize') as (text: string) => string[]);
+    const processTerm: (term: string) => string | string[] | null | undefined | false =
+      this._library.processTerm ??
+      (MiniSearch.getDefault('processTerm') as (term: string) => string);
+    const terms = tokenize(text)
+      .flatMap((t) => processTerm(t))
+      .filter((t): t is string => typeof t === 'string' && t.length > 0);
+    const { prefix, fuzzy } = options;
+    return {
+      combineWith: 'AND',
+      queries: terms.map((term, i) => ({
+        combineWith: 'OR',
+        queries: [...new Set([term, ...shape.synonyms.filter((g) => g.includes(term)).flat()])],
+        prefix: typeof prefix === 'function' ? prefix(term, i, terms) : prefix === true,
+        fuzzy: typeof fuzzy === 'function' ? fuzzy(term, i, terms) : (fuzzy ?? false),
+      })),
+    };
   }
 
   /** A MiniSearch instance over the `text` fields of a shape, with the options of `.native(...)`. */

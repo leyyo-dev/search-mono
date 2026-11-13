@@ -100,6 +100,21 @@ An index is a real-time table, made with `min_prefix_len='1'`:
   `SearchQueryError`.
 - The total is `total_found` of `SHOW META`, exact (`cutoff=0`, `max_matches=1000`).
 
+## Index settings
+
+- Languages: all nine through `morphology` (`stem_en`, `stem_ru`, `libstemmer_tr`, `_de`, `_fr`,
+  `_es`, `_it`, `_pt`, `_nl`), one per table.
+- Weights: `OPTION field_weights=(title=10)` of every search.
+- Synonyms: written into the `MATCH` (`(couch | sofa | couch*)`); no `wordforms` files on the
+  server.
+- Typos: a table with `typos: true` is made with `min_infix_len='2'`; a search asks
+  `CALL SUGGEST` for the words of the dictionary 1 edit away (from 5 letters) or 2 (from 9) and
+  adds them to the word as alternatives. Manticore's own `OPTION fuzzy` (Buddy) drops the prefix
+  and `OR` of the query, so it is not used.
+- On a later `ensureIndex` weights and synonyms change at once (they live in the query); the
+  language and typos stay as the table was made (an `ALTER` does not reindex the documents): drop
+  the index and make it again.
+
 ## Errors
 
 No answer (refused, broken, timed out) is `SearchUnavailableError`; 401 and 403

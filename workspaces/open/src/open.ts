@@ -18,7 +18,10 @@ import {
   type SearchSettings,
   type SearchHook,
   SEARCH_FACET_VALUES,
+  SearchLanguageItems,
+  searchMatcher,
   type SearchFacets,
+  type SearchLanguage,
 } from '@leyyo/search';
 import { SearchOpenConfig, type SearchOpenOptions } from './config/open.config.ts';
 
@@ -62,6 +65,19 @@ const PROPERTIES: Readonly<Record<SearchFieldType, Types.Common_Mapping.Property
   date: { type: 'date', format: 'epoch_millis' },
 };
 
+/** The built-in language analyzer of a language. */
+const ANALYZERS: Readonly<Record<SearchLanguage, string>> = {
+  en: 'english',
+  tr: 'turkish',
+  de: 'german',
+  fr: 'french',
+  es: 'spanish',
+  it: 'italian',
+  pt: 'portuguese',
+  nl: 'dutch',
+  ru: 'russian',
+};
+
 /**
  * An OpenSearch engine: `SearchOpen.create().configure(SEARCH_OPEN_CONFIG).attach()` reads
  * `SEARCH_OPEN_*`, `.configure({ nodes, username, password })` takes the options. An index is an OpenSearch index mapped with `dynamic: false`: the declared
@@ -71,6 +87,12 @@ const PROPERTIES: Readonly<Record<SearchFieldType, Types.Common_Mapping.Property
  */
 export class SearchOpen extends SearchBase<Client, SearchOpenOptions> {
   override readonly hasFacets: boolean = true;
+  /** Boosts the text fields by their weight in the query (`title^3`). */
+  override readonly hasFieldWeights: boolean = true;
+  /** Searches the synonyms of a word of a query too (expanded in the query). */
+  override readonly hasSynonyms: boolean = true;
+  /** `fuzziness: 'AUTO'` on the words of a query, or none. */
+  override readonly hasTypoSettings: boolean = true;
   private readonly _library: SearchOpenNative;
 
   /** The setup of an OpenSearch engine. */
@@ -90,6 +112,11 @@ export class SearchOpen extends SearchBase<Client, SearchOpenOptions> {
   ) {
     super('open', name, settings, library, hooks);
     this._library = library ?? {};
+  }
+
+  /** The built-in language analyzers, one per text field. */
+  override get languages(): readonly SearchLanguage[] {
+    return SearchLanguageItems;
   }
 
   /** Creates the client; the nodes and the credentials of the options win over `.native(...)`. */
@@ -142,9 +169,19 @@ export class SearchOpen extends SearchBase<Client, SearchOpenOptions> {
     index: string,
     shape: SearchIndexShape,
   ): Promise<void> {
+    // The analyzer of a mapped text field never changes: it keeps its mapping.
+    const result = await native.indices.getMapping({ index });
+    const known = Object.values(result.body)[0]?.mappings.properties ?? {};
+    const properties = this._propertiesOf(shape);
+    for (const [name, property] of Object.entries(properties)) {
+      const mapped = known[name];
+      if (property.type === 'text' && mapped?.type === 'text') {
+        properties[name] = mapped;
+      }
+    }
     await native.indices.putMapping({
       index,
-      body: { dynamic: false, properties: this._propertiesOf(shape) },
+      body: { dynamic: false, properties },
     });
   }
 
@@ -313,7 +350,10 @@ export class SearchOpen extends SearchBase<Client, SearchOpenOptions> {
       [ID_KEY]: { type: 'keyword' },
     };
     for (const [name, field] of Object.entries(shape.fields)) {
-      properties[name] = PROPERTIES[field.type];
+      properties[name] =
+        field.language === undefined
+          ? PROPERTIES[field.type]
+          : { type: 'text', analyzer: ANALYZERS[field.language] };
     }
     return properties;
   }
@@ -334,23 +374,69 @@ export class SearchOpen extends SearchBase<Client, SearchOpenOptions> {
     if (query.query !== '') {
       const fields = Object.entries(query.shape.fields)
         .filter(([, f]) => f.type === 'text')
-        .map(([name]) => name);
+        .map(([name, f]) => (f.weight === 1 ? name : `${name}^${String(f.weight)}`));
       const chunks = query.query.split(/\s+/).filter((c) => WORDY.test(c));
       if (fields.length === 0) {
         must.push({ match_none: {} });
       }
+      const isFuzzy = query.shape.typos === true;
       chunks.forEach((chunk, position) => {
-        must.push({
-          multi_match: {
-            query: chunk,
-            fields,
-            type: position === chunks.length - 1 ? 'bool_prefix' : 'cross_fields',
-            operator: 'and',
-          },
-        });
+        const isLast = position === chunks.length - 1;
+        const alike = this._alikeOf(query.shape, chunk);
+        must.push(
+          alike === undefined
+            ? this._matchOf(chunk, fields, isLast, isFuzzy)
+            : {
+                bool: {
+                  should: alike.map((w) => this._matchOf(w, fields, isLast, isFuzzy)),
+                  minimum_should_match: 1,
+                },
+              },
+        );
       });
     }
     return { bool: { must, filter } };
+  }
+
+  /** The group of synonyms of a chunk of one word; none when it has none. */
+  private _alikeOf(shape: SearchIndexShape, chunk: string): readonly string[] | undefined {
+    const words = searchMatcher.words(chunk);
+    const [word] = words;
+    return words.length === 1 && word !== undefined
+      ? shape.synonyms.find((g) => g.includes(word))
+      : undefined;
+  }
+
+  /**
+   * The match of a chunk in the text fields: all its words in one of them, the last chunk also as a
+   * prefix; with typos a word may be an edit or two away (`fuzziness: 'AUTO'`, which
+   * `cross_fields` cannot take, so `best_fields` then).
+   */
+  private _matchOf(chunk: string, fields: string[], isLast: boolean, isFuzzy: boolean): Dsl {
+    const fuzzy: Dsl = {
+      multi_match: {
+        query: chunk,
+        fields,
+        type: 'best_fields',
+        operator: 'and',
+        fuzziness: 'AUTO',
+      },
+    };
+    if (!isLast) {
+      return isFuzzy
+        ? fuzzy
+        : { multi_match: { query: chunk, fields, type: 'cross_fields', operator: 'and' } };
+    }
+    const prefix: Dsl = {
+      multi_match: {
+        query: chunk,
+        fields,
+        type: 'bool_prefix',
+        operator: 'and',
+        ...(isFuzzy ? { fuzziness: 'AUTO' } : {}),
+      },
+    };
+    return isFuzzy ? { bool: { should: [prefix, fuzzy], minimum_should_match: 1 } } : prefix;
   }
 
   /** A clause as a query: a negation as the exclusion of what it names. */

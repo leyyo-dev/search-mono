@@ -62,14 +62,14 @@ of `opensearch` into `.native(...)` and leave the user out.
 An index is an OpenSearch index with `dynamic: false`: the declared fields are mapped, other
 fields are only kept in `_source` and given back as they were.
 
-| Field     | Mapping                               |
-| --------- | ------------------------------------- |
-| `id`      | `keyword` (also the `_id`), for sorts |
-| `text`    | `text` (standard analyzer)            |
-| `keyword` | `keyword`                             |
-| `number`  | `double`                              |
-| `boolean` | `boolean`                             |
-| `date`    | `date`, `format: 'epoch_millis'`      |
+| Field     | Mapping                                |
+| --------- | -------------------------------------- |
+| `id`      | `keyword` (also the `_id`), for sorts  |
+| `text`    | `text` (standard or language analyzer) |
+| `keyword` | `keyword`                              |
+| `number`  | `double`                               |
+| `boolean` | `boolean`                              |
+| `date`    | `date`, `format: 'epoch_millis'`       |
 
 A new field of the spec is added to an existing index; a field of another type fails with
 `SearchQueryError`. Writes are bulk calls with `refresh: 'wait_for'`, so they show in searches
@@ -77,6 +77,14 @@ when they return (after up to the index's refresh interval, 1 s by default); a w
 that does not exist fails instead of making one. A query matches the documents that have every
 word of it in some `text` field, the last word also as a prefix; without a sort the best matches
 come first, then by `id`.
+
+Index settings: all nine languages, per field, as the built-in analyzers (`english`, `turkish`,
+`german`, `french`, `spanish`, `italian`, `portuguese`, `dutch`, `russian`); weights as field
+boosts in the query (`title^3`); synonyms expanded in the query (a one-word chunk of a group finds
+any word of it; a prefix is not expanded), so a change takes effect without touching the index;
+typos `true` as `fuzziness: 'AUTO'` (`best_fields`, so the words of one chunk must then be in one
+field), `false` and none as exact words. The analyzer of a mapped text field never changes: a
+later language of an existing field is ignored (make a new index to change it).
 
 <!-- lists:start -->
 

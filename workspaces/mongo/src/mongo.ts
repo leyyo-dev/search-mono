@@ -27,6 +27,7 @@ import {
   type SearchSettings,
   type SearchValue,
   type SearchHook,
+  type SearchLanguage,
   SEARCH_FACET_VALUES,
   type SearchFacets,
 } from '@leyyo/search';
@@ -70,6 +71,22 @@ const MAPPINGS = {
   date: 'number',
 } as const;
 
+/** The analyzer of Atlas Search of each language. */
+const ANALYZERS: Readonly<Record<SearchLanguage, string>> = {
+  en: 'lucene.english',
+  tr: 'lucene.turkish',
+  de: 'lucene.german',
+  fr: 'lucene.french',
+  es: 'lucene.spanish',
+  it: 'lucene.italian',
+  pt: 'lucene.portuguese',
+  nl: 'lucene.dutch',
+  ru: 'lucene.russian',
+};
+
+/** The shortest word that matches with one typo, and with two. */
+const TYPO_LENGTHS = [4, 8] as const;
+
 const RANGES = { gt: '$gt', gte: '$gte', lt: '$lt', lte: '$lte' } as const;
 /** The operators Atlas Search filters itself; a search with another runs its filter in a $match. */
 const PLAIN_OPS: readonly SearchFilterOp[] = [
@@ -93,6 +110,12 @@ interface StoredDocument {
   readonly [field: string]: SearchValue | undefined;
 }
 
+/** The mapping of a field in the definition of a search index. */
+interface FieldMapping {
+  readonly type: string;
+  readonly analyzer?: string;
+}
+
 /** What a search aggregation gives: the page and the count. */
 interface Faceted {
   readonly items: StoredDocument[];
@@ -108,13 +131,17 @@ interface Faceted {
  * `.configure({ url, database })` takes the options. At bootstrap it shares an attached
  * `DocumentMongodb` with the same parameters and `.native(...)`, or opens one of its own, which it
  * closes with itself. An index is a collection with the Atlas Search index `search` (static
- * mappings: `text` fields as `string`, keywords as `token`, numbers and dates as `number`, booleans
- * as `boolean`); making or changing it waits until it is ready. A search with words runs `$search`
- * (every word, the last as a `wildcard` prefix, the conditions as `filter` / `mustNot`); one
- * without runs a plain aggregation. A write waits until the search index shows it.
+ * mappings: `text` fields as `string` with the analyzer of their language, keywords as `token`,
+ * numbers and dates as `number`, booleans as `boolean`); making or changing it waits until it is
+ * ready. A search with words runs `$search` (every word or one of its synonyms, fuzzy when typos
+ * are on, the last also as a `wildcard` prefix, boosted by the weights of the fields, the
+ * conditions as `filter` / `mustNot`); one without runs a plain aggregation. A write waits until the search index shows it.
  */
 export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
   override readonly hasFacets: boolean = true;
+  override readonly hasFieldWeights: boolean = true;
+  override readonly hasSynonyms: boolean = true;
+  override readonly hasTypoSettings: boolean = true;
   private readonly _library: SearchMongoNative | undefined;
   /** The collections known to have the search index. */
   private readonly _known = new Set<string>();
@@ -139,6 +166,11 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
   ) {
     super('mongo', name, settings, library, hooks);
     this._library = library;
+  }
+
+  /** Every language of `SearchLanguage`: Atlas Search has a Lucene analyzer for each. */
+  override get languages(): readonly SearchLanguage[] {
+    return Object.keys(ANALYZERS) as SearchLanguage[];
   }
 
   /** The store of `@leyyo/document-mongodb` it works on, its own or a shared one, once it is open. */
@@ -320,17 +352,12 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
         ...this._facetsOf(query, result),
       };
     }
-    const texts = Object.entries(query.shape.fields)
-      .filter(([, f]) => f.type === 'text')
-      .map(([n]) => n);
+    const texts = Object.entries(query.shape.fields).filter(([, f]) => f.type === 'text');
     if (texts.length === 0) {
       return { items: [], total: 0 };
     }
     const must = words.map((w, i) =>
-      i === words.length - 1
-        ? // Words are runs of letters and digits, so they never carry the syntax of a wildcard.
-          { wildcard: { query: `${w}*`, path: texts, allowAnalyzedField: true } }
-        : { text: { query: w, path: texts } },
+      this._wordOperatorOf(w, i === words.length - 1, query.shape, texts),
     );
     // Groups and the operators Atlas Search has no filter for run in a $match after the search.
     const plain = query.where.every((f) => !('join' in f) && PLAIN_OPS.includes(f.op))
@@ -455,31 +482,87 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
       : undefined;
   }
 
-  /** The definition of the search index of a shape: static mappings of the declared fields. */
+  /**
+   * The operator of one word of a query over the text fields: the word (analyzed by each field's
+   * analyzer, with `fuzzy` when typos are on), the last word also as a `wildcard` prefix, and the
+   * other words of its synonym groups; any of them matches. With different weights each field is
+   * its own path, its score boosted by its weight.
+   */
+  private _wordOperatorOf(
+    word: string,
+    isLast: boolean,
+    shape: SearchIndexShape,
+    texts: readonly (readonly [string, SearchField])[],
+  ): mongodb.Document {
+    const isWeighted = new Set(texts.map(([, f]) => f.weight)).size > 1;
+    const paths: { path: string | string[]; boost?: number }[] = isWeighted
+      ? texts.map(([n, f]) => ({ path: n, boost: f.weight }))
+      : [{ path: texts.map(([n]) => n) }];
+    const synonyms = [...new Set(shape.synonyms.filter((g) => g.includes(word)).flat())].filter(
+      (s) => s !== word,
+    );
+    const operators = paths.flatMap(({ path, boost }) => {
+      const score = boost === undefined ? {} : { score: { boost: { value: boost } } };
+      return [
+        { text: { query: word, path, ...this._fuzzyOf(word, shape), ...score } },
+        // Words are runs of letters and digits, so they never carry the syntax of a wildcard.
+        ...(isLast
+          ? [{ wildcard: { query: `${word}*`, path, allowAnalyzedField: true, ...score } }]
+          : []),
+        ...synonyms.map((s) => ({ text: { query: s, path, ...score } })),
+      ];
+    });
+    return operators.length === 1
+      ? (operators[0] ?? {})
+      : { compound: { should: operators, minimumShouldMatch: 1 } };
+  }
+
+  /**
+   * The `fuzzy` option of a word when typos are on: one edit from 4 letters, two from 8; none
+   * otherwise (exact words, as Atlas Search does by default).
+   */
+  private _fuzzyOf(word: string, shape: SearchIndexShape): { fuzzy?: { maxEdits: number } } {
+    if (shape.typos !== true) {
+      return {};
+    }
+    const maxEdits = TYPO_LENGTHS.filter((l) => word.length >= l).length;
+    return maxEdits === 0 ? {} : { fuzzy: { maxEdits } };
+  }
+
+  /**
+   * The definition of the search index of a shape: static mappings of the declared fields, a text
+   * field with the analyzer of its language.
+   */
   private _definitionOf(shape: SearchIndexShape): mongodb.Document {
-    const fields: Record<string, { type: string }> = {
+    const fields: Record<string, FieldMapping> = {
       _id: { type: 'token' },
       [STAMP]: { type: 'token' },
     };
     for (const [name, field] of Object.entries(shape.fields)) {
-      fields[name] = { type: MAPPINGS[(field satisfies SearchField).type] };
+      fields[name] = {
+        type: MAPPINGS[(field satisfies SearchField).type],
+        ...(field.language === undefined ? {} : { analyzer: ANALYZERS[field.language] }),
+      };
     }
     return { mappings: { dynamic: false, fields } };
   }
 
-  /** Whether the definition of an index has the mappings of another definition. */
+  /** Whether the definition of an index has the mappings (types and analyzers) of another. */
   private _sameMappings(current: unknown, wanted: mongodb.Document): boolean {
     const mappings = (
-      current as { mappings?: { fields?: Record<string, { type?: string }> } } | undefined
+      current as { mappings?: { fields?: Record<string, Partial<FieldMapping>> } } | undefined
     )?.mappings?.fields;
-    const fields = (wanted['mappings'] as { fields: Record<string, { type: string }> }).fields;
+    const fields = (wanted['mappings'] as { fields: Record<string, FieldMapping> }).fields;
     if (mappings === undefined) {
       return false;
     }
     const names = Object.keys(fields);
     return (
       names.length === Object.keys(mappings).length &&
-      names.every((n) => mappings[n]?.type === fields[n]?.type)
+      names.every(
+        (n) =>
+          mappings[n]?.type === fields[n]?.type && mappings[n]?.analyzer === fields[n]?.analyzer,
+      )
     );
   }
 

@@ -392,6 +392,115 @@ describe('[3.1] Azure AI Search', () => {
     expect(engine.mapError(status(503))).toBeInstanceOf(SearchUnavailableError);
     await engine.close();
   });
+
+  it('[3.1.10] makes an index with analyzers, a weights profile and a synonym map first', async () => {
+    const { options, received } = fake(({ method, path, body }) =>
+      method === 'PUT' && path.startsWith('/synonymmaps(') ? [201, body] : undefined,
+    );
+    const engine = attach('settings', options);
+    await engine.connect();
+    await engine.ensureIndex('docs', {
+      fields: {
+        title: { type: 'text', weight: 5, language: 'pt' },
+        body: 'text',
+        lang: 'keyword',
+      },
+      language: 'tr',
+      synonyms: [
+        ['sofa', 'couch'],
+        ['tv', 'television'],
+      ],
+    });
+    const map = received.find((r) => r.path.startsWith('/synonymmaps('));
+    expect(map).toMatchObject({
+      method: 'PUT',
+      path: "/synonymmaps('docs-synonyms')",
+      body: { name: 'docs-synonyms', format: 'solr', synonyms: 'sofa, couch\ntv, television' },
+    });
+    const at = received.findIndex((r) => r.method === 'POST' && r.path === '/indexes');
+    expect(at).toBeGreaterThan(received.findIndex((r) => r.path.startsWith('/synonymmaps(')));
+    const made = received[at];
+    const fields = made?.body?.['fields'] as Record<string, unknown>[];
+    expect(fields.find((f) => f['name'] === 'title')).toMatchObject({
+      analyzer: 'pt-PT.lucene',
+      synonymMaps: ['docs-synonyms'],
+    });
+    expect(fields.find((f) => f['name'] === 'body')).toMatchObject({
+      analyzer: 'tr.lucene',
+      synonymMaps: ['docs-synonyms'],
+    });
+    expect(fields.find((f) => f['name'] === 'lang')).not.toHaveProperty('analyzer');
+    expect(made?.body).toMatchObject({
+      defaultScoringProfile: 'leyyo-weights',
+      scoringProfiles: [{ name: 'leyyo-weights', text: { weights: { title: 5, body: 1 } } }],
+    });
+    await engine.close();
+  });
+
+  it('[3.1.11] an existing index keeps its analyzers, drops the weights and the synonym map', async () => {
+    const existing = {
+      name: 'docs',
+      fields: [
+        { name: 'id', type: 'Edm.String', key: true },
+        {
+          name: 'title',
+          type: 'Edm.String',
+          analyzer: 'en.lucene',
+          synonymMaps: ['docs-synonyms'],
+        },
+      ],
+      scoringProfiles: [
+        { name: 'leyyo-weights', text: { weights: { title: 5 } } },
+        { name: 'own', text: { weights: { title: 2 } } },
+      ],
+      defaultScoringProfile: 'leyyo-weights',
+    };
+    const { options, received } = fake(({ method, path }) => {
+      if (method === 'GET' && path === "/indexes('docs')") {
+        return [200, existing];
+      }
+      return method === 'DELETE' && path.startsWith('/synonymmaps(') ? [204, undefined] : undefined;
+    });
+    const engine = attach('update-settings', options);
+    await engine.connect();
+    await engine.ensureIndex('docs', {
+      fields: { title: { type: 'text', language: 'de' }, body: { type: 'text', language: 'de' } },
+    });
+    const put = received.find((r) => r.method === 'PUT' && r.path === "/indexes('docs')");
+    const fields = put?.body?.['fields'] as Record<string, unknown>[];
+    expect(fields.find((f) => f['name'] === 'title')).toMatchObject({
+      analyzer: 'en.lucene',
+      synonymMaps: [],
+    });
+    expect(fields.find((f) => f['name'] === 'body')).toMatchObject({ analyzer: 'de.lucene' });
+    expect(put?.body?.['scoringProfiles']).toEqual([
+      { name: 'own', text: { weights: { title: 2 } } },
+    ]);
+    expect(put?.body).not.toHaveProperty('defaultScoringProfile');
+    expect(received.at(-1)).toMatchObject({
+      method: 'DELETE',
+      path: "/synonymmaps('docs-synonyms')",
+    });
+    await engine.close();
+  });
+
+  it('[3.1.12] with typos on gives the words fuzzy terms; with a language the last word whole', async () => {
+    const { options, received } = fake(() => undefined);
+    const engine = attach('typos', options);
+    await engine.connect();
+    engine.define('fuzzy', { fields: { name: 'text' }, typos: true });
+    await engine.search('fuzzy', { query: 'lighthoose keeper of sea' });
+    expect(received.at(-1)?.body).toMatchObject({
+      search: '+(lighthoose OR lighthoose~2) +(keeper OR keeper~1) +of +sea*',
+    });
+    engine.define('spoken', { fields: { name: 'text' }, language: 'en' });
+    await engine.search('spoken', { query: 'quiet harbors' });
+    expect(received.at(-1)?.body).toMatchObject({ search: '+quiet +(harbors OR harbors*)' });
+    engine.define('plain', { fields: { name: 'text' }, typos: false });
+    await engine.search('plain', { query: 'quiet harb' });
+    expect(received.at(-1)?.body).toMatchObject({ search: '+quiet +harb*' });
+    await engine.close();
+  });
 });
 
 describe('[3.2] config', () => {

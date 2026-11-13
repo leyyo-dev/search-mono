@@ -70,16 +70,17 @@ answers, dropping it drops both. A document is kept under its id with KV `upsert
 was given (dates as epoch milliseconds, undeclared fields stored, never indexed); reads are KV
 `get`s. The type mapping of the collection indexes only the declared fields and `id`:
 
-| Field            | Mapping                                                          |
-| ---------------- | ---------------------------------------------------------------- |
-| `text`           | `text` with `leyyo_words`: runs of letters and digits, lowercase |
-| `keyword`, `id`  | `text` with the `keyword` analyzer, doc values                   |
-| `number`, `date` | `number`, doc values                                             |
-| `boolean`        | `boolean`                                                        |
+| Field            | Mapping                                                                                         |
+| ---------------- | ----------------------------------------------------------------------------------------------- |
+| `text`           | `text` with `leyyo_words`: runs of letters and digits, lowercase; with a language, its analyzer |
+| `keyword`, `id`  | `text` with the `keyword` analyzer, doc values                                                  |
+| `number`, `date` | `number`, doc values                                                                            |
+| `boolean`        | `boolean`                                                                                       |
 
 Arrays are mapped like their items, without doc values. A new field of the spec is added to the
 mapping and the service builds the index again in the background: until it is done, searches may
-miss documents. A field of another type fails with `SearchQueryError`. The Search service learns of
+miss documents; a text field whose language changed takes its new analyzer the same way. A field
+of another type fails with `SearchQueryError`. The Search service learns of
 a new collection a moment after the data service; making an index tries again until it does, within
 `waitMs`.
 
@@ -95,14 +96,26 @@ index is built again after a change of its fields, the wait tries again until it
 ## Searching
 
 - The query: a conjunction of one query per word (the words of `searchMatcher`, lowercase), each a
-  `term` in one of the `text` fields, the last a `prefix`. The analyzer cuts words the same way, so
-  matching is exact; there is no stemming and no typo tolerance.
+  `match` in one of the `text` fields (analyzed like the field), the last also a `prefix`.
+  `leyyo_words` cuts words the same way, so without a language matching is exact.
 - Conditions: `term`, `numericRange` and `booleanField` queries in the conjunction; negations go to
   `must_not` of a boolean query, so a document without the field matches them.
 - Sort: field sorts (`string` for keywords and `id`, `number` for numbers and dates), documents
   without the field last; without a sort the service's score. `skip` and `limit` cut the page,
   `total_rows` is the total, and the documents come from KV in the order of the hits.
 - `count` is the total of `match_all`.
+
+## Index settings
+
+- **Languages**: all of `SearchLanguage`, per text field, as the service's built-in analyzers of
+  the same names (`en`, `tr`, `de`, `fr`, `es`, `it`, `pt`, `nl`, `ru`). A query word that is a
+  stop word of the field's language finds nothing in that field (`match` of no token matches
+  nothing).
+- **Weights**: with different weights every query of a field is boosted by its weight.
+- **Synonyms**: expanded in the query (the word or any word of its groups, a disjunction), so no
+  synonym source is needed and a change takes effect at once. The prefix of the last word applies
+  to the typed word only.
+- **Typos**: `typos: true` sets `fuzziness` on the `match` of each word: 1 from 4 letters, 2 from 8. `false` and unset match exact words (the service's default).
 
 <!-- lists:start -->
 

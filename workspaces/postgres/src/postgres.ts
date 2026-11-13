@@ -18,6 +18,7 @@ import {
   type SearchSettings,
   type SearchValue,
   type SearchHook,
+  type SearchLanguage,
   SEARCH_FACET_VALUES,
   type SearchFacets,
 } from '@leyyo/search';
@@ -72,10 +73,47 @@ const DUPLICATE_TABLE = '42P07';
 
 const RANGES = { gt: '>', gte: '>=', lt: '<', lte: '<=' } as const;
 
+/** The text search configuration of each language. */
+const CONFIGS: Readonly<Record<SearchLanguage, string>> = {
+  en: 'english',
+  tr: 'turkish',
+  de: 'german',
+  fr: 'french',
+  es: 'spanish',
+  it: 'italian',
+  pt: 'portuguese',
+  nl: 'dutch',
+  ru: 'russian',
+};
+
+/** The configuration of a text field without a language: lowercased words, nothing else. */
+const SIMPLE = 'simple';
+
+/** The weight classes of a `tsvector`, in the order of the weights array of `ts_rank`. */
+const CLASSES = ['D', 'C', 'B', 'A'] as const;
+
+/** A weight class of a `tsvector`. */
+type WeightClass = (typeof CLASSES)[number];
+
+/** How a `text` field goes into the `tsv` column. */
+interface TextColumn {
+  /** The name of the field. */
+  readonly name: string;
+  /** Its text search configuration. */
+  readonly config: string;
+  /** Its weight, 1 to 10. */
+  readonly weight: number;
+  /** Its weight class. */
+  readonly weightClass: WeightClass;
+}
+
 /** What the comment of an index table holds. */
 interface TableComment {
   readonly leyyo: 'search';
-  /** The `text` fields the `tsv` column is made of, sorted. */
+  /**
+   * The `text` fields the `tsv` column is made of, sorted: the name, with `:config` when not
+   * `simple` and `@class` when not `D`.
+   */
   readonly texts: readonly string[];
 }
 
@@ -92,13 +130,16 @@ interface Row {
  * `.configure({ host, database, user, password, schema })` takes the options. At bootstrap it
  * shares an attached `SqlPostgres` with the same connection parameters and `.native(...)`, or
  * opens one of its own, which it closes with itself. An index is a table of the same name
- * (`id text`, `doc jsonb`, `tsv tsvector` generated from the `text` fields with the `simple`
- * configuration) with GIN indexes on `tsv` and `doc`; its comment keeps the text fields. A query
- * matches every word as a lexeme, the last also as a prefix, ranked by `ts_rank`; conditions and
+ * (`id text`, `doc jsonb`, `tsv tsvector` generated from the `text` fields, each with the
+ * configuration of its language, `simple` without one, and the class of its weight) with GIN
+ * indexes on `tsv` and `doc`; its comment keeps the text fields. A query matches every word (or
+ * one of its synonyms) as a lexeme, the last also as a prefix, ranked by `ts_rank`; conditions and
  * sorts run on the JSON of the document.
  */
 export class SearchPostgres extends SearchBase<PgPool, SearchPostgresOptions> {
   override readonly hasFacets: boolean = true;
+  override readonly hasFieldWeights: boolean = true;
+  override readonly hasSynonyms: boolean = true;
   private readonly _library: SearchPostgresNative | undefined;
   private _database: SqlPostgres | undefined;
   private _isOwned = false;
@@ -120,6 +161,11 @@ export class SearchPostgres extends SearchBase<PgPool, SearchPostgresOptions> {
   ) {
     super('postgres', name, settings, library, hooks);
     this._library = library;
+  }
+
+  /** Every language of `SearchLanguage`: PostgreSQL ships a configuration for each. */
+  override get languages(): readonly SearchLanguage[] {
+    return Object.keys(CONFIGS) as SearchLanguage[];
   }
 
   /** The connection of `@leyyo/sql-postgres` it works on, its own or a shared one, once it is open. */
@@ -200,7 +246,7 @@ export class SearchPostgres extends SearchBase<PgPool, SearchPostgresOptions> {
     const table = this._table(index);
     const known = await this._commentFor(native, index, 'ensure-index');
     const texts = this._textsOf(shape);
-    if (known.texts.join(',') === texts.join(',')) {
+    if (known.texts.join(',') === this._describedOf(texts).join(',')) {
       return;
     }
     // Dropping the column drops its index too.
@@ -272,11 +318,10 @@ export class SearchPostgres extends SearchBase<PgPool, SearchPostgresOptions> {
     let rank: string | undefined;
     const words = searchMatcher.words(query.query);
     if (words.length > 0) {
-      // Words are runs of letters and digits, so they never carry the syntax of a tsquery.
-      const text = words.map((w, i) => (i === words.length - 1 ? `${w}:*` : w)).join(' & ');
-      const tsquery = `to_tsquery('simple', ${param(text)})`;
+      const tsquery = this._tsqueryOf(words, query.shape, param);
       conditions.push(`tsv @@ ${tsquery}`);
-      rank = `ts_rank(tsv, ${tsquery})`;
+      const weights = this._rankWeightsOf(this._textsOf(query.shape));
+      rank = `ts_rank(${weights === undefined ? '' : `${weights}, `}tsv, ${tsquery})`;
     }
     conditions.push(
       ...query.where.map((f) =>
@@ -370,33 +415,109 @@ export class SearchPostgres extends SearchBase<PgPool, SearchPostgresOptions> {
     return SQL_CLASSES.find(([sql]) => mapped instanceof (sql as typeof SqlQueryError))?.[1];
   }
 
-  /** The `text` fields of a shape, sorted. */
-  private _textsOf(shape: SearchIndexShape): string[] {
-    return Object.entries(shape.fields)
+  /**
+   * The `text` fields of a shape, sorted, with their configuration and weight class. The distinct
+   * weights of the index, from low to high, take the classes `D`, `C`, `B`, `A`; with more than
+   * four of them neighbouring weights share a class. One weight for all keeps every field in `D`.
+   */
+  private _textsOf(shape: SearchIndexShape): TextColumn[] {
+    const fields = Object.entries(shape.fields)
       .filter(([, f]) => f.type === 'text')
-      .map(([n]) => n)
-      .sort();
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    const weights = [...new Set(fields.map(([, f]) => f.weight))].sort((a, b) => a - b);
+    const spread = Math.max(weights.length, CLASSES.length);
+    return fields.map(([name, f]) => ({
+      name,
+      config: f.language === undefined ? SIMPLE : CONFIGS[f.language],
+      weight: f.weight,
+      weightClass:
+        CLASSES[Math.floor((weights.indexOf(f.weight) * CLASSES.length) / spread)] ?? 'D',
+    }));
+  }
+
+  /** The text fields as the comment of an index table keeps them. */
+  private _describedOf(texts: readonly TextColumn[]): string[] {
+    return texts.map(
+      (t) =>
+        `${t.name}${t.config === SIMPLE ? '' : `:${t.config}`}${t.weightClass === 'D' ? '' : `@${t.weightClass}`}`,
+    );
+  }
+
+  /**
+   * The weights array of `ts_rank` (`D`, `C`, `B`, `A`): each class weighs the highest weight of
+   * its fields, divided by 10. None when every field is in one class: the default ranking.
+   */
+  private _rankWeightsOf(texts: readonly TextColumn[]): string | undefined {
+    if (new Set(texts.map((t) => t.weightClass)).size < 2) {
+      return undefined;
+    }
+    // The shape was checked by the base: weights are whole numbers from 1 to 10.
+    const weights = CLASSES.map(() => 0);
+    texts.forEach((t) => {
+      const at = CLASSES.indexOf(t.weightClass);
+      weights[at] = Math.max(weights[at] ?? 0, t.weight / 10);
+    });
+    return `'{${weights.join(',')}}'::float4[]`;
+  }
+
+  /**
+   * The tsquery of the words of a query: every word must match (`&&`), in any configuration of the
+   * text fields, or as one of its synonyms (`||`); the last word is also matched as a prefix.
+   * Words are runs of letters and digits, so they never carry the syntax of a tsquery; they go
+   * through `param` all the same.
+   */
+  private _tsqueryOf(
+    words: readonly string[],
+    shape: SearchIndexShape,
+    param: (value: unknown) => string,
+  ): string {
+    const configs = [...new Set(this._textsOf(shape).map((t) => t.config))];
+    if (configs.length === 0) {
+      configs.push(SIMPLE);
+    }
+    const placeholders = new Map<string, string>();
+    const placeholder = (text: string): string => {
+      const known = placeholders.get(text);
+      if (known !== undefined) {
+        return known;
+      }
+      const made = param(text);
+      placeholders.set(text, made);
+      return made;
+    };
+    const parts = words.map((w, i) => {
+      const others = shape.synonyms.filter((g) => g.includes(w)).flat();
+      const texts = [
+        i === words.length - 1 ? `${w}:*` : w,
+        ...new Set(others.filter((o) => o !== w)),
+      ];
+      const terms = configs.flatMap((c) =>
+        texts.map((t) => `to_tsquery('${c}', ${placeholder(t)})`),
+      );
+      return `(${terms.join(' || ')})`;
+    });
+    return `(${parts.join(' && ')})`;
   }
 
   /**
    * The expression of the `tsv` column: the strings of every text field (a text or an array of
-   * texts) with the `simple` configuration.
+   * texts) with its configuration, set to its weight class when that is not `D`.
    */
-  private _tsvectorOf(texts: readonly string[]): string {
+  private _tsvectorOf(texts: readonly TextColumn[]): string {
     if (texts.length === 0) {
       return `''::tsvector`;
     }
     return texts
-      .map(
-        (t) =>
-          `jsonb_to_tsvector('simple'::regconfig, coalesce(doc->${this._literal(t)}, 'null'::jsonb), '["string"]'::jsonb)`,
-      )
+      .map((t) => {
+        const vector = `jsonb_to_tsvector('${t.config}'::regconfig, coalesce(doc->${this._literal(t.name)}, 'null'::jsonb), '["string"]'::jsonb)`;
+        return t.weightClass === 'D' ? vector : `setweight(${vector}, '${t.weightClass}')`;
+      })
       .join(' || ');
   }
 
   /** The statement that writes the comment of an index table. */
-  private _commentOf(table: string, texts: readonly string[]): string {
-    const comment: TableComment = { leyyo: 'search', texts };
+  private _commentOf(table: string, texts: readonly TextColumn[]): string {
+    const comment: TableComment = { leyyo: 'search', texts: this._describedOf(texts) };
     return `COMMENT ON TABLE ${table} IS ${this._literal(JSON.stringify(comment))}`;
   }
 

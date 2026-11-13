@@ -98,6 +98,34 @@ describe('[3.1] Typesense', { timeout: 60_000 }, () => {
     await engine.dropIndex(index);
     await engine.close();
   });
+
+  it.skipIf(url === undefined)(
+    '[3.1.6] brings the language and the synonyms of an existing index to the spec',
+    async () => {
+      const engine = attach('settings');
+      await engine.connect();
+      const index = `leyyo_settings_${String(process.pid)}`;
+      await engine.ensureIndex(index, {
+        fields: { name: 'text' },
+        synonyms: [
+          ['sofa', 'couch'],
+          ['tv', 'television'],
+        ],
+      });
+      await engine.ensureIndex(index, {
+        fields: { name: { type: 'text', language: 'de' } },
+        synonyms: [['sofa', 'couch']],
+      });
+      const { fields } = await engine.native.collections(index).retrieve();
+      expect(fields.find((f) => f.name === 'name')).toMatchObject({ locale: 'de', stem: true });
+      const { synonyms } = await engine.native.apiCall.get<{ synonyms: { id: string }[] }>(
+        `/collections/${index}/synonyms`,
+      );
+      expect(synonyms.map((s) => s.id)).toEqual(['leyyo-0']);
+      await engine.dropIndex(index);
+      await engine.close();
+    },
+  );
 });
 
 describe('[3.2] config', () => {

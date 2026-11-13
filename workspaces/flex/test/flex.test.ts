@@ -100,6 +100,30 @@ describe('[3.1] FlexSearch', () => {
     expect((await engine.search('codes')).total).toBe(1);
     await engine.close();
   });
+
+  it('[3.1.7] synonyms of a second ensureIndex apply in place; the last word stays a prefix', async () => {
+    const engine = SearchFlex.create('same').configure({}).attach();
+    await engine.connect();
+    await engine.ensureIndex('rooms', { fields: { name: 'text' } });
+    const found = async (query: string): Promise<string[]> =>
+      (await engine.search('rooms', { query })).items.map((d) => d.id).sort();
+    try {
+      await engine.upsert('rooms', [
+        { id: 's1', name: 'Red sofa' },
+        { id: 's2', name: 'Blue couch' },
+      ]);
+      expect(await found('couch')).toEqual(['s2']);
+      await engine.ensureIndex('rooms', {
+        fields: { name: 'text' },
+        synonyms: [['sofa', 'couch']],
+      });
+      expect(await found('couch')).toEqual(['s1', 's2']);
+      expect(await found('red couch')).toEqual(['s1']);
+      expect(await found('blue cou')).toEqual(['s2']);
+    } finally {
+      await engine.close();
+    }
+  });
 });
 
 describe('[3.2] config', () => {

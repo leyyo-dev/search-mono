@@ -113,6 +113,34 @@ describe('[3.1] Elasticsearch', { timeout: 60_000 }, () => {
       }
     },
   );
+
+  it.skipIf(url === undefined)(
+    '[3.1.5] a text field keeps its analyzer when the spec changes; typos match a single word',
+    async () => {
+      const engine = SearchElastic.create('settings').configure(server).attach();
+      await engine.connect();
+      const index = `leyyo_settings_${String(process.pid)}`;
+      try {
+        await engine.ensureIndex(index, { fields: { title: 'text' }, language: 'en' });
+        await engine.ensureIndex(index, {
+          fields: { title: { type: 'text', language: 'de' }, body: 'text' },
+          language: 'fr',
+          typos: true,
+        });
+        const mapping = await engine.native.indices.getMapping({ index });
+        expect(mapping[index]?.mappings.properties).toMatchObject({
+          title: { type: 'text', analyzer: 'english' },
+          body: { type: 'text', analyzer: 'french' },
+        });
+        await engine.upsert(index, [{ id: 'a', title: 'Lighthouse' }]);
+        const found = await engine.search(index, { query: 'lighthoose' });
+        expect(found.items.map((i) => i.id)).toEqual(['a']);
+      } finally {
+        await engine.dropIndex(index);
+        await engine.close();
+      }
+    },
+  );
 });
 
 describe('[3.2] config', () => {

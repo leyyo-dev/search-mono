@@ -1,4 +1,7 @@
-import { Index, type IndexOptions } from 'flexsearch';
+import { Charset, Encoder, Index, type EncoderOptions, type IndexOptions } from 'flexsearch';
+import german from 'flexsearch/lang/de';
+import english from 'flexsearch/lang/en';
+import french from 'flexsearch/lang/fr';
 import { logger, type HookSet } from '@leyyo/core';
 import {
   SearchBase,
@@ -12,6 +15,7 @@ import {
   type SearchQuery,
   type SearchSettings,
   type SearchHook,
+  type SearchLanguage,
 } from '@leyyo/search';
 import { SearchFlexConfig, type SearchFlexOptions } from './config/flex.config.ts';
 
@@ -34,6 +38,13 @@ export class SearchFlexSetup extends SearchSetup<
 > {}
 
 const log = logger.named('leyyo.search.flex');
+
+/** The language packs FlexSearch bundles: a stemmer, stop words and contractions each. */
+const LANGUAGE_PACKS: Readonly<Partial<Record<SearchLanguage, EncoderOptions>>> = {
+  en: english,
+  de: german,
+  fr: french,
+};
 
 /** An index of the FlexSearch engine: its shape, its documents and the FlexSearch index. */
 export interface FlexSearchIndex {
@@ -59,6 +70,10 @@ export type FlexSearchData = Map<string, FlexSearchIndex>;
 export class SearchFlex extends SearchBase<FlexSearchData, SearchFlexOptions> {
   /** Counts facets in the process (`searchMatcher`). */
   override readonly hasFacets: boolean = true;
+  /** One FlexSearch index holds every text field of a document, so one language per index. */
+  override readonly hasFieldLanguages: boolean = false;
+  /** Searches the synonyms of every word of a query too. */
+  override readonly hasSynonyms: boolean = true;
   private readonly _library: SearchFlexNative;
   private _index: IndexOptions | undefined;
 
@@ -79,6 +94,11 @@ export class SearchFlex extends SearchBase<FlexSearchData, SearchFlexOptions> {
   ) {
     super('flex', name, settings, library, hooks);
     this._library = library ?? {};
+  }
+
+  /** The languages of FlexSearch's bundled language packs. */
+  override get languages(): readonly SearchLanguage[] {
+    return Object.keys(LANGUAGE_PACKS) as SearchLanguage[];
   }
 
   /** Takes the options of FlexSearch's `Index`: the defaults, `.native(...)`, then the options. */
@@ -120,7 +140,7 @@ export class SearchFlex extends SearchBase<FlexSearchData, SearchFlexOptions> {
     index: string,
     shape: SearchIndexShape,
   ): Promise<void> {
-    native.set(index, { shape, documents: new Map(), index: this._newIndex() });
+    native.set(index, { shape, documents: new Map(), index: this._newIndex(shape) });
     return Promise.resolve();
   }
 
@@ -130,12 +150,11 @@ export class SearchFlex extends SearchBase<FlexSearchData, SearchFlexOptions> {
     shape: SearchIndexShape,
   ): Promise<void> {
     const entry = this._indexOf(native, index, 'ensure-index');
-    const isSame =
-      this._textFieldsOf(entry.shape).join('\n') === this._textFieldsOf(shape).join('\n');
+    const isSame = this._keyOf(entry.shape) === this._keyOf(shape);
     entry.shape = shape;
     if (!isSame) {
       entry.index.clear();
-      entry.index = this._newIndex();
+      entry.index = this._newIndex(shape);
       for (const document of entry.documents.values()) {
         this._add(entry, document);
       }
@@ -198,33 +217,86 @@ export class SearchFlex extends SearchBase<FlexSearchData, SearchFlexOptions> {
     index: string,
     query: SearchQuery,
   ): Promise<SearchPage> {
-    const { documents, index: flex } = this._indexOf(native, index, 'search');
-    if (query.query === '' || searchMatcher.words(query.query).length === 0) {
+    const { documents, index: flex, shape } = this._indexOf(native, index, 'search');
+    const words = searchMatcher.words(query.query);
+    if (query.query === '' || words.length === 0) {
       return Promise.resolve(searchMatcher.page(documents.values(), query));
     }
     if (documents.size === 0) {
       return Promise.resolve({ items: [], total: 0 });
     }
-    const ids = flex.search(query.query, { limit: documents.size });
-    const scores = new Map<string, number>();
-    const found: SearchDocument[] = [];
-    ids.forEach((i, position) => {
-      const document = documents.get(String(i));
-      if (document !== undefined) {
-        scores.set(document.id, ids.length - position);
-        found.push(document);
-      }
-    });
+    const scores = words.some((w) => shape.synonyms.some((g) => g.includes(w)))
+      ? this._synonymScores(flex, shape, words, documents.size)
+      : this._scores(flex, query.query, documents.size);
+    const found = [...scores.keys()].flatMap((i) => documents.get(i) ?? []);
     return Promise.resolve(searchMatcher.page(found, query, scores));
+  }
+
+  /** The ids a query finds with their scores, higher first: FlexSearch's order of relevance. */
+  private _scores(flex: Index, text: string, limit: number): Map<string, number> {
+    const ids = flex.search(text, { limit });
+    return new Map(ids.map((i, position) => [String(i), ids.length - position]));
+  }
+
+  /**
+   * The scores of a query with synonyms: one search per word and synonym, a word matched by the
+   * best of them, a document kept only when it matches every word, its score their sum.
+   */
+  private _synonymScores(
+    flex: Index,
+    shape: SearchIndexShape,
+    words: readonly string[],
+    limit: number,
+  ): Map<string, number> {
+    let scores: Map<string, number> | undefined;
+    for (const word of words) {
+      const hits = new Map<string, number>();
+      for (const term of new Set([
+        word,
+        ...shape.synonyms.filter((g) => g.includes(word)).flat(),
+      ])) {
+        for (const [id, score] of this._scores(flex, term, limit)) {
+          hits.set(id, Math.max(hits.get(id) ?? 0, score));
+        }
+      }
+      const next = new Map<string, number>();
+      for (const [id, score] of hits) {
+        const before = scores === undefined ? 0 : scores.get(id);
+        if (before !== undefined) {
+          next.set(id, before + score);
+        }
+      }
+      scores = next;
+    }
+    return scores ?? new Map<string, number>();
   }
 
   protected errorClassOf(): SearchErrorClass | undefined {
     return undefined;
   }
 
-  /** A FlexSearch index with the options taken at open. */
-  private _newIndex(): Index {
-    return new Index(this._index);
+  /**
+   * A FlexSearch index with the options taken at open; an index with a language gets an encoder
+   * of FlexSearch's language pack in place of the `encoder` of `.native(...)`.
+   */
+  private _newIndex(shape: SearchIndexShape): Index {
+    const language = this._indexLanguageOf(shape);
+    const pack = language === undefined ? undefined : LANGUAGE_PACKS[language];
+    return new Index(
+      pack === undefined
+        ? this._index
+        : { ...this._index, encoder: new Encoder(Charset.Default).assign(pack) },
+    );
+  }
+
+  /** The language of the text fields of a shape (one per index), if any. */
+  private _indexLanguageOf(shape: SearchIndexShape): SearchLanguage | undefined {
+    return Object.values(shape.fields).find((f) => f.language !== undefined)?.language;
+  }
+
+  /** What a FlexSearch index is built from (the text fields, the language), as a text. */
+  private _keyOf(shape: SearchIndexShape): string {
+    return [String(this._indexLanguageOf(shape)), ...this._textFieldsOf(shape)].join('\n');
   }
 
   /** Adds the texts of a document to the FlexSearch index, when it has any. */

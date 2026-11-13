@@ -25,6 +25,7 @@ import {
   type SearchScalar,
   type SearchSettings,
   type SearchHook,
+  type SearchLanguage,
   SearchFilterOpItems,
   type SearchFilterOp,
   SEARCH_FACET_VALUES,
@@ -71,6 +72,17 @@ const OWN_KEYS = ['apiKey', 'nodes', 'masterNode', 'readReplicaNodes'] as const;
  */
 const ID_KEY = '_id';
 
+/** The languages Typesense stems (Snowball), each its own `locale`. */
+const LANGUAGES: readonly SearchLanguage[] = ['en', 'tr', 'de', 'fr', 'es', 'it', 'pt', 'nl', 'ru'];
+
+/** The ids of the synonyms of an index start with it; others are left alone. */
+const SYNONYM_ID = 'leyyo-';
+
+/** A synonym of a collection as the server lists it. */
+interface SynonymOf {
+  readonly id: string;
+}
+
 /** The most documents a search gives at once. */
 const MAX_PAGE = 250;
 
@@ -79,11 +91,19 @@ const MAX_PAGE = 250;
  * `SEARCH_TYPESENSE_*`, `.configure({ nodes, apiKey })` takes the options. An index is a Typesense
  * collection: every declared field is in its schema as optional, with a copy of the id in `_id`
  * to sort by; undeclared fields are kept without being indexed. A query needs every one of its
- * words, the last one as a prefix; Typesense's typo tolerance stays on. A search sorts by at most
- * three keys, `id` among them.
+ * words, the last one as a prefix; Typesense's typo tolerance stays on unless the spec turns it
+ * off. A search sorts by at most three keys, `id` among them. A text field with a language has its
+ * `locale` and is stemmed (`stem: true`); the weights of text fields are `query_by_weights`; the
+ * synonyms are multi-way synonyms of the collection.
  */
 export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> {
   override readonly hasFacets: boolean = true;
+  /** `query_by_weights` of every search with a query. */
+  override readonly hasFieldWeights: boolean = true;
+  /** Multi-way synonyms of the collection, `leyyo-{n}` for the n-th group. */
+  override readonly hasSynonyms: boolean = true;
+  /** `num_typos` of every search: 2 when on, 0 when off, the server's default when not given. */
+  override readonly hasTypoSettings: boolean = true;
   private readonly _library: SearchTypesenseNative;
 
   /** The setup of a Typesense engine. */
@@ -103,6 +123,11 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
   ) {
     super('typesense', name, settings, library, hooks);
     this._library = library ?? {};
+  }
+
+  /** Every language of the spec: Typesense stems each with its Snowball stemmer. */
+  override get languages(): readonly SearchLanguage[] {
+    return LANGUAGES;
   }
 
   /** Creates the client; the nodes and the API key of the options win over `.native(...)`. */
@@ -145,6 +170,7 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
         ...Object.entries(shape.fields).map(([n, f]) => this._fieldOf(n, f)),
       ],
     });
+    await this._putSynonyms(native, index, shape);
   }
 
   protected async updateIndex(
@@ -161,7 +187,12 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
     for (const [name, field] of Object.entries(shape.fields)) {
       const wanted = this._fieldOf(name, field);
       const current = known.get(name);
-      if (current?.type === wanted.type && current.sort === (wanted.sort ?? current.sort)) {
+      if (
+        current?.type === wanted.type &&
+        current.sort === (wanted.sort ?? current.sort) &&
+        (current.locale ?? '') === (wanted.locale ?? '') &&
+        (current.stem ?? false) === (wanted.stem ?? false)
+      ) {
         continue;
       }
       if (current !== undefined) {
@@ -172,6 +203,7 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
     if (changes.length > 0) {
       await native.collections(index).update({ fields: changes });
     }
+    await this._putSynonyms(native, index, shape);
   }
 
   protected async removeIndex(native: Client, index: string): Promise<void> {
@@ -230,9 +262,8 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
     index: string,
     query: SearchQuery,
   ): Promise<SearchPage> {
-    const texts = Object.entries(query.shape.fields)
-      .filter(([, f]) => f.type === 'text')
-      .map(([n]) => n);
+    const texts = Object.entries(query.shape.fields).filter(([, f]) => f.type === 'text');
+    const { typos } = query.shape;
     if (query.query !== '' && texts.length === 0) {
       // Nothing is searched; still fail on a missing index.
       await native.collections(index).retrieve();
@@ -242,7 +273,14 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
       q: query.query === '' ? '*' : query.query,
       ...(query.query === ''
         ? {}
-        : { query_by: texts.join(','), prefix: true, drop_tokens_threshold: 0 }),
+        : {
+            query_by: texts.map(([n]) => n).join(','),
+            // Without weights Typesense ranks a match in an earlier field higher.
+            query_by_weights: texts.map(([, f]) => String(f.weight)).join(','),
+            prefix: true,
+            drop_tokens_threshold: 0,
+            ...(typos === undefined ? {} : { num_typos: typos ? 2 : 0 }),
+          }),
       ...(query.where.length === 0
         ? {}
         : {
@@ -326,6 +364,29 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
     };
   }
 
+  /**
+   * Brings the synonyms of the collection to the shape: a multi-way synonym per group, the ones of
+   * a dropped group deleted. The deprecated synonyms API of the library warns on the console, so
+   * the calls go through its `apiCall`.
+   */
+  private async _putSynonyms(
+    native: Client,
+    index: string,
+    shape: SearchIndexShape,
+  ): Promise<void> {
+    const path = `/collections/${encodeURIComponent(index)}/synonyms`;
+    const wanted = shape.synonyms.map((g, i) => ({ id: `${SYNONYM_ID}${String(i)}`, synonyms: g }));
+    for (const synonym of wanted) {
+      await native.apiCall.put(`${path}/${synonym.id}`, { synonyms: synonym.synonyms });
+    }
+    const { synonyms } = await native.apiCall.get<{ synonyms: SynonymOf[] }>(path);
+    for (const { id } of synonyms) {
+      if (id.startsWith(SYNONYM_ID) && !wanted.some((w) => w.id === id)) {
+        await native.apiCall.delete(`${path}/${encodeURIComponent(id)}`);
+      }
+    }
+  }
+
   /** The schema of a declared field; every one is optional. */
   private _fieldOf(name: string, field: SearchField): CollectionFieldSchema {
     const types: Record<SearchField['type'], FieldType> = {
@@ -341,6 +402,7 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
       type: field.isArray ? (`${type}[]` as FieldType) : type,
       optional: true,
       ...(field.type === 'keyword' && !field.isArray ? { sort: true } : {}),
+      ...(field.language === undefined ? {} : { locale: field.language, stem: true }),
       // Keywords and booleans are counted as facets.
       ...(field.type === 'keyword' || field.type === 'boolean' ? { facet: true } : {}),
     };

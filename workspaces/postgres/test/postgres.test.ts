@@ -238,6 +238,42 @@ describe('[3.1] PostgreSQL', { timeout: 60_000 }, () => {
     const engine = SearchPostgres.create().configure(NOWHERE).attach();
     await expect(engine.connect()).rejects.toMatchObject({ code: 'leyyo.search.ambiguous-share' });
   });
+
+  it.skipIf(server === undefined)(
+    '[3.1.10] keeps a configuration per text field and rebuilds the text when a language or a weight changes',
+    async () => {
+      const { sql, engine } = await open();
+      const index = `leyyo_langs_${String(process.pid)}`;
+      const comment = async (): Promise<unknown> =>
+        (
+          await sql.execute<{ comment: string }>(
+            'SELECT obj_description(to_regclass($1), $2) AS comment',
+            [index, 'pg_class'],
+          )
+        ).rows[0]?.comment;
+      await engine.ensureIndex(index, {
+        fields: { title: { type: 'text', language: 'en', weight: 3 }, body: 'text' },
+      });
+      try {
+        await engine.upsert(index, [{ id: 'a', title: 'Harbors closed', body: 'harbors closed' }]);
+        expect(JSON.parse(String(await comment()))).toEqual({
+          leyyo: 'search',
+          texts: ['body', 'title:english@C'],
+        });
+        expect((await engine.search(index, { query: 'harbor closed' })).total).toBe(1);
+        await engine.ensureIndex(index, { fields: { title: 'text', body: 'text' } });
+        expect(JSON.parse(String(await comment()))).toEqual({
+          leyyo: 'search',
+          texts: ['body', 'title'],
+        });
+        // Without a stem, the whole word is needed again.
+        expect((await engine.search(index, { query: 'harbor closed' })).total).toBe(0);
+        expect((await engine.search(index, { query: 'harbors closed' })).total).toBe(1);
+      } finally {
+        await engine.dropIndex(index);
+      }
+    },
+  );
 });
 
 describe('[3.2] config', () => {

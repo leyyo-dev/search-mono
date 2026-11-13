@@ -4,7 +4,9 @@ import { defineLiteral } from '@leyyo/core';
 import { SearchDirectionItems } from './search-direction.ts';
 import { SearchFieldTypeItems } from './search-field-type.ts';
 import { SearchFilterOpItems } from './search-filter-op.ts';
+import { SearchLanguageItems } from './search-language.ts';
 
 defineLiteral(SearchDirectionItems, 'leyyo.search.SearchDirection');
 defineLiteral(SearchFieldTypeItems, 'leyyo.search.SearchFieldType');
 defineLiteral(SearchFilterOpItems, 'leyyo.search.SearchFilterOp');
+defineLiteral(SearchLanguageItems, 'leyyo.search.SearchLanguage');

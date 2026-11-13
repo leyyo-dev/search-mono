@@ -63,4 +63,5 @@ export { searches, type SearchBaseClass, type SearchPool } from './pool.ts';
 export { SearchDirectionItems, type SearchDirection } from './search-direction.ts';
 export { SearchFieldTypeItems, type SearchFieldType } from './search-field-type.ts';
 export { SearchFilterOpItems, type SearchFilterOp } from './search-filter-op.ts';
+export { SearchLanguageItems, type SearchLanguage } from './search-language.ts';
 export { SearchSetup, type SearchFactory, type SearchSetupLeyyo } from './setup.ts';

@@ -78,6 +78,16 @@ gone when the engine closes; it suits tests, small sets and data rebuilt at star
 - A new `text` field (`ensureIndex` with more fields) builds the FlexSearch index again from the
   documents.
 
+## Index settings
+
+- Languages: `en`, `de`, `fr`, FlexSearch's bundled language packs (a stemmer, stop words); one
+  per index. An index with a language gets an encoder of its pack instead of the `encoder` of
+  `.native(...)`; a change of language rebuilds the index.
+- Synonyms: when a word of a query has synonyms, each word is searched alone with each of its
+  synonyms, and a document must match every word. They change in place.
+- No weights: one FlexSearch index holds the texts of all fields together. No typo settings:
+  FlexSearch has no edit distance (its phonetic encoders are not typos).
+
 <!-- lists:start -->
 
 ## Environment variables

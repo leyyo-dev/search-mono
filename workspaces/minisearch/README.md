@@ -83,6 +83,17 @@ sets and data rebuilt at start.
   again from the documents.
 - `fields`, `idField`, `storeFields` and `extractField` belong to the driver.
 
+## Index settings
+
+- Weights: a text field's `weight` is its `boost` in every search, over a `boost` of
+  `.native(...)` for the same field.
+- Synonyms: every word of a query is searched as an `OR` group of itself and its synonyms (a
+  query tree); the last word keeps its prefix.
+- Typos: `typos: true` sets `fuzzy` to 1 edit from 5 letters and 2 from 9; `false` turns it off.
+  Without it the options' `fuzzy` stays.
+- No languages: MiniSearch bundles no stemmer (a `processTerm` of `.native(...)` can add one).
+- All of them change in place on a later `ensureIndex`.
+
 <!-- lists:start -->
 
 ## Environment variables

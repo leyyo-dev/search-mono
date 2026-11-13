@@ -61,7 +61,7 @@ attributes; the other fields and `id` are filterable, and the `keyword`, `number
 fields that are not arrays sortable. Its ranking rules put `sort` first, so a sort given with a
 query wins over relevance; without one, Meilisearch's ranking orders the matches. A query matches
 the documents with every word of it (`matchingStrategy: 'all'`), the last word also as a prefix;
-Meilisearch's typo tolerance stays on. Every write waits for its task, a failed task fails the
+Meilisearch's typo tolerance stays on unless the spec says `typos: false`. Every write waits for its task, a failed task fails the
 call, and a write to a missing index fails instead of making it. A search asks for one page from
 the start, so its total is exact up to the index's `maxTotalHits` (1000 by default).
 

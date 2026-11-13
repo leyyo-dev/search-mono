@@ -107,6 +107,20 @@ fails with `SearchQueryError` instead of touching keys.
 0 0` of the same query. Documents without the field come last.
 - `count` is the total of `*`.
 
+## Index settings
+
+- Languages: all nine (`LANGUAGE english`, `turkish`, ...), one per index. With a language the
+  text fields are stemmed (no `NOSTEM`); without one they are not.
+- Weights: `WEIGHT` of a TEXT attribute.
+- Synonyms: written into the query (`(sofa | couch)`): the engine's own groups (`FT.SYNUPDATE`)
+  do not expand words inside a field (`@name:(...)`). A last word with synonyms is also a prefix:
+  `(couch | sofa | couch*)`.
+- Typos: `typos: true` makes words fuzzy, `%word%` (1 edit) from 5 letters, `%%word%%` (2) from 9;
+  `false` and none match words exactly.
+- On a later `ensureIndex` synonyms and typos change at once (they live in the query); the
+  language and the weights of existing fields stay as the index was made (`FT.ALTER` cannot change
+  them): drop the index and make it again.
+
 <!-- lists:start -->
 
 ## Environment variables

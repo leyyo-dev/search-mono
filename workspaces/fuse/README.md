@@ -88,6 +88,18 @@ Fuse.js is fuzzy. The driver runs it in token search (`useTokenSearch: true`, `t
   through the options or `.native(...)`, also `useExtendedSearch` (which changes the meaning of
   the query text).
 
+## Index settings
+
+- Weights: a text field's `weight` is the `weight` of its Fuse key.
+- Synonyms: when a word of a query has synonyms, each word is searched alone with each of its
+  synonyms, the best score kept, and a document must match every word.
+- Typos: `typos: true` sets `threshold` to 0.2 (about one letter in five off), `false` to 0: the
+  letters must match exactly, though a word still matches inside a longer one. Without it the
+  options' `threshold` stays.
+- No languages: Fuse.js does not stem.
+- All of them change on a later `ensureIndex` (the Fuse instance is rebuilt when weights or typos
+  change).
+
 <!-- lists:start -->
 
 ## Environment variables

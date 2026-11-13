@@ -147,8 +147,17 @@ describe('[3.1] Algolia', () => {
       queryType: 'prefixLast',
       removeWordsIfNoResults: 'none',
       paginationLimitedTo: 1000,
+      indexLanguages: [],
+      queryLanguages: [],
+      ignorePlurals: false,
+      removeStopWords: false,
+      typoTolerance: true,
     });
-    expect(received.at(-1)?.path).toBe('/1/indexes/docs/task/7');
+    expect(received.map((r) => r.path).slice(-3)).toEqual([
+      '/1/indexes/docs/task/7',
+      '/1/indexes/docs/synonyms/batch',
+      '/1/indexes/docs/task/8',
+    ]);
     await engine.close();
   });
 
@@ -271,6 +280,46 @@ describe('[3.1] Algolia', () => {
     expect(engine.mapError(status(429))).toBeInstanceOf(SearchQuotaError);
     expect(engine.mapError(status(400))).toBeInstanceOf(SearchQueryError);
     expect(engine.mapError(status(503))).toBeInstanceOf(SearchUnavailableError);
+    await engine.close();
+  });
+
+  it('[3.1.8] sets the language, the weights, the typos and the synonyms of an index', async () => {
+    const { options, received } = fake(() => undefined);
+    const engine = attach('index-settings', options);
+    await engine.connect();
+    await engine.ensureIndex('docs', {
+      fields: {
+        title: { type: 'text', weight: 5 },
+        name: { type: 'text', weight: 5 },
+        body: 'text',
+        summary: { type: 'text', weight: 10 },
+      },
+      language: 'tr',
+      synonyms: [
+        ['sofa', 'Couch'],
+        ['tv', 'television'],
+      ],
+      typos: false,
+    });
+    const settings = received.find((r) => r.method === 'PUT' && r.path.endsWith('/settings'));
+    expect(settings?.body).toMatchObject({
+      searchableAttributes: ['summary', 'title,name', 'body'],
+      indexLanguages: ['tr'],
+      queryLanguages: ['tr'],
+      ignorePlurals: true,
+      removeStopWords: true,
+      typoTolerance: false,
+    });
+    const synonyms = received.find((r) => r.path === '/1/indexes/docs/synonyms/batch');
+    expect(synonyms?.body).toEqual([
+      { objectID: 'leyyo-0', type: 'synonym', synonyms: ['sofa', 'couch'] },
+      { objectID: 'leyyo-1', type: 'synonym', synonyms: ['tv', 'television'] },
+    ]);
+    await expect(
+      engine.ensureIndex('mixed', {
+        fields: { title: { type: 'text', language: 'en' }, body: { type: 'text', language: 'de' } },
+      }),
+    ).rejects.toMatchObject({ code: 'leyyo.search.unsupported-setting' });
     await engine.close();
   });
 });

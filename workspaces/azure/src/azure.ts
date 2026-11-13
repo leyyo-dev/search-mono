@@ -2,8 +2,9 @@ import {
   SearchIndexClient,
   AzureKeyCredential,
   type SearchClient,
-  type SearchField as AzureField,
   type SearchIndexClientOptions,
+  type SearchIndex as AzureIndex,
+  type SimpleField,
   type SearchOptions as AzureSearchOptions,
 } from '@azure/search-documents';
 import { DeveloperError, type HookSet } from '@leyyo/core';
@@ -25,6 +26,7 @@ import {
   type SearchScalar,
   type SearchSettings,
   type SearchHook,
+  type SearchLanguage,
   SearchFilterOpItems,
   type SearchFilterOp,
 } from '@leyyo/search';
@@ -69,6 +71,25 @@ interface Kept {
  * clashes with one.
  */
 const KEPT = 'leyyo_kept_fields_of_the_document_that_the_index_does_not_declare_as_json';
+/** The Lucene analyzer of each language; Portuguese is the one of Portugal. */
+const ANALYZERS: Readonly<Record<SearchLanguage, string>> = {
+  en: 'en.lucene',
+  tr: 'tr.lucene',
+  de: 'de.lucene',
+  fr: 'fr.lucene',
+  es: 'es.lucene',
+  it: 'it.lucene',
+  pt: 'pt-PT.lucene',
+  nl: 'nl.lucene',
+  ru: 'ru.lucene',
+};
+/** The scoring profile of the weights of text fields, the default one of an index that has it. */
+const WEIGHTS_PROFILE = 'leyyo-weights';
+/** The end of the name of an index's synonym map: `{index}-synonyms`. */
+const SYNONYMS_SUFFIX = '-synonyms';
+/** The shortest words that may have one typo, and two. */
+const ONE_TYPO = 4;
+const TWO_TYPOS = 8;
 /** The most ids one call of `get` asks for. */
 const GET_CHUNK = 1000;
 /** The separators `search.in` may use, the first one no value contains. */
@@ -81,7 +102,9 @@ const SEPARATORS = [',', '|', ';', '~', '^', '\t'];
  * fields searchable, the others filterable and (when not arrays) sortable, dates as `Edm.Int64`
  * epoch milliseconds. A query finds the documents with every word of it, the last also as a
  * prefix (Lucene syntax). Azure indexes in near real time: a write shows in reads and searches
- * about a second after the call returns.
+ * about a second after the call returns. A text field with a language has its Lucene analyzer;
+ * the weights of text fields are the default scoring profile; the synonyms are a synonym map of
+ * the index; with typos on a word also matches as a fuzzy term.
  */
 export class SearchAzure extends SearchBase<
   SearchIndexClient,
@@ -90,6 +113,12 @@ export class SearchAzure extends SearchBase<
 > {
   private readonly _library: SearchAzureNative;
   private readonly _clients = new Map<string, SearchClient<AzureRecord>>();
+  /** The text weights of a scoring profile (`leyyo-weights`), the default one of the index. */
+  override readonly hasFieldWeights: boolean = true;
+  /** A synonym map of the index (`{index}-synonyms`), each group a line of equal words. */
+  override readonly hasSynonyms: boolean = true;
+  /** Fuzzy terms (`~1`, `~2`) of the words of a query when on; Azure has none by default. */
+  override readonly hasTypoSettings: boolean = true;
 
   /** The setup of an Azure AI Search engine. */
   static create(name?: string): SearchAzureSetup {
@@ -108,6 +137,11 @@ export class SearchAzure extends SearchBase<
   ) {
     super('azure', name, settings, library, hooks);
     this._library = library ?? {};
+  }
+
+  /** Every language of the spec, each with its Lucene analyzer. */
+  override get languages(): readonly SearchLanguage[] {
+    return Object.keys(ANALYZERS) as SearchLanguage[];
   }
 
   /**
@@ -174,7 +208,13 @@ export class SearchAzure extends SearchBase<
     index: string,
     shape: SearchIndexShape,
   ): Promise<void> {
-    await native.createIndex({ name: this._azureNameOf(index), fields: this._fieldsOf(shape) });
+    // The synonym map comes first: a field cannot name a map that does not exist.
+    await this._putSynonymMap(native, index, shape);
+    await native.createIndex({
+      name: this._azureNameOf(index),
+      fields: this._fieldsOf(index, shape),
+      ...this._profileOf(shape),
+    });
   }
 
   protected async updateIndex(
@@ -183,19 +223,61 @@ export class SearchAzure extends SearchBase<
     shape: SearchIndexShape,
   ): Promise<void> {
     // Azure never drops a field: the fields of the index stay, the declared ones are set again
-    // (a changed type fails) and the new ones added.
+    // (a changed type fails) and the new ones added. The analyzer of a field never changes, so a
+    // field keeps the one it has.
     const existing = await native.getIndex(this._azureNameOf(index));
-    const wanted = this._fieldsOf(shape);
+    const map = this._synonymMapOf(index);
+    const known = new Map(existing.fields.map((f) => [f.name, f as SimpleField]));
+    const hadSynonyms = [...known.values()].some((f) => f.synonymMapNames?.includes(map));
+    await this._putSynonymMap(native, index, shape);
+    const wanted = this._fieldsOf(index, shape).map((f): SimpleField => {
+      const current = known.get(f.name);
+      if (current === undefined) {
+        return f;
+      }
+      const kept = { ...f };
+      delete kept.analyzerName;
+      return current.analyzerName === undefined
+        ? kept
+        : { ...kept, analyzerName: current.analyzerName };
+    });
     const names = new Set(wanted.map((f) => f.name));
-    await native.createOrUpdateIndex({
+    const profile = this._profileOf(shape);
+    const updated: AzureIndex = {
       ...existing,
       fields: [...existing.fields.filter((f) => !names.has(f.name)), ...wanted],
-    });
+      scoringProfiles: [
+        ...(existing.scoringProfiles ?? []).filter((p) => p.name !== WEIGHTS_PROFILE),
+        ...(profile.scoringProfiles ?? []),
+      ],
+    };
+    const fallback =
+      existing.defaultScoringProfile === WEIGHTS_PROFILE
+        ? undefined
+        : existing.defaultScoringProfile;
+    const defaultProfile = profile.defaultScoringProfile ?? fallback;
+    // A PUT replaces the index, so a missing default profile is none.
+    delete updated.defaultScoringProfile;
+    if (defaultProfile !== undefined) {
+      updated.defaultScoringProfile = defaultProfile;
+    }
+    await native.createOrUpdateIndex(updated);
+    if (hadSynonyms && shape.synonyms.length === 0) {
+      await native.deleteSynonymMap(map);
+    }
   }
 
   protected async removeIndex(native: SearchIndexClient, index: string): Promise<void> {
     this._clients.delete(index);
     await native.deleteIndex(this._azureNameOf(index));
+    try {
+      await native.deleteSynonymMap(this._synonymMapOf(index));
+    } catch (e) {
+      // An index without synonyms has no map.
+      if (this._statusOf(e) !== 404) {
+        throw e;
+      }
+    }
   }
 
   protected async upsertDocuments(
@@ -258,7 +340,7 @@ export class SearchAzure extends SearchBase<
       return { items: [], total: 0 };
     }
     const result = await this._clientOf(native, index).search(
-      this._textOf(words),
+      this._textOf(words, query.shape),
       this._optionsOf(query, words.length > 0 ? textFields : undefined),
     );
     const items: SearchDocument[] = [];
@@ -313,9 +395,53 @@ export class SearchAzure extends SearchBase<
     return typeof status === 'number' ? status : undefined;
   }
 
+  /** The name of the synonym map of an index. */
+  private _synonymMapOf(index: string): string {
+    return `${this._azureNameOf(index)}${SYNONYMS_SUFFIX}`;
+  }
+
+  /**
+   * Writes the synonym map of an index with synonyms (Solr format: a line of equal words per
+   * group); does nothing without them.
+   */
+  private async _putSynonymMap(
+    native: SearchIndexClient,
+    index: string,
+    shape: SearchIndexShape,
+  ): Promise<void> {
+    if (shape.synonyms.length > 0) {
+      await native.createOrUpdateSynonymMap({
+        name: this._synonymMapOf(index),
+        synonyms: shape.synonyms.map((g) => g.join(', ')),
+      });
+    }
+  }
+
+  /**
+   * The scoring profile of the weights and the default profile, when a text field weighs other
+   * than 1; none otherwise.
+   */
+  private _profileOf(
+    shape: SearchIndexShape,
+  ): Pick<AzureIndex, 'scoringProfiles' | 'defaultScoringProfile'> {
+    const texts = Object.entries(shape.fields).filter(([, f]) => f.type === 'text');
+    if (texts.every(([, f]) => f.weight === 1)) {
+      return {};
+    }
+    return {
+      scoringProfiles: [
+        {
+          name: WEIGHTS_PROFILE,
+          textWeights: { weights: Object.fromEntries(texts.map(([n, f]) => [n, f.weight])) },
+        },
+      ],
+      defaultScoringProfile: WEIGHTS_PROFILE,
+    };
+  }
+
   /** The Azure fields of a shape: the key `id`, the declared fields and the hidden one. */
-  private _fieldsOf(shape: SearchIndexShape): AzureField[] {
-    const fields: AzureField[] = [
+  private _fieldsOf(index: string, shape: SearchIndexShape): SimpleField[] {
+    const fields: SimpleField[] = [
       {
         name: 'id',
         type: 'Edm.String',
@@ -326,8 +452,9 @@ export class SearchAzure extends SearchBase<
         facetable: false,
       },
     ];
+    const synonyms = shape.synonyms.length === 0 ? [] : [this._synonymMapOf(index)];
     for (const [name, field] of Object.entries(shape.fields)) {
-      fields.push(this._fieldOf(name, field));
+      fields.push(this._fieldOf(name, field, synonyms));
     }
     fields.push({
       name: KEPT,
@@ -340,8 +467,8 @@ export class SearchAzure extends SearchBase<
     return fields;
   }
 
-  /** The Azure field of a declared field. */
-  private _fieldOf(name: string, field: SearchField): AzureField {
+  /** The Azure field of a declared field; a text one with its analyzer and synonym map. */
+  private _fieldOf(name: string, field: SearchField, synonyms: readonly string[]): SimpleField {
     const scalar = (
       {
         text: 'Edm.String',
@@ -359,6 +486,9 @@ export class SearchAzure extends SearchBase<
       filterable: !isText,
       sortable: !isText && !field.isArray && field.type !== 'boolean',
       facetable: false,
+      ...(field.language === undefined ? {} : { analyzerName: ANALYZERS[field.language] }),
+      // Set on every text field, also to none, so a removed map is no longer named.
+      ...(isText ? { synonymMapNames: [...synonyms] } : {}),
     };
   }
 
@@ -411,13 +541,40 @@ export class SearchAzure extends SearchBase<
     return { ...kept.fields, ...document } as SearchDocument;
   }
 
-  /** The search text in Lucene syntax: every word required, the last one also as a prefix. */
-  private _textOf(words: readonly string[]): string {
+  /**
+   * The search text in Lucene syntax: every word required, the last one also as a prefix, every
+   * word also as a fuzzy term when typos are on. Prefix and fuzzy terms skip the analyzer (no
+   * stems, no synonyms), so with a language or synonyms the last word is also given whole.
+   */
+  private _textOf(words: readonly string[], shape: SearchIndexShape): string {
     if (words.length === 0) {
       return '*';
     }
+    const isAnalyzed =
+      shape.synonyms.length > 0 ||
+      Object.values(shape.fields).some((f) => f.language !== undefined);
     // The words are runs of letters and digits, so nothing in them needs escaping.
-    return words.map((w, i) => `+${w}${i === words.length - 1 ? '*' : ''}`).join(' ');
+    return words
+      .map((w, i) => {
+        const isLast = i === words.length - 1;
+        const edits = shape.typos === true ? this._editsOf(w) : 0;
+        const terms = [
+          ...(isLast && !isAnalyzed ? [] : [w]),
+          ...(isLast ? [`${w}*`] : []),
+          ...(edits === 0 ? [] : [`${w}~${String(edits)}`]),
+        ];
+        // searchMode 'all' joins the terms of a group with AND unless told otherwise.
+        return terms.length === 1 ? `+${w}${isLast ? '*' : ''}` : `+(${terms.join(' OR ')})`;
+      })
+      .join(' ');
+  }
+
+  /** How many letters a word of a query may be off with typos on: none, 1 or 2 by its length. */
+  private _editsOf(word: string): number {
+    if (word.length >= TWO_TYPOS) {
+      return 2;
+    }
+    return word.length >= ONE_TYPO ? 1 : 0;
   }
 
   /** The options of a search: the mode, the fields, the filter, the sort and the page. */

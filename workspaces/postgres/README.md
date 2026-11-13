@@ -70,11 +70,11 @@ engine is open.
 An index is a table of the same name in the schema (index names fit PostgreSQL's 63 characters as
 they are, so no prefix is added):
 
-| Column | Type                                     | Holds                                     |
-| ------ | ---------------------------------------- | ----------------------------------------- |
-| `id`   | `text COLLATE "C"`, primary key          | the id                                    |
-| `doc`  | `jsonb`                                  | every other field, dates as epoch ms      |
-| `tsv`  | `tsvector`, generated from `doc`, stored | the words of the `text` fields (`simple`) |
+| Column | Type                                     | Holds                                |
+| ------ | ---------------------------------------- | ------------------------------------ |
+| `id`   | `text COLLATE "C"`, primary key          | the id                               |
+| `doc`  | `jsonb`                                  | every other field, dates as epoch ms |
+| `tsv`  | `tsvector`, generated from `doc`, stored | the words of the `text` fields       |
 
 with a GIN index on `tsv` and a GIN index (`jsonb_path_ops`) on `doc`. The comment of the table
 (`{"leyyo":"search","texts":[...]}`) keeps the text fields; `ensureIndex` on a table without it is
@@ -84,16 +84,35 @@ transaction too; one made by another process meanwhile is brought to the spec in
 
 ## Matching
 
-`tsv` is `jsonb_to_tsvector('simple', ...)` over every text field, so arrays of texts are searched
-too. The query is split into words like the memory engine (runs of letters and digits, lowercase)
-and becomes `to_tsquery('simple', 'word1 & word2 & last:*')`, passed as a parameter: every word
-must be a lexeme of the document, the last one only its start. A query without a word (`'!!!'`)
+`tsv` is `jsonb_to_tsvector(<configuration>, ...)` over every text field, so arrays of texts are
+searched too. The query is split into words like the memory engine (runs of letters and digits,
+lowercase) and becomes `(to_tsquery(<configuration>, 'word1') || ...) && ... && (to_tsquery(<configuration>, 'last:*') || ...)`,
+each word passed as a parameter: every word must be a lexeme of the document in one of the
+configurations of the index, the last one only its start. A query without a word (`'!!!'`)
 matches every document. Without a sort, the matches are ranked by `ts_rank` and then by `id`.
 
 The `simple` configuration lowercases and has no stemming, stop words or typo tolerance. Its parser
 differs from the word split of the query in a few cases: it keeps numbers such as `3.14`, e-mail
 addresses, URLs and host names as one lexeme (the query `3` does not find `3.14`), while hyphenated
 words are kept whole and as their parts, so both `e-mail` and `mail` match.
+
+## Index settings
+
+- **Languages**: all of `SearchLanguage` (`en` `english`, `tr` `turkish`, `de` `german`, `fr`
+  `french`, `es` `spanish`, `it` `italian`, `pt` `portuguese`, `nl` `dutch`, `ru` `russian`), per
+  text field: each field goes into `tsv` with its own configuration, a field without a language
+  with `simple`. Each word of the query is matched in every configuration of the index (`||`).
+- **Weights**: the distinct weights of an index take the four classes of `setweight` (lowest `D`
+  up to `A`), and `ts_rank` gets each class's weight (its highest field weight / 10) as its
+  weights array; with more than four distinct weights neighbouring weights share a class. One
+  weight for every field keeps the default ranking.
+- **Synonyms**: expanded in the query (a word or any word of its groups, `||`), since dictionary
+  files cannot be installed from a client; a change takes effect at once, without a rebuild. The
+  last word's prefix match applies to the typed word only.
+- **Typos**: not supported (only `pg_trgm` could, as a similarity scan outside `tsvector`).
+
+A change of the languages or weights rebuilds `tsv` like a change of the text fields; the comment
+keeps each field as `name`, `name:config` and `@class` when not `D`.
 
 ## Conditions and sorts
 

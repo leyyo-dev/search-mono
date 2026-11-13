@@ -23,6 +23,7 @@ import {
   type SearchScalar,
   type SearchSettings,
   type SearchHook,
+  type SearchLanguage,
   SearchFilterOpItems,
   type SearchFilter,
   type SearchFilterOp,
@@ -56,6 +57,9 @@ export class SearchAlgoliaSetup extends SearchSetup<
   SearchAlgoliaNative
 > {}
 
+/** The languages Algolia folds plurals and skips stop words in. */
+const LANGUAGES: readonly SearchLanguage[] = ['en', 'tr', 'de', 'fr', 'es', 'it', 'pt', 'nl', 'ru'];
+
 /** The most hits Algolia gives for one search (its `paginationLimitedTo`). */
 const WINDOW = 1000;
 
@@ -67,9 +71,20 @@ const WINDOW = 1000;
  * attributes, the id its `objectID`. A query finds the records with every word of it, the last
  * also as a prefix, with Algolia's typo tolerance. Every write waits for its task, so it is
  * visible when the call returns. Algolia sorts only by relevance per query: a search with a
- * sort takes the first 1000 matches and sorts and pages them in the process.
+ * sort takes the first 1000 matches and sorts and pages them in the process. The language of an
+ * index (one for all its text fields) sets its index and query languages, plurals and stop words;
+ * the weights of text fields order its searchable attributes; the synonyms replace the synonyms of
+ * the index; `typos` is its `typoTolerance`.
  */
 export class SearchAlgolia extends SearchBase<Algoliasearch, SearchAlgoliaOptions> {
+  /** Algolia's languages are settings of the index, never of a field. */
+  override readonly hasFieldLanguages: boolean = false;
+  /** The order of the searchable attributes, heaviest first, equal weights on one level. */
+  override readonly hasFieldWeights: boolean = true;
+  /** Regular (two-way) synonyms of the index, `leyyo-{n}` for the n-th group. */
+  override readonly hasSynonyms: boolean = true;
+  /** `typoTolerance` of the index; on when the spec leaves it out, Algolia's default. */
+  override readonly hasTypoSettings: boolean = true;
   private readonly _library: SearchAlgoliaNative;
 
   /** The setup of an Algolia engine. */
@@ -89,6 +104,11 @@ export class SearchAlgolia extends SearchBase<Algoliasearch, SearchAlgoliaOption
   ) {
     super('algolia', name, settings, library, hooks);
     this._library = library ?? {};
+  }
+
+  /** Every language of the spec: Algolia folds its plurals and skips its stop words. */
+  override get languages(): readonly SearchLanguage[] {
+    return LANGUAGES;
   }
 
   /** Creates the client with the application and the key of the options and `.native(...)`. */
@@ -245,37 +265,64 @@ export class SearchAlgolia extends SearchBase<Algoliasearch, SearchAlgoliaOption
     return status >= 500 ? SearchUnavailableError : undefined;
   }
 
-  /** Brings the settings of an index to the shape and waits until they apply. */
+  /**
+   * Brings the settings and the synonyms of an index to the shape and waits until they apply. The
+   * synonyms replace every synonym of the index.
+   */
   private async _settle(
     native: Algoliasearch,
     index: string,
     shape: SearchIndexShape,
   ): Promise<void> {
-    const { taskID } = await native.setSettings({
+    const settings = await native.setSettings({
       indexName: index,
       indexSettings: this._settingsOf(shape),
     });
-    await native.waitForTask({ indexName: index, taskID });
+    await native.waitForTask({ indexName: index, taskID: settings.taskID });
+    const synonyms = await native.saveSynonyms({
+      indexName: index,
+      synonymHit: shape.synonyms.map((g, i) => ({
+        objectID: `leyyo-${String(i)}`,
+        type: 'synonym',
+        synonyms: [...g],
+      })),
+      replaceExistingSynonyms: true,
+    });
+    await native.waitForTask({ indexName: index, taskID: synonyms.taskID });
   }
 
-  /** The settings of an index of the shape. */
+  /**
+   * The settings of an index of the shape. The text fields are searchable heaviest first, those of
+   * one weight on one level (`'title,name'`); the language, the one of every text field, folds
+   * plurals and skips stop words, none turns both off.
+   */
   private _settingsOf(shape: SearchIndexShape): IndexSettings {
-    const searchable: string[] = [];
+    const levels = new Map<number, string[]>();
     const facets: string[] = ['filterOnly(id)'];
+    let language: SearchLanguage | undefined;
     for (const [name, field] of Object.entries(shape.fields)) {
       if (field.type === 'text') {
-        searchable.push(name);
+        levels.set(field.weight, [...(levels.get(field.weight) ?? []), name]);
+        language = field.language;
       }
       if (field.type === 'keyword' || field.type === 'boolean' || field.isArray) {
         facets.push(`filterOnly(${name})`);
       }
     }
+    const languages = language === undefined ? [] : [language];
     return {
-      searchableAttributes: searchable,
+      searchableAttributes: [...levels]
+        .sort(([a], [b]) => b - a)
+        .map(([, names]) => names.join(',')),
       attributesForFaceting: facets,
       queryType: 'prefixLast',
       removeWordsIfNoResults: 'none',
       paginationLimitedTo: WINDOW,
+      indexLanguages: languages,
+      queryLanguages: languages,
+      ignorePlurals: language !== undefined,
+      removeStopWords: language !== undefined,
+      typoTolerance: shape.typos ?? true,
     };
   }
 

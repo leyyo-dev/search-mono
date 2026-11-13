@@ -62,6 +62,9 @@ export interface FuseSearchIndex {
 /** The indexes of a Fuse.js engine, by name; the `native` of `SearchFuse`. */
 export type FuseSearchData = Map<string, FuseSearchIndex>;
 
+/** The `threshold` of an index with typos: about one letter in five may be off. */
+const TYPO_THRESHOLD = 0.2;
+
 /**
  * The defaults of the driver: token search with every word of the query required somewhere in
  * the `text` fields, each word compared to each word of the document, wherever it stands, with
@@ -85,6 +88,12 @@ const DEFAULTS: FuseOptions = {
 export class SearchFuse extends SearchBase<FuseSearchData, SearchFuseOptions> {
   /** Counts facets in the process (`searchMatcher`). */
   override readonly hasFacets: boolean = true;
+  /** Gives each text field its weight as the `weight` of its Fuse key. */
+  override readonly hasFieldWeights: boolean = true;
+  /** Searches the synonyms of every word of a query too. */
+  override readonly hasSynonyms: boolean = true;
+  /** Sets `threshold`: 0.2 with typos (about one letter in five), 0 without (exact letters). */
+  override readonly hasTypoSettings: boolean = true;
   private readonly _library: SearchFuseNative;
   private _fuse: FuseOptions = DEFAULTS;
 
@@ -153,8 +162,7 @@ export class SearchFuse extends SearchBase<FuseSearchData, SearchFuseOptions> {
     shape: SearchIndexShape,
   ): Promise<void> {
     const entry = this._indexOf(native, index, 'ensure-index');
-    const isSame =
-      this._textFieldsOf(entry.shape).join('\n') === this._textFieldsOf(shape).join('\n');
+    const isSame = this._keyOf(entry.shape) === this._keyOf(shape);
     entry.shape = shape;
     if (!isSame) {
       entry.fuse = this._newFuse(shape, [...entry.documents.values()]);
@@ -216,37 +224,87 @@ export class SearchFuse extends SearchBase<FuseSearchData, SearchFuseOptions> {
     index: string,
     query: SearchQuery,
   ): Promise<SearchPage> {
-    const { documents, fuse } = this._indexOf(native, index, 'search');
-    if (query.query === '' || searchMatcher.words(query.query).length === 0) {
+    const { documents, fuse, shape } = this._indexOf(native, index, 'search');
+    const words = searchMatcher.words(query.query);
+    if (query.query === '' || words.length === 0) {
       return Promise.resolve(searchMatcher.page(documents.values(), query));
     }
     if (fuse.getIndex().keys.length === 0) {
       return Promise.resolve({ items: [], total: 0 });
     }
-    const scores = new Map<string, number>();
-    const found: SearchDocument[] = [];
-    for (const { item, score } of fuse.search(query.query)) {
-      // Fuse scores 0 for a perfect match and 1 for none; the matcher wants higher first.
-      scores.set(item.id, 1 - (score ?? 0));
-      found.push(item);
-    }
+    const scores = words.some((w) => shape.synonyms.some((g) => g.includes(w)))
+      ? this._synonymScores(fuse, shape, words)
+      : this._scores(fuse, query.query);
+    const found = [...scores.keys()].flatMap((i) => documents.get(i) ?? []);
     return Promise.resolve(searchMatcher.page(found, query, scores));
+  }
+
+  /** The scores of a query by id, higher first: Fuse scores 0 for a perfect match and 1 for none. */
+  private _scores(fuse: Fuse<SearchDocument>, text: string): Map<string, number> {
+    return new Map(fuse.search(text).map(({ item, score }) => [item.id, 1 - (score ?? 0)]));
+  }
+
+  /**
+   * The scores of a query with synonyms: one search per word and synonym, a word matched by the
+   * best of them, a document kept only when it matches every word, its score their sum.
+   */
+  private _synonymScores(
+    fuse: Fuse<SearchDocument>,
+    shape: SearchIndexShape,
+    words: readonly string[],
+  ): Map<string, number> {
+    let scores: Map<string, number> | undefined;
+    for (const word of words) {
+      const hits = new Map<string, number>();
+      for (const term of new Set([
+        word,
+        ...shape.synonyms.filter((g) => g.includes(word)).flat(),
+      ])) {
+        for (const [id, score] of this._scores(fuse, term)) {
+          hits.set(id, Math.max(hits.get(id) ?? 0, score));
+        }
+      }
+      const next = new Map<string, number>();
+      for (const [id, score] of hits) {
+        const before = scores === undefined ? 0 : scores.get(id);
+        if (before !== undefined) {
+          next.set(id, before + score);
+        }
+      }
+      scores = next;
+    }
+    return scores ?? new Map<string, number>();
   }
 
   protected errorClassOf(): SearchErrorClass | undefined {
     return undefined;
   }
 
-  /** A Fuse instance over documents, its keys the `text` fields of the shape. */
+  /**
+   * A Fuse instance over documents, its keys the `text` fields of the shape with their weights,
+   * its `threshold` by `typos` of the shape when given.
+   */
   private _newFuse(
     shape: SearchIndexShape,
     documents: readonly SearchDocument[],
   ): Fuse<SearchDocument> {
     return new Fuse<SearchDocument>(documents, {
       ...this._fuse,
-      keys: this._textFieldsOf(shape),
+      ...(shape.typos === undefined ? {} : { threshold: shape.typos ? TYPO_THRESHOLD : 0 }),
+      keys: this._textFieldsOf(shape).map((name) => ({
+        name,
+        weight: shape.fields[name]?.weight ?? 1,
+      })),
       includeScore: true,
     });
+  }
+
+  /** What a Fuse instance is built from (the text fields, their weights, typos), as a text. */
+  private _keyOf(shape: SearchIndexShape): string {
+    return [
+      String(shape.typos),
+      ...this._textFieldsOf(shape).map((n) => `${n}:${String(shape.fields[n]?.weight)}`),
+    ].join('\n');
   }
 
   /** The names of the `text` fields of a shape, sorted. */

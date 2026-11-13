@@ -83,7 +83,21 @@ keeps its fields and adds the new ones (Azure never drops a field; a changed typ
 - A query finds the documents that have every word of it, the last one also as a prefix: the
   words (runs of letters and digits, lowercased) become a Lucene query, `+harbor +dawn*`, with
   `queryType: 'full'`, `searchMode: 'all'` and the `text` fields as `searchFields`. Azure's
-  analyzer (`standard.lucene`) cuts the documents into words; no typo tolerance.
+  analyzer (`standard.lucene`, or the one of the field's language) cuts the documents into words;
+  no typo tolerance unless the spec says `typos: true`.
+- Index settings: languages, weights, synonyms and typos, all nine languages; not run against
+  Azure yet (no account), only checked on the requests they make.
+  - Language: the field's Lucene analyzer (`en.lucene`, `tr.lucene`, ..., `pt-PT.lucene` for
+    `pt`). Azure never changes the analyzer of a field: on an existing index a field keeps the one
+    it has, and a new language takes a new index. Prefix and fuzzy terms skip the analyzer, so
+    with a language (or synonyms) the last word is searched whole too: `+(harbors OR harbors*)`.
+  - Weights: the text weights of a scoring profile `leyyo-weights`, the default profile of the
+    index; none when every weight is 1. It changes in place; other profiles stay.
+  - Synonyms: a synonym map `{index}-synonyms` (a line of equal words per group) named by every
+    text field; it is written before the index, removed when the spec has none any more, and
+    dropped with the index. Services allow a few maps (3 on the free tier).
+  - Typos: with `typos: true` every word is also a fuzzy term, `~1` from 4 letters and `~2` from
+    8 (`+(lighthoose OR lighthoose~2)`); off by default, as Azure has.
 - The conditions run in Azure as an OData `$filter`: `eq`, `ne`, `gt`, `ge`, `lt`, `le`,
   `search.in` for `in` and `not-in`, `any` over arrays for `includes`, `intersects` and
   `not-intersects`. A document without the field matches the negations.

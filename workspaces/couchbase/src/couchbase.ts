@@ -25,6 +25,7 @@ import {
   type SearchScalar,
   type SearchSettings,
   type SearchHook,
+  type SearchLanguage,
   SearchFilterOpItems,
   type SearchFilterOp,
   SEARCH_FACET_VALUES,
@@ -93,6 +94,12 @@ interface SearchReply {
 /** The analyzer of `text` fields: lowercase runs of letters and digits, like `searchMatcher`. */
 const TEXT_ANALYZER = 'leyyo_words';
 
+/** The languages of the Search service: its built-in analyzers have their codes as names. */
+const LANGUAGES: readonly SearchLanguage[] = ['en', 'tr', 'de', 'fr', 'es', 'it', 'pt', 'nl', 'ru'];
+
+/** The shortest word that matches with one typo, and with two. */
+const TYPO_LENGTHS = [4, 8] as const;
+
 const UNAVAILABLE = [
   couchbase.TimeoutError,
   couchbase.AmbiguousTimeoutError,
@@ -131,10 +138,15 @@ const RETRY_MS = 250;
  * `.native(...)`, or opens one of its own, which it closes with itself. An index is a collection
  * of the store's scope (made with the scope when missing), with a search index of the same name on
  * it; a document is kept in the collection under its id, as it was given. Every write waits until
- * the search index has taken it in.
+ * the search index has taken it in. A text field is analyzed by the analyzer of its language; a
+ * query word is a `match` (fuzzy when typos are on) or one of its synonyms, boosted by the weight
+ * of the field.
  */
 export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbaseOptions> {
   override readonly hasFacets: boolean = true;
+  override readonly hasFieldWeights: boolean = true;
+  override readonly hasSynonyms: boolean = true;
+  override readonly hasTypoSettings: boolean = true;
   private readonly _library: SearchCouchbaseNative | undefined;
   private readonly _known = new Set<string>();
   private _store: DocumentCouchbase | undefined;
@@ -157,6 +169,11 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
   ) {
     super('couchbase', name, settings, library, hooks);
     this._library = library;
+  }
+
+  /** Every language of `SearchLanguage`: the Search service has a built-in analyzer for each. */
+  override get languages(): readonly SearchLanguage[] {
+    return LANGUAGES;
   }
 
   /** The store of `@leyyo/document-couchbase` it works on, its own or a shared one, once it is open. */
@@ -299,7 +316,7 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
     for (const [field, property] of Object.entries(this._propertiesOf(shape))) {
       const known = mapped.properties[field]?.fields[0];
       const wanted = property.fields[0];
-      if (known === undefined) {
+      if (known === undefined || this._isRetold(known, wanted)) {
         mapped.properties[field] = property;
         isChanged = true;
       } else if (known.type !== wanted?.type || known.analyzer !== wanted.analyzer) {
@@ -386,16 +403,14 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
     index: string,
     query: SearchQuery,
   ): Promise<SearchPage> {
-    const texts = Object.entries(query.shape.fields)
-      .filter(([, f]) => f.type === 'text')
-      .map(([n]) => n);
+    const texts = Object.entries(query.shape.fields).filter(([, f]) => f.type === 'text');
     if (query.query !== '' && texts.length === 0) {
       // Nothing is searched; still fail on a missing index.
       await this.countDocuments(native, index);
       return { items: [], total: 0 };
     }
     const must: couchbase.SearchQuery[] = [
-      ...this._textOf(query.query, texts),
+      ...this._textOf(query.query, query.shape, texts),
       ...query.where.map((f) =>
         this.foldFilter<couchbase.SearchQuery>(f, {
           leaf: (c) => this._leafOf(c),
@@ -480,7 +495,7 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
   /** The type mapping properties of the fields of a shape, `id` among them. */
   private _propertiesOf(shape: SearchIndexShape): Record<string, MappedProperty> {
     const fields: [string, SearchField][] = [
-      ['id', { type: 'keyword', isArray: false }],
+      ['id', { type: 'keyword', isArray: false, weight: 1 }],
       ...Object.entries(shape.fields),
     ];
     return Object.fromEntries(
@@ -488,6 +503,20 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
         name,
         { enabled: true, dynamic: false, fields: [this._fieldOf(name, field)] },
       ]),
+    );
+  }
+
+  /**
+   * Whether a text field only changed its language: the index takes the new analyzer and is
+   * built again.
+   */
+  private _isRetold(known: MappedField, wanted: MappedField | undefined): boolean {
+    return (
+      known.type === 'text' &&
+      wanted?.type === 'text' &&
+      known.analyzer !== 'keyword' &&
+      wanted.analyzer !== 'keyword' &&
+      known.analyzer !== wanted.analyzer
     );
   }
 
@@ -503,7 +532,7 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
     };
     switch (field.type) {
       case 'text':
-        return { ...base, type: 'text', analyzer: TEXT_ANALYZER };
+        return { ...base, type: 'text', analyzer: field.language ?? TEXT_ANALYZER };
       case 'keyword':
         return { ...base, type: 'text', analyzer: 'keyword' };
       case 'number':
@@ -654,22 +683,49 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
     return this.resolved().waitMs ?? 60_000;
   }
 
-  /** The free text: every word in one of the text fields, the last also as a prefix. */
-  private _textOf(text: string, fields: readonly string[]): couchbase.SearchQuery[] {
+  /**
+   * The free text: every word in one of the text fields, as a `match` (analyzed like the field,
+   * fuzzy when typos are on), the last also as a prefix, or one of the other words of its synonym
+   * groups. With different weights each field's queries are boosted by its weight.
+   */
+  private _textOf(
+    text: string,
+    shape: SearchIndexShape,
+    fields: readonly (readonly [string, SearchField])[],
+  ): couchbase.SearchQuery[] {
     if (text === '') {
       return [];
     }
+    const isWeighted = new Set(fields.map(([, f]) => f.weight)).size > 1;
     const words = searchMatcher.words(text);
     return words.map((w, i) => {
-      const parts = fields.map((f) =>
-        i === words.length - 1
-          ? couchbase.SearchQuery.prefix(w).field(f)
-          : couchbase.SearchQuery.term(w).field(f),
+      const synonyms = [...new Set(shape.synonyms.filter((g) => g.includes(w)).flat())].filter(
+        (s) => s !== w,
       );
+      const fuzziness = this._fuzzinessOf(w, shape);
+      const parts = fields.flatMap(([name, field]) => {
+        const boost = isWeighted ? field.weight : 1;
+        const word = couchbase.SearchQuery.match(w).field(name).boost(boost);
+        return [
+          fuzziness === 0 ? word : word.fuzziness(fuzziness),
+          ...(i === words.length - 1
+            ? [couchbase.SearchQuery.prefix(w).field(name).boost(boost)]
+            : []),
+          ...synonyms.map((s) => couchbase.SearchQuery.match(s).field(name).boost(boost)),
+        ];
+      });
       return parts.length === 1 && parts[0] !== undefined
         ? parts[0]
         : couchbase.SearchQuery.disjuncts(...parts);
     });
+  }
+
+  /**
+   * The fuzziness of a word: with typos on, one edit from 4 letters and two from 8; otherwise 0
+   * (exact words, the Search service's default).
+   */
+  private _fuzzinessOf(word: string, shape: SearchIndexShape): number {
+    return shape.typos === true ? TYPO_LENGTHS.filter((l) => word.length >= l).length : 0;
   }
 
   /** A clause as a query, and whether the documents it finds are left out. */

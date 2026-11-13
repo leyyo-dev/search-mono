@@ -110,6 +110,12 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     `${index}_w`,
     `${index}_n`,
     `${index}_d`,
+    `${index}_l`,
+    `${index}_g`,
+    `${index}_h`,
+    `${index}_s`,
+    `${index}_t`,
+    `${index}_u`,
   ];
   let engine: SearchBase;
 
@@ -756,6 +762,121 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
           .ensureIndex(`${deep}x`, { fields: { address: 'keyword', 'address.city': 'keyword' } })
           .catch((e: unknown) => e);
         expect((wrong as DeveloperError).code).toBe('leyyo.search.invalid-spec');
+      },
+    );
+  });
+
+  describe(`[${n}.15] languages`, () => {
+    test('15.1')(
+      `[${n}.15.1] a text field in English finds the stems of its words; a language the engine lacks is refused`,
+      async () => {
+        const spoken = `${index}_l`;
+        if (!engine.languages.includes('en')) {
+          const refused = await engine
+            .ensureIndex(spoken, { fields: { body: 'text' }, language: 'en' })
+            .catch((e: unknown) => e);
+          expect((refused as DeveloperError).code).toBe('leyyo.search.unsupported-setting');
+          return;
+        }
+        await engine.ensureIndex(spoken, { fields: { body: 'text' }, language: 'en' });
+        await engine.upsert(spoken, [
+          { id: 'l1', body: 'The harbors were quiet at night' },
+          { id: 'l2', body: 'A mountain cabin in winter' },
+        ]);
+        await settled(async () => {
+          const found = await engine.search(spoken, { query: 'harbor quiet' });
+          expect(found.items.map((d) => d.id)).toEqual(['l1']);
+        });
+      },
+    );
+  });
+
+  describe(`[${n}.16] weights`, () => {
+    test('16.1')(`[${n}.16.1] a match in a heavier text field ranks first`, async () => {
+      const fields = (title: number, body: number): SearchIndexSpec => ({
+        fields: {
+          title: { type: 'text', weight: title },
+          body: { type: 'text', weight: body },
+        },
+      });
+      if (!engine.hasFieldWeights) {
+        const refused = await engine
+          .ensureIndex(`${index}_g`, fields(5, 1))
+          .catch((e: unknown) => e);
+        expect((refused as DeveloperError).code).toBe('leyyo.search.unsupported-setting');
+        return;
+      }
+      const documents: SearchDocument[] = [
+        { id: 'g1', title: 'Harbor view', body: 'a quiet place by the water' },
+        { id: 'g2', title: 'Quiet place', body: 'a view of the harbor' },
+      ];
+      for (const [name, spec, ids] of [
+        [`${index}_g`, fields(10, 1), ['g1', 'g2']],
+        [`${index}_h`, fields(1, 10), ['g2', 'g1']],
+      ] as const) {
+        await engine.ensureIndex(name, spec);
+        await engine.upsert(name, documents);
+        await settled(async () => {
+          const found = await engine.search(name, { query: 'harbor' });
+          expect(found.items.map((d) => d.id)).toEqual(ids);
+        });
+      }
+    });
+  });
+
+  describe(`[${n}.17] synonyms`, () => {
+    test('17.1')(`[${n}.17.1] a word of a group of synonyms finds the others`, async () => {
+      const same = `${index}_s`;
+      const spec: SearchIndexSpec = {
+        fields: { name: 'text' },
+        synonyms: [['sofa', 'couch']],
+      };
+      if (!engine.hasSynonyms) {
+        const refused = await engine.ensureIndex(same, spec).catch((e: unknown) => e);
+        expect((refused as DeveloperError).code).toBe('leyyo.search.unsupported-setting');
+        return;
+      }
+      await engine.ensureIndex(same, spec);
+      await engine.upsert(same, [
+        { id: 's1', name: 'Red sofa' },
+        { id: 's2', name: 'Blue couch' },
+        { id: 's3', name: 'Green chair' },
+      ]);
+      for (const query of ['couch', 'sofa']) {
+        await settled(async () => {
+          const found = await engine.search(same, { query });
+          expect(found.items.map((d) => d.id).sort()).toEqual(['s1', 's2']);
+        });
+      }
+    });
+  });
+
+  describe(`[${n}.18] typos`, () => {
+    test('18.1')(
+      `[${n}.18.1] with typos on a word a letter away matches; with typos off it does not`,
+      async () => {
+        const spec = (typos: boolean): SearchIndexSpec => ({ fields: { name: 'text' }, typos });
+        if (!engine.hasTypoSettings) {
+          const refused = await engine
+            .ensureIndex(`${index}_t`, spec(true))
+            .catch((e: unknown) => e);
+          expect((refused as DeveloperError).code).toBe('leyyo.search.unsupported-setting');
+          return;
+        }
+        for (const [name, typos, ids] of [
+          [`${index}_t`, true, ['t1']],
+          [`${index}_u`, false, []],
+        ] as const) {
+          await engine.ensureIndex(name, spec(typos));
+          await engine.upsert(name, [
+            { id: 't1', name: 'Lighthouse keeper' },
+            { id: 't2', name: 'Mountain guide' },
+          ]);
+          await settled(async () => {
+            const found = await engine.search(name, { query: 'lighthoose keeper' });
+            expect(found.items.map((d) => d.id)).toEqual(ids);
+          });
+        }
       },
     );
   });

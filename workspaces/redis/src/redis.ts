@@ -24,6 +24,7 @@ import {
   type SearchScalar,
   type SearchSettings,
   type SearchHook,
+  type SearchLanguage,
   SEARCH_FACET_VALUES,
   type SearchFacets,
 } from '@leyyo/search';
@@ -69,6 +70,19 @@ const DIALECT = '2';
 /** The shortest prefix the query engine expands (`MINPREFIX`). */
 const MIN_PREFIX = 2;
 
+/** The `LANGUAGE` of an index, by language: its stemmer. */
+const LANGUAGES: Readonly<Record<SearchLanguage, string>> = {
+  en: 'english',
+  tr: 'turkish',
+  de: 'german',
+  fr: 'french',
+  es: 'spanish',
+  it: 'italian',
+  pt: 'portuguese',
+  nl: 'dutch',
+  ru: 'russian',
+};
+
 /**
  * A search engine on Redis with its query engine (Redis 8, or Redis Stack), on a connection of
  * `@leyyo/cache-redis`: `SearchRedis.create().configure(SEARCH_REDIS_CONFIG).attach()` reads
@@ -82,6 +96,17 @@ const MIN_PREFIX = 2;
  */
 export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOptions> {
   override readonly hasFacets: boolean = true;
+  /** `LANGUAGE` is a setting of the whole index. */
+  override readonly hasFieldLanguages: boolean = false;
+  /** `WEIGHT` of a TEXT attribute. */
+  override readonly hasFieldWeights: boolean = true;
+  /**
+   * Synonyms in the query: the query engine expands its own groups (`FT.SYNUPDATE`) only for words
+   * outside a field (`@name:(...)`), so the driver writes every word with its synonyms.
+   */
+  override readonly hasSynonyms: boolean = true;
+  /** Fuzzy terms: `%word%` (1 edit) from 5 letters, `%%word%%` (2) from 9. */
+  override readonly hasTypoSettings: boolean = true;
   private readonly _library: RedisClientOptions | undefined;
   private readonly _known = new Set<string>();
   private _connection: CacheRedis | undefined;
@@ -104,6 +129,11 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
   ) {
     super('redis', name, settings, library, hooks);
     this._library = library;
+  }
+
+  /** The stemmers of the query engine. */
+  override get languages(): readonly SearchLanguage[] {
+    return Object.keys(LANGUAGES) as SearchLanguage[];
   }
 
   /** The connection of `@leyyo/cache-redis` it works on, its own or a shared one, once it is open. */
@@ -184,6 +214,7 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
     shape: SearchIndexShape,
   ): Promise<void> {
     const name = this._indexOf(index);
+    const language = this._languageNameOf(shape);
     await native.sendCommand([
       'FT.CREATE',
       name,
@@ -192,10 +223,11 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
       'PREFIX',
       '1',
       `${name}:`,
+      ...(language === undefined ? [] : ['LANGUAGE', language]),
       'STOPWORDS',
       '0',
       'SCHEMA',
-      ...this._attributeOf('id', { type: 'keyword', isArray: false }),
+      ...this._attributeOf('id', { type: 'keyword', isArray: false, weight: 1 }),
       ...Object.entries(shape.fields).flatMap(([n, f]) => this._attributeOf(n, f)),
     ]);
     this._known.add(index);
@@ -292,7 +324,7 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
       return { items: [], total: 0 };
     }
     const parts = [
-      ...this._textOf(query.query, texts),
+      ...this._textOf(query.query, texts, query.shape),
       ...query.where.map((f) =>
         this.foldFilter(f, {
           leaf: (c) => this._conditionOf(c),
@@ -540,6 +572,12 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
     }
   }
 
+  /** The `LANGUAGE` of the text fields of a shape (one per index), if any. */
+  private _languageNameOf(shape: SearchIndexShape): string | undefined {
+    const language = Object.values(shape.fields).find((f) => f.language !== undefined)?.language;
+    return language === undefined ? undefined : LANGUAGES[language];
+  }
+
   /** The schema arguments of a field. */
   private _attributeOf(name: string, field: SearchField): string[] {
     const path = field.isArray ? `$.${name}[*]` : `$.${name}`;
@@ -547,8 +585,17 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
     switch (field.type) {
       // INDEXMISSING (Redis 7.4+): `ismissing()` finds the documents without the field.
       case 'text':
-        // Words are matched as they are: no stemming, no stop words (the index has none).
-        return [path, 'AS', name, 'TEXT', 'NOSTEM', 'INDEXMISSING'];
+        // Without a language words are matched as they are: no stemming, no stop words (the index
+        // has none); with one they are stemmed by the `LANGUAGE` of the index.
+        return [
+          path,
+          'AS',
+          name,
+          'TEXT',
+          ...(field.language === undefined ? ['NOSTEM'] : []),
+          ...(field.weight === 1 ? [] : ['WEIGHT', String(field.weight)]),
+          'INDEXMISSING',
+        ];
       case 'keyword':
         // The suffix trie serves `contains` and `matches`.
         return [
@@ -579,18 +626,34 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
   }
 
   /**
-   * The free text in the query syntax: every word in one of the text fields, the last also as a
-   * prefix when it is long enough for the engine to expand it.
+   * The free text in the query syntax: every word, or one of its synonyms, in one of the text
+   * fields, the last also as a prefix when it is long enough for the engine to expand it. With
+   * typos every word and synonym is fuzzy too.
    */
-  private _textOf(text: string, fields: readonly string[]): string[] {
+  private _textOf(text: string, fields: readonly string[], shape: SearchIndexShape): string[] {
     const words = searchMatcher.words(text);
     if (text === '' || words.length === 0) {
       return [];
     }
-    const terms = words.map((w, i) =>
-      i === words.length - 1 && w.length >= MIN_PREFIX ? `${w}*` : w,
-    );
+    const terms = words.map((w, i) => {
+      const alternatives = [
+        ...new Set([w, ...shape.synonyms.filter((g) => g.includes(w)).flat()]),
+      ].map((a) => (shape.typos === true ? this._fuzzyOf(a) : a));
+      if (i === words.length - 1 && w.length >= MIN_PREFIX) {
+        if (alternatives.length === 1 && alternatives[0] === w) {
+          return `${w}*`;
+        }
+        alternatives.push(`${w}*`);
+      }
+      const joined = alternatives.join(' | ');
+      return alternatives.length === 1 ? joined : `(${joined})`;
+    });
     return [`@${fields.join('|')}:(${terms.join(' ')})`];
+  }
+
+  /** A word as a fuzzy term: 1 edit from 5 letters (`%word%`), 2 from 9 (`%%word%%`). */
+  private _fuzzyOf(word: string): string {
+    return word.length < 5 ? word : word.length < 9 ? `%${word}%` : `%%${word}%%`;
   }
 
   /** One clause in the query syntax. */

@@ -160,7 +160,8 @@ describe('[3.4] calls and errors', () => {
       'make others',
     ]);
     expect(engine.native.shapes.get('others')).toEqual({
-      fields: { name: { type: 'keyword', isArray: false } },
+      fields: { name: { type: 'keyword', isArray: false, weight: 1 } },
+      synonyms: [],
     });
   });
 

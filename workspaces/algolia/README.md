@@ -75,6 +75,18 @@ delete indexes. An index is an Algolia index:
 - A query finds the records that have every word of it (`removeWordsIfNoResults: 'none'`), the
   last one also as a prefix (`queryType: 'prefixLast'`), with Algolia's typo tolerance and
   ranking.
+- Index settings: languages, weights, synonyms and typos, all nine languages; not run against
+  Algolia yet (no account), only checked on the requests they make.
+  - Language: one per index (`hasFieldLanguages` is `false`), set as `indexLanguages` and
+    `queryLanguages` with `ignorePlurals` and `removeStopWords`. Algolia does not stem: it folds
+    plurals (and other forms its dictionaries know) and skips stop words. Without a language both
+    are off.
+  - Weights order `searchableAttributes`, heaviest first, fields of one weight on one level
+    (`'title,name'`). Only the order counts: 10 against 9 ranks like 10 against 1.
+  - Synonyms are regular (two-way) synonyms `leyyo-0`, `leyyo-1`, ...; `ensureIndex` replaces
+    every synonym of the index with them (`replaceExistingSynonyms`).
+  - `typos` is the index's `typoTolerance`, on when left out.
+  - All of them change in place on `ensureIndex` of an existing index.
 - The conditions run in Algolia, in its filter syntax: `in` and `intersects` as `OR` groups,
   `not-eq`, `not-in` and `not-intersects` as `NOT` (a record without the field matches them).
 - Without a sort, Algolia ranks and pages (`offset`, `length`); `total` is its `nbHits`.

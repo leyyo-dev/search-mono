@@ -74,10 +74,18 @@ const TASK_ERRORS: Readonly<Record<string, SearchErrorClass>> = {
  * `SEARCH_MEILI_*`, `.configure({ url, apiKey })` takes the options. An index is a Meilisearch
  * index with the primary key `id`: the `text` fields are its searchable attributes, the other
  * fields and `id` its filterable and sortable ones, and its ranking rules put `sort` first, so a
- * sort given with a query wins over relevance. Every write waits for its task.
+ * sort given with a query wins over relevance. Every write waits for its task. Meilisearch does
+ * not stem words, so it has no languages; the weights of text fields only order its searchable
+ * attributes.
  */
 export class SearchMeili extends SearchBase<Meilisearch, SearchMeiliOptions> {
   override readonly hasFacets: boolean = true;
+  /** The order of the searchable attributes, heaviest first (Meilisearch's `attribute` rule). */
+  override readonly hasFieldWeights: boolean = true;
+  /** The `synonyms` setting, each word of a group pointing to the others. */
+  override readonly hasSynonyms: boolean = true;
+  /** `typoTolerance.enabled`; on when the spec leaves it out, Meilisearch's default. */
+  override readonly hasTypoSettings: boolean = true;
   private readonly _library: SearchMeiliNative;
 
   /** The setup of a Meilisearch engine. */
@@ -294,10 +302,17 @@ export class SearchMeili extends SearchBase<Meilisearch, SearchMeiliOptions> {
     });
   }
 
-  /** The settings of an index of the shape, its other ranking rules kept after `sort`. */
+  /**
+   * The settings of an index of the shape, its other ranking rules kept after `sort`. The text
+   * fields are searchable heaviest first (a stable sort keeps the order of the spec for equal
+   * weights); every word of a group of synonyms points to the others.
+   */
   private _settingsOf(shape: SearchIndexShape, rankingRules: readonly string[]): Settings {
     const fields = Object.entries(shape.fields);
-    const texts = fields.filter(([, f]) => f.type === 'text').map(([n]) => n);
+    const texts = fields
+      .filter(([, f]) => f.type === 'text')
+      .sort(([, a], [, b]) => b.weight - a.weight)
+      .map(([n]) => n);
     const others = fields.filter(([, f]) => f.type !== 'text').map(([n]) => n);
     const sortable = fields
       .filter(([, f]) => !f.isArray && f.type !== 'text' && f.type !== 'boolean')
@@ -307,7 +322,22 @@ export class SearchMeili extends SearchBase<Meilisearch, SearchMeiliOptions> {
       filterableAttributes: ['id', ...others],
       sortableAttributes: ['id', ...sortable],
       rankingRules: [SORT_RULE, ...rankingRules.filter((r) => r !== SORT_RULE)],
+      synonyms: this._synonymMapOf(shape),
+      typoTolerance: { enabled: shape.typos ?? true },
     };
+  }
+
+  /** The `synonyms` setting: every word to the others of its groups (a word may be in several). */
+  private _synonymMapOf(shape: SearchIndexShape): Record<string, string[]> {
+    const others = new Map<string, Set<string>>();
+    for (const group of shape.synonyms) {
+      for (const word of group) {
+        const set = others.get(word) ?? new Set<string>();
+        group.filter((o) => o !== word).forEach((o) => set.add(o));
+        others.set(word, set);
+      }
+    }
+    return Object.fromEntries([...others].map(([w, set]) => [w, [...set]]));
   }
 
   /** A clause as a filter expression of Meilisearch. */

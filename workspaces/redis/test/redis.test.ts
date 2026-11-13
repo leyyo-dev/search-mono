@@ -186,6 +186,35 @@ describe('[3.1] Redis', { timeout: 60_000 }, () => {
     const engine = SearchRedis.create().configure({ url: NOWHERE }).attach();
     await expect(engine.connect()).rejects.toMatchObject({ code: 'leyyo.search.ambiguous-share' });
   });
+
+  it.skipIf(url === undefined)(
+    '[3.1.8] synonyms of a second ensureIndex apply in place; the last word stays a prefix',
+    async () => {
+      const engine = attach('same');
+      await engine.connect();
+      const index = `leyyo_same_${String(process.pid)}`;
+      await engine.ensureIndex(index, { fields: { name: 'text' } });
+      const found = async (query: string): Promise<string[]> =>
+        (await engine.search(index, { query })).items.map((d) => d.id).sort();
+      try {
+        await engine.upsert(index, [
+          { id: 's1', name: 'Red sofa' },
+          { id: 's2', name: 'Blue couch' },
+        ]);
+        expect(await found('couch')).toEqual(['s2']);
+        await engine.ensureIndex(index, {
+          fields: { name: 'text' },
+          synonyms: [['sofa', 'couch']],
+        });
+        expect(await found('couch')).toEqual(['s1', 's2']);
+        expect(await found('red couch')).toEqual(['s1']);
+        expect(await found('blue cou')).toEqual(['s2']);
+      } finally {
+        await engine.dropIndex(index);
+        await engine.close();
+      }
+    },
+  );
 });
 
 describe('[3.2] config', () => {

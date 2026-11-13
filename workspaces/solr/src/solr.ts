@@ -30,6 +30,8 @@ import {
   type SearchSettings,
   type SearchHook,
   SEARCH_FACET_VALUES,
+  SearchLanguageItems,
+  type SearchLanguage,
 } from '@leyyo/search';
 import { SearchSolrConfig, type SearchSolrOptions } from './config/solr.config.ts';
 
@@ -109,6 +111,12 @@ const JSON_HEADERS = { Accept: 'application/json' };
  */
 export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
   override readonly hasFacets: boolean = true;
+  /** Boosts the text fields by their weight in the query (`title:"harbor"^3`). */
+  override readonly hasFieldWeights: boolean = true;
+  /** Searches the synonyms of a word of a query too (expanded in the query). */
+  override readonly hasSynonyms: boolean = true;
+  /** Fuzzy terms (`word~1`, `word~2`) besides the exact words, or none. */
+  override readonly hasTypoSettings: boolean = true;
   private readonly _library: SearchSolrNative;
 
   /** The setup of a Solr engine. */
@@ -128,6 +136,11 @@ export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
   ) {
     super('solr', name, settings, library, hooks);
     this._library = library ?? {};
+  }
+
+  /** The language field types of the `_default` configset (`text_en`, `text_tr`, ...). */
+  override get languages(): readonly SearchLanguage[] {
+    return SearchLanguageItems;
   }
 
   /** Creates the client; the credentials of the options win over those of `.native(...)`. */
@@ -293,13 +306,10 @@ export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
     index: string,
     query: SearchQuery,
   ): Promise<SearchPage> {
-    const texts = Object.entries(query.shape.fields)
-      .filter(([, f]) => f.type === 'text')
-      .map(([name]) => name);
     const response = await native.post<SolrDocuments>(
       `${index}/query`,
       {
-        query: this._textQueryOf(query.query, texts),
+        query: this._textQueryOf(query),
         filter: query.where.map((f) =>
           this.foldFilter(f, {
             leaf: (c) => this._filterOf(c),
@@ -421,7 +431,7 @@ export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
     const isText = field.type === 'text';
     return {
       name,
-      type: FIELD_TYPES[field.type],
+      type: field.language === undefined ? FIELD_TYPES[field.type] : `text_${field.language}`,
       indexed: true,
       stored: false,
       multiValued: field.isArray,
@@ -435,33 +445,74 @@ export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
   }
 
   /**
-   * The main query: every chunk of the text in some `text` field, as a phrase (so the analyzer
-   * splits it as it splits the documents), the last one also with its last word as a prefix;
-   * every document without a text.
+   * The main query: every chunk of the text in some `text` field (boosted by its weight), as a
+   * phrase (so the analyzer splits it as it splits the documents), the last one also with its last
+   * word as a prefix; a chunk of one word with synonyms as any of them; every document without a
+   * text.
    */
-  private _textQueryOf(text: string, fields: readonly string[]): string {
-    const chunks = text.split(/\s+/).filter((c) => WORDY.test(c));
+  private _textQueryOf(query: SearchQuery): string {
+    const chunks = query.query.split(/\s+/).filter((c) => WORDY.test(c));
     if (chunks.length === 0) {
       return '*:*';
     }
+    const fields = Object.entries(query.shape.fields)
+      .filter(([, f]) => f.type === 'text')
+      .map(([name, f]) => ({ name, boost: f.weight === 1 ? '' : `^${String(f.weight)}` }));
     if (fields.length === 0) {
       // No field to match the words in.
       return `-${ID}:[* TO *]`;
     }
     const anyField = (term: string): string =>
-      `(${fields.map((f) => `${f}:${term}`).join(' OR ')})`;
+      `(${fields.map((f) => `${f.name}:${term}${f.boost}`).join(' OR ')})`;
+    const isFuzzy = query.shape.typos === true;
     const clauses = chunks.map((chunk, position) => {
-      const phrase = anyField(this._quoted(chunk));
-      if (position < chunks.length - 1) {
-        return phrase;
-      }
-      const words = searchMatcher.words(chunk);
+      const isLast = position === chunks.length - 1;
+      const alike = this._alikeOf(query.shape, chunk);
+      return alike === undefined
+        ? this._chunkOf(chunk, anyField, isLast, isFuzzy)
+        : `(${alike.map((w) => this._chunkOf(w, anyField, isLast, isFuzzy)).join(' OR ')})`;
+    });
+    return clauses.join(' AND ');
+  }
+
+  /**
+   * The query of one chunk: its phrase; with typos also its words as fuzzy terms; the last chunk
+   * also with its last word as a prefix.
+   */
+  private _chunkOf(
+    chunk: string,
+    anyField: (term: string) => string,
+    isLast: boolean,
+    isFuzzy: boolean,
+  ): string {
+    const phrase = anyField(this._quoted(chunk));
+    const words = searchMatcher.words(chunk);
+    const alternatives = [phrase];
+    if (isFuzzy) {
+      alternatives.push(`(${words.map((w) => anyField(this._fuzzyOf(w))).join(' AND ')})`);
+    }
+    if (isLast) {
       const prefixed = words.map((w, at) =>
         anyField(at === words.length - 1 ? `${w}*` : this._quoted(w)),
       );
-      return `(${phrase} OR (${prefixed.join(' AND ')}))`;
-    });
-    return clauses.join(' AND ');
+      alternatives.push(`(${prefixed.join(' AND ')})`);
+    }
+    return alternatives.length === 1 ? phrase : `(${alternatives.join(' OR ')})`;
+  }
+
+  /** A word as a fuzzy term: exact up to 2 letters, an edit away up to 5, two edits from 6. */
+  private _fuzzyOf(word: string): string {
+    const edits = word.length < 3 ? 0 : word.length < 6 ? 1 : 2;
+    return edits === 0 ? this._quoted(word) : `${word}~${String(edits)}`;
+  }
+
+  /** The group of synonyms of a chunk of one word; none when it has none. */
+  private _alikeOf(shape: SearchIndexShape, chunk: string): readonly string[] | undefined {
+    const words = searchMatcher.words(chunk);
+    const [word] = words;
+    return words.length === 1 && word !== undefined
+      ? shape.synonyms.find((g) => g.includes(word))
+      : undefined;
   }
 
   /** The filter query of a clause. */

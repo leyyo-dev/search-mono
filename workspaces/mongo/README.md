@@ -67,13 +67,13 @@ open.
 An index is a collection of the same name with the Atlas Search index `search`, with static
 mappings (`dynamic: false`):
 
-| Field type       | Mapping                      |
-| ---------------- | ---------------------------- |
-| `text`           | `string` (`lucene.standard`) |
-| `keyword`        | `token`                      |
-| `number`, `date` | `number` (dates as epoch ms) |
-| `boolean`        | `boolean`                    |
-| `_id` (the id)   | `token`                      |
+| Field type       | Mapping                                                       |
+| ---------------- | ------------------------------------------------------------- |
+| `text`           | `string` (`lucene.standard`, or the analyzer of its language) |
+| `keyword`        | `token`                                                       |
+| `number`, `date` | `number` (dates as epoch ms)                                  |
+| `boolean`        | `boolean`                                                     |
+| `_id` (the id)   | `token`                                                       |
 
 A document is kept as `{ _id: id, _w, ...fields }`; `_w` stamps the documents of one write, and
 the fields of the engine (`_id`, `_w`) never come back. `ensureIndex` creates the collection and
@@ -91,11 +91,26 @@ write itself is done). This costs one or more extra calls per write, about a sec
 ## Matching
 
 A search with words runs `$search` with a `compound`: one `must` clause per word over every text
-field, `text` for the words and `wildcard` (`word*`, `allowAnalyzedField`) for the last one, so the
-last word matches as a prefix. Words are split like the memory engine (runs of letters and digits,
-lowercase), so they never carry wildcard syntax. Matching follows `lucene.standard`: lowercased, no
-stemming and no typo tolerance; numbers such as `3.14` stay one token, so the query `3` does not
-find them. Without a sort the matches are ordered by `searchScore`, then by `_id`.
+field, `text` for the word, and for the last one also `wildcard` (`word*`, `allowAnalyzedField`),
+so the last word matches whole or as a prefix (the prefix is not analyzed, so on a stemmed field it
+matches the stored stems). Words are split like the memory engine (runs of letters and digits,
+lowercase), so they never carry wildcard syntax. A field without a language follows
+`lucene.standard`: lowercased, no stemming; numbers such as `3.14` stay one token, so the query
+`3` does not find them. Without a sort the matches are ordered by `searchScore`, then by `_id`.
+
+## Index settings
+
+- **Languages**: all of `SearchLanguage`, per text field, as the analyzers `lucene.english`,
+  `lucene.turkish`, `lucene.german`, `lucene.french`, `lucene.spanish`, `lucene.italian`,
+  `lucene.portuguese`, `lucene.dutch`, `lucene.russian`. A changed language updates the search
+  index definition in place (Atlas Search rebuilds it; `ensureIndex` waits until it is ready).
+- **Weights**: with different weights each text field is its own path in the clause of a word,
+  its score boosted by its weight (`score: { boost: { value } }`).
+- **Synonyms**: expanded in the query (the word or any word of its groups, `should`), so no
+  synonym source collection is needed and a change takes effect at once. The prefix match of the
+  last word applies to the typed word only.
+- **Typos**: `typos: true` adds `fuzzy` to the `text` of each word: one edit from 4 letters, two
+  from 8. `false` and unset match exact words (Atlas Search's default).
 
 A search without words (no query, or one without letters or digits) is a plain aggregation:
 `$match`, `$sort`, `$skip`, `$limit`, and `$count` for the total, read from the collection

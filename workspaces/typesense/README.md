@@ -65,8 +65,19 @@ Typesense cannot sort by its own `id`, so a copy of it is kept in `_id`, used fo
 filters on `id` and left out of the documents given back. Undeclared fields are stored without
 being indexed. A new field of the spec is added to an existing collection; a field of another type
 is dropped and added again. A query matches the documents with every word of it in the `text`
-fields, the last word also as a prefix; Typesense's typo tolerance stays on. A sort takes at most
-three keys, `id` among them, and documents without the field come last.
+fields, the last word also as a prefix; Typesense's typo tolerance stays on unless the spec says
+`typos: false`. A sort takes at most three keys, `id` among them, and documents without the field
+come last.
+
+Index settings: languages, weights, synonyms and typos, all nine languages. A text field with a
+language gets its `locale` and `stem: true` (Snowball stemming); changing the language of a field
+drops and adds it again, so Typesense indexes the stored documents anew. The weights are
+`query_by_weights` of every search (all 1 by default, so an earlier field no longer ranks higher
+by its place). The synonyms are multi-way synonyms of the collection, `leyyo-0`, `leyyo-1`, ...,
+brought to the spec on `ensureIndex` (other synonyms of the collection are left alone); they use
+the collection synonyms API of Typesense 29, which Typesense 30 replaces with synonym sets.
+`typos` is `num_typos` of every search: 2 when on, 0 when off, the server's default (2) when not
+given.
 
 <!-- lists:start -->
 

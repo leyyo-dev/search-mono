@@ -72,6 +72,34 @@ class ProductSearch {
   arrays of objects). Conditions, sorts, facets and highlights name it with dots too. Drivers
   receive documents flat, the parts joined with `__` (`address__city`), so no field name holds
   `__`, and a field is never both a value and an object.
+- An index spec may set how its text is read, on the engines that can (`engine.languages`,
+  `hasFieldLanguages`, `hasFieldWeights`, `hasSynonyms`, `hasTypoSettings`); another refuses the
+  spec with `leyyo.search.unsupported-setting` rather than ignore it:
+  - `language` (`en`, `tr`, `de`, `fr`, `es`, `it`, `pt`, `nl`, `ru`) for every text field, or
+    per field (`body: { type: 'text', language: 'tr' }`): stems and stop words of that language;
+  - `weight` of a text field, 1 to 10: a match there counts more;
+  - `synonyms: [['sofa', 'couch']]`: a word of a group finds the others;
+  - `typos: true | false`: whether a word also finds words a letter or two away; the engine's own
+    way when not given.
+
+  | Engine                          | Languages                       | Weights    | Synonyms | Typos |
+  | ------------------------------- | ------------------------------- | ---------- | -------- | ----- |
+  | Elasticsearch, OpenSearch, Solr | all, per field                  | yes        | yes      | yes   |
+  | PostgreSQL                      | all, per field                  | 4 classes  | yes      | -     |
+  | MongoDB, Couchbase              | all, per field                  | yes        | yes      | yes   |
+  | Typesense, Azure                | all, per field                  | yes        | yes      | yes   |
+  | Redis, Manticore                | all, one per index              | yes        | yes      | yes   |
+  | Algolia                         | all, one per index (no stems)   | order only | yes      | yes   |
+  | Meilisearch                     | -                               | order only | yes      | yes   |
+  | Orama                           | `en`, one per index             | yes        | yes      | yes   |
+  | FlexSearch                      | `en`, `de`, `fr`, one per index | -          | yes      | -     |
+  | MiniSearch, Fuse.js             | -                               | yes        | yes      | yes   |
+  | memory                          | -                               | -          | -        | -     |
+
+  Synonyms are mostly expanded in the query, so they change at once; a field's language often
+  cannot change on an existing index (each driver's README says what `ensureIndex` changes in
+  place).
+
 - `text` fields are searched by the query: a document matches when it has every word of the query,
   the last one also as a prefix; how words are matched (typos, stems, languages) is the engine's.
   The other types are filtered and sorted; `date` values are ISO 8601 times.

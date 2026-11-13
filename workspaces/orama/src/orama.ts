@@ -19,6 +19,7 @@ import {
   type SearchQuery,
   type SearchSettings,
   type SearchHook,
+  type SearchLanguage,
 } from '@leyyo/search';
 import { SearchOramaConfig, type SearchOramaOptions } from './config/orama.config.ts';
 
@@ -49,6 +50,9 @@ const OWN_KEYS = ['language', 'tolerance'] as const;
 
 const log = logger.named('leyyo.search.orama');
 
+/** The edits a word of a query may be away when typos are on: none below 5 letters, 2 from 9. */
+const typoEdits = (word: string): number => (word.length < 5 ? 0 : word.length < 9 ? 1 : 2);
+
 /** An index of the Orama engine: its shape, its documents and the Orama database. */
 export interface OramaSearchIndex {
   /** The fields of the index. */
@@ -73,6 +77,14 @@ export type OramaSearchData = Map<string, OramaSearchIndex>;
 export class SearchOrama extends SearchBase<OramaSearchData, SearchOramaOptions> {
   /** Counts facets in the process (`searchMatcher`). */
   override readonly hasFacets: boolean = true;
+  /** The tokenizer of an index stems in one language; one language per index. */
+  override readonly hasFieldLanguages: boolean = false;
+  /** Boosts the text fields by their weight (`boost` of a search). */
+  override readonly hasFieldWeights: boolean = true;
+  /** Searches the synonyms of every word of a query too. */
+  override readonly hasSynonyms: boolean = true;
+  /** Sets `tolerance` per word (1 edit from 5 letters, 2 from 9) or to 0. */
+  override readonly hasTypoSettings: boolean = true;
   private readonly _library: SearchOramaNative;
 
   /** The setup of an Orama engine. */
@@ -94,6 +106,11 @@ export class SearchOrama extends SearchBase<OramaSearchData, SearchOramaOptions>
     this._library = library ?? {};
   }
 
+  /** English only: the one stemmer Orama bundles; the others need `@orama/stemmers`. */
+  override get languages(): readonly SearchLanguage[] {
+    return ['en'];
+  }
+
   /** Checks the options: a language Orama does not know stops the start here, not at an index. */
   protected open(): Promise<OramaSearchData> {
     const options = this.resolved();
@@ -105,7 +122,7 @@ export class SearchOrama extends SearchBase<OramaSearchData, SearchOramaOptions>
         log.warn(`${key} of .native(...) is overridden by the options`, { engine: this.name });
       }
     }
-    this._newDb({ fields: {} });
+    this._newDb({ fields: {}, synonyms: [] });
     return Promise.resolve(new Map<string, OramaSearchIndex>());
   }
 
@@ -213,23 +230,34 @@ export class SearchOrama extends SearchBase<OramaSearchData, SearchOramaOptions>
     }
     // One search per word: a document must match each of them (Orama's own `threshold: 0`
     // counts matched words per field, so it misses words spread over several fields).
-    const { boost, relevance } = this._library;
+    const { relevance } = this._library;
+    const boost = this._boostOf(shape);
     let scores: Map<string, number> | undefined;
     for (const word of words) {
-      const result = await search(db, {
-        term: word,
-        properties,
-        threshold: 1,
-        limit: documents.size,
-        tolerance: this.resolved().tolerance ?? 0,
-        ...(boost === undefined ? {} : { boost }),
-        ...(relevance === undefined ? {} : { relevance }),
-      });
+      // A word matches through itself or one of its synonyms, scored by the best of them.
+      const hits = new Map<string, number>();
+      for (const term of new Set([
+        word,
+        ...shape.synonyms.filter((g) => g.includes(word)).flat(),
+      ])) {
+        const result = await search(db, {
+          term,
+          properties,
+          threshold: 1,
+          limit: documents.size,
+          tolerance: this._toleranceOf(shape, term),
+          ...(boost === undefined ? {} : { boost }),
+          ...(relevance === undefined ? {} : { relevance }),
+        });
+        for (const hit of result.hits) {
+          hits.set(hit.id, Math.max(hits.get(hit.id) ?? 0, hit.score));
+        }
+      }
       const next = new Map<string, number>();
-      for (const hit of result.hits) {
-        const before = scores === undefined ? 0 : scores.get(hit.id);
+      for (const [id, score] of hits) {
+        const before = scores === undefined ? 0 : scores.get(id);
         if (before !== undefined) {
-          next.set(hit.id, before + hit.score);
+          next.set(id, before + score);
         }
       }
       scores = next;
@@ -245,7 +273,40 @@ export class SearchOrama extends SearchBase<OramaSearchData, SearchOramaOptions>
     return undefined;
   }
 
-  /** An Orama database over the `text` fields of a shape, with the options of the setup. */
+  /** The boosts of a search: those of `.native(...)`, the weights of the text fields over them. */
+  private _boostOf(shape: SearchIndexShape): Record<string, number> | undefined {
+    const boost: Record<string, number> = {};
+    for (const [name, given] of Object.entries(this._library.boost ?? {})) {
+      if (given !== undefined) {
+        boost[name] = given;
+      }
+    }
+    for (const [name, field] of Object.entries(shape.fields)) {
+      if (field.type === 'text' && field.weight !== 1) {
+        boost[name] = field.weight;
+      }
+    }
+    return Object.keys(boost).length === 0 ? undefined : boost;
+  }
+
+  /** The edits a word may be away: by `typos` of the index, else the option `tolerance`. */
+  private _toleranceOf(shape: SearchIndexShape, word: string): number {
+    if (shape.typos === undefined) {
+      return this.resolved().tolerance ?? 0;
+    }
+    return shape.typos ? typoEdits(word) : 0;
+  }
+
+  /** The language of the text fields of a shape (one per index), if any. */
+  private _indexLanguageOf(shape: SearchIndexShape): SearchLanguage | undefined {
+    return Object.values(shape.fields).find((f) => f.language !== undefined)?.language;
+  }
+
+  /**
+   * An Orama database over the `text` fields of a shape, with the options of the setup; an index
+   * in English gets Orama's tokenizer with its English stemmer, over the tokenizer and the
+   * language of the setup.
+   */
   private _newDb(shape: SearchIndexShape): AnyOrama {
     const schema: Record<string, 'string' | 'string[]'> = {};
     for (const [name, field] of Object.entries(shape.fields)) {
@@ -253,8 +314,12 @@ export class SearchOrama extends SearchBase<OramaSearchData, SearchOramaOptions>
         schema[name] = field.isArray ? 'string[]' : 'string';
       }
     }
-    const { language } = this.resolved();
-    const { components, plugins } = this._library;
+    const { plugins } = this._library;
+    const isEnglish = this._indexLanguageOf(shape) === 'en';
+    const language = isEnglish ? undefined : this.resolved().language;
+    const components = isEnglish
+      ? { ...this._library.components, tokenizer: { language: 'english', stemming: true } }
+      : this._library.components;
     return create({
       schema,
       sort: { enabled: false },
@@ -287,7 +352,10 @@ export class SearchOrama extends SearchBase<OramaSearchData, SearchOramaOptions>
   /** The Orama schema of a shape as a text, to tell whether it changed. */
   private _schemaKeyOf(shape: SearchIndexShape): string {
     return this._textFieldsOf(shape)
-      .map((name) => `${name}:${String(shape.fields[name]?.isArray)}`)
+      .map(
+        (name) =>
+          `${name}:${String(shape.fields[name]?.isArray)}:${String(shape.fields[name]?.language)}`,
+      )
       .join('\n');
   }
 

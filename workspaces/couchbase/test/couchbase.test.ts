@@ -196,6 +196,54 @@ describe('[3.1] Couchbase', { timeout: 120_000 }, () => {
     const engine = SearchCouchbase.create().configure(NOWHERE).attach();
     await expect(engine.connect()).rejects.toMatchObject({ code: 'leyyo.search.ambiguous-share' });
   });
+
+  it.skipIf(server === undefined)(
+    '[3.1.7] maps every language to its analyzer, and takes a changed language in place',
+    async () => {
+      const store = storeOf('languages');
+      const engine = engineOf('languages-search');
+      const index = `leyyo_langs_${String(process.pid)}`;
+      const analyzers = async (): Promise<Record<string, string | undefined>> => {
+        const found = await store.connected.scope.searchIndexes().getIndex(index);
+        const params = found.params as {
+          mapping: {
+            types: Record<
+              string,
+              { properties: Record<string, { fields: { analyzer?: string }[] }> }
+            >;
+          };
+        };
+        const [type] = Object.values(params.mapping.types);
+        return Object.fromEntries(
+          Object.entries(type?.properties ?? {}).map(([n, p]) => [n, p.fields[0]?.analyzer]),
+        );
+      };
+      try {
+        await engine.connect();
+        const languages = engine.languages;
+        await engine.ensureIndex(index, {
+          fields: Object.fromEntries(
+            languages.map((l) => [`body_${l}`, { type: 'text', language: l }]),
+          ),
+        });
+        expect(await analyzers()).toMatchObject(
+          Object.fromEntries(languages.map((l) => [`body_${l}`, l])),
+        );
+        await engine.upsert(index, [{ id: 'a', body_en: 'Harbors closed' }]);
+        expect((await engine.search(index, { query: 'harbor closed' })).total).toBe(1);
+        await engine.ensureIndex(index, {
+          fields: { ...Object.fromEntries(languages.map((l) => [`body_${l}`, 'text'])) },
+        });
+        expect(await analyzers()).toMatchObject({ body_en: 'leyyo_words', body_tr: 'leyyo_words' });
+      } finally {
+        if (engine.isConnected) {
+          await engine.dropIndex(index);
+        }
+        await engine.close();
+        await store.close();
+      }
+    },
+  );
 });
 
 describe('[3.2] config', () => {

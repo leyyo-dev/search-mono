@@ -23,6 +23,7 @@ import { searchHighlighter } from './highlighter.ts';
 import { SearchDirectionItems, type SearchDirection } from './search-direction.ts';
 import { SearchFieldTypeItems, type SearchFieldType } from './search-field-type.ts';
 import { SearchFilterOpItems, type SearchFilterOp } from './search-filter-op.ts';
+import { SearchLanguageItems, type SearchLanguage } from './search-language.ts';
 
 /** A single value of a field. */
 export type SearchScalar = string | number | boolean;
@@ -56,6 +57,16 @@ export interface SearchFieldSpec {
   readonly type: SearchFieldType;
   /** Whether the field holds an array; only `text`, `keyword` and `number` fields may. */
   readonly isArray?: boolean;
+  /**
+   * The language of a `text` field: its words are stemmed and its stop words skipped the way of
+   * that language. The `language` of the index when not given.
+   */
+  readonly language?: SearchLanguage;
+  /**
+   * How much a match in this `text` field counts against the other text fields: 1 to 10, 1 by
+   * default (`title: { type: 'text', weight: 3 }`).
+   */
+  readonly weight?: number;
 }
 
 /**
@@ -65,6 +76,22 @@ export interface SearchFieldSpec {
 export interface SearchIndexSpec {
   /** The fields, as a type (`title: 'text'`) or a spec (`tags: { type: 'keyword', isArray: true }`). */
   readonly fields: Readonly<Record<string, SearchFieldType | SearchFieldSpec>>;
+  /**
+   * The language of every `text` field without one of its own; without it words are taken as
+   * they are (no stems, no stop words).
+   */
+  readonly language?: SearchLanguage;
+  /**
+   * Groups of words that mean the same: a query with one of them finds the others too
+   * (`[['sofa', 'couch'], ['tv', 'television']]`). Single words, 2 to 20 in a group, 100 groups at
+   * most; compared in lower case.
+   */
+  readonly synonyms?: readonly (readonly string[])[];
+  /**
+   * Whether a word of a query also finds words a letter or two away (typos): `true` turns it on,
+   * `false` off; the engine's own default when not given.
+   */
+  readonly typos?: boolean;
 }
 
 /** A field as drivers receive it. */
@@ -73,6 +100,10 @@ export interface SearchField {
   readonly type: SearchFieldType;
   /** Whether the field holds an array. */
   readonly isArray: boolean;
+  /** The language of a `text` field, its own or the index's; none when not given. */
+  readonly language?: SearchLanguage;
+  /** The weight of a `text` field, 1 to 10; 1 for the other types. */
+  readonly weight: number;
 }
 
 /**
@@ -82,6 +113,10 @@ export interface SearchField {
 export interface SearchIndexShape {
   /** The declared fields, by name. */
   readonly fields: Readonly<Record<string, SearchField>>;
+  /** The groups of words that mean the same, in lower case; none when empty. */
+  readonly synonyms: readonly (readonly string[])[];
+  /** Whether words a letter or two away match; the engine's default when not given. */
+  readonly typos?: boolean;
 }
 
 /**
@@ -379,13 +414,17 @@ const NO_VALUE: readonly SearchFilterOp[] = ['null', 'not-null'];
 const MAX_DEPTH = 5;
 /** How many fields a search counts facets of. */
 const MAX_FACETS = 10;
+const MAX_WEIGHT = 10;
+const MAX_SYNONYM_GROUPS = 100;
+const MAX_SYNONYMS = 20;
+const SYNONYM = /^[\p{L}\p{N}]+$/u;
 /** How deep fields nest: `a.b.c.d`. */
 const MAX_NESTING = 4;
 /** Joins the parts of a nested name as drivers see it. */
 const JOIN = '__';
 const ARRAY_TYPES: readonly SearchFieldType[] = ['text', 'keyword', 'number'];
 const SORT_TYPES: readonly SearchFieldType[] = ['keyword', 'number', 'date'];
-const ID_FIELD: SearchField = { type: 'keyword', isArray: false };
+const ID_FIELD: SearchField = { type: 'keyword', isArray: false, weight: 1 };
 
 /** The error classes of the package; an error of them is never mapped again. */
 const OWN_ERRORS: readonly SearchErrorClass[] = [
@@ -876,6 +915,30 @@ export abstract class SearchBase<
   readonly hasArrayFacets: boolean = true;
 
   /**
+   * The languages this engine stems and skips stop words in (`language` of an index spec or a
+   * field); none by default. An index with another is a `DeveloperError`
+   * (`leyyo.search.unsupported-setting`).
+   */
+  get languages(): readonly SearchLanguage[] {
+    return [];
+  }
+
+  /**
+   * Whether the text fields of one index may have different languages; `true` by default. An
+   * engine with one language per index says `false`.
+   */
+  readonly hasFieldLanguages: boolean = true;
+
+  /** Whether this engine weighs its text fields (`weight` of a field spec); `false` by default. */
+  readonly hasFieldWeights: boolean = false;
+
+  /** Whether this engine takes `synonyms` of an index spec; `false` by default. */
+  readonly hasSynonyms: boolean = false;
+
+  /** Whether this engine takes `typos` of an index spec; `false` by default. */
+  readonly hasTypoSettings: boolean = false;
+
+  /**
    * Writes one item of a filter with the driver's own clause and joins, its groups folded down to
    * their clauses.
    */
@@ -1059,24 +1122,125 @@ export abstract class SearchBase<
           `the field name ${name} is not a letter followed by letters, digits or single _, in at most ${String(MAX_NESTING)} parts joined with dots`,
         );
       }
-      const field: SearchField =
-        typeof given === 'string'
-          ? { type: given, isArray: false }
-          : { type: given.type, isArray: given.isArray ?? false };
+      const own: SearchFieldSpec = typeof given === 'string' ? { type: given } : given;
+      const field: SearchField = { type: own.type, isArray: own.isArray ?? false, weight: 1 };
       if (!(SearchFieldTypeItems as readonly string[]).includes(field.type)) {
         throw invalid(`unknown type ${field.type} of the field ${name}`);
       }
       if (field.isArray && !ARRAY_TYPES.includes(field.type)) {
         throw invalid(`a ${field.type} field cannot be an array (${name})`);
       }
-      fields[parts.join(JOIN)] = field;
+      if (field.type !== 'text' && (own.language !== undefined || own.weight !== undefined)) {
+        throw invalid(`only a text field has a language or a weight (${name})`);
+      }
+      const weight = own.weight ?? 1;
+      if (!Number.isInteger(weight) || weight < 1 || weight > MAX_WEIGHT) {
+        throw invalid(`the weight of ${name} is a whole number from 1 to ${String(MAX_WEIGHT)}`);
+      }
+      if (weight !== 1 && !this.hasFieldWeights) {
+        throw this._unsupportedSetting(index, `weights of text fields (${name})`);
+      }
+      const language = own.language ?? (field.type === 'text' ? spec.language : undefined);
+      fields[parts.join(JOIN)] = {
+        ...field,
+        weight,
+        ...(language === undefined ? {} : { language: this._languageOf(index, language, invalid) }),
+      };
+    }
+    if (!this.hasFieldLanguages) {
+      const languages = new Set(
+        Object.values(fields)
+          .filter((f) => f.type === 'text')
+          .map((f) => f.language),
+      );
+      if (languages.size > 1) {
+        throw this._unsupportedSetting(index, 'text fields of different languages in one index');
+      }
     }
     const names = Object.keys(spec.fields);
     const parent = names.find((n) => names.some((m) => m.startsWith(`${n}.`)));
     if (parent !== undefined) {
       throw invalid(`${parent} is a field and holds declared fields too`);
     }
-    return { fields };
+    if (spec.typos !== undefined) {
+      if (typeof spec.typos !== 'boolean') {
+        throw invalid('typos is true or false');
+      }
+      if (!this.hasTypoSettings) {
+        throw this._unsupportedSetting(index, 'typo settings');
+      }
+    }
+    const synonyms = this._synonymsOf(index, spec.synonyms ?? [], invalid);
+    return {
+      fields,
+      synonyms,
+      ...(spec.typos === undefined ? {} : { typos: spec.typos }),
+    };
+  }
+
+  /**
+   * A language of the spec, when the engine has it.
+   * @throws {DeveloperError} `leyyo.search.invalid-spec`, `leyyo.search.unsupported-setting`.
+   */
+  private _languageOf(
+    index: string,
+    language: SearchLanguage,
+    invalid: (reason: string) => DeveloperError,
+  ): SearchLanguage {
+    if (!(SearchLanguageItems as readonly string[]).includes(language)) {
+      throw invalid(`unknown language ${language}`);
+    }
+    if (!this.languages.includes(language)) {
+      throw this._unsupportedSetting(index, `the language ${language}`);
+    }
+    return language;
+  }
+
+  /**
+   * The synonyms of the spec in lower case.
+   * @throws {DeveloperError} `leyyo.search.invalid-spec`, `leyyo.search.unsupported-setting`.
+   */
+  private _synonymsOf(
+    index: string,
+    given: unknown,
+    invalid: (reason: string) => DeveloperError,
+  ): string[][] {
+    if (!Array.isArray(given) || given.length > MAX_SYNONYM_GROUPS) {
+      throw invalid(`synonyms are a list of at most ${String(MAX_SYNONYM_GROUPS)} groups`);
+    }
+    const groups = (given as unknown[]).map((g) => {
+      if (
+        !Array.isArray(g) ||
+        g.length < 2 ||
+        g.length > MAX_SYNONYMS ||
+        !g.every((w) => typeof w === 'string' && SYNONYM.test(w))
+      ) {
+        throw invalid(
+          `a group of synonyms holds 2 to ${String(MAX_SYNONYMS)} single words of letters and digits`,
+        );
+      }
+      return [...new Set((g as string[]).map((w) => w.toLowerCase()))];
+    });
+    if (groups.length > 0 && !this.hasSynonyms) {
+      throw this._unsupportedSetting(index, 'synonyms');
+    }
+    return groups;
+  }
+
+  /** The developer error of an index setting the engine cannot keep. */
+  private _unsupportedSetting(index: string, what: string): DeveloperError {
+    return new DeveloperError(
+      'leyyo.search.unsupported-setting',
+      `The ${this.tech} engine ${this.name} has no ${what}`,
+      {
+        engine: this.name,
+        tech: this.tech,
+        index,
+        languages: this.languages,
+        hint: 'Engines differ in how they read text; a setting the engine cannot keep is refused rather than ignored, so a search never behaves other than the spec says.',
+        fix: 'Check engine.languages, engine.hasFieldLanguages, engine.hasFieldWeights, engine.hasSynonyms and engine.hasTypoSettings, and leave the setting out on this engine.',
+      },
+    );
   }
 
   /**

@@ -5,6 +5,7 @@ import {
   SearchEngineError,
   SearchFieldTypeItems,
   SearchFilterOpItems,
+  SearchLanguageItems,
   SearchQueryError,
   SearchQuotaError,
   SearchUnavailableError,
@@ -33,6 +34,7 @@ describe('[2.1] en texts', () => {
 
   it('[2.1.2] every value of every literal has a text', () => {
     expect(keysOf('leyyo.search.SearchFieldType')).toEqual([...SearchFieldTypeItems].sort());
+    expect(keysOf('leyyo.search.SearchLanguage')).toEqual([...SearchLanguageItems].sort());
     expect(keysOf('leyyo.search.SearchFilterOp')).toEqual([...SearchFilterOpItems].sort());
     expect(keysOf('leyyo.search.SearchDirection')).toEqual([...SearchDirectionItems].sort());
   });

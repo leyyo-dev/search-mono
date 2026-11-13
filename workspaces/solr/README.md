@@ -71,18 +71,26 @@ configset name, so Solr copies `_default` to `{index}.AUTOCREATED` (dropped with
 and with the core property `update.autoCreateFields=false`: the field guessing of `_default` is
 off, a field Solr does not know is refused.
 
-| Field     | Schema API field                                                  |
-| --------- | ----------------------------------------------------------------- |
-| `id`      | the unique key `id` of `_default` (`string`)                      |
-| `_src`    | `string`, stored only: the document as written (JSON), given back |
-| `text`    | `text_general`, indexed, not stored                               |
-| `keyword` | `string`, doc values, `sortMissingLast`                           |
-| `number`  | `pdouble`, doc values, `sortMissingLast`                          |
-| `boolean` | `boolean`, doc values, `sortMissingLast`                          |
-| `date`    | `plong` of epoch milliseconds, doc values, `sortMissingLast`      |
+| Field     | Schema API field                                                     |
+| --------- | -------------------------------------------------------------------- |
+| `id`      | the unique key `id` of `_default` (`string`)                         |
+| `_src`    | `string`, stored only: the document as written (JSON), given back    |
+| `text`    | `text_general` (`text_en`, ... with a language), indexed, not stored |
+| `keyword` | `string`, doc values, `sortMissingLast`                              |
+| `number`  | `pdouble`, doc values, `sortMissingLast`                             |
+| `boolean` | `boolean`, doc values, `sortMissingLast`                             |
+| `date`    | `plong` of epoch milliseconds, doc values, `sortMissingLast`         |
 
 Arrays are `multiValued`. A new field of the spec is added with `add-field`; a field of another
 type is left as it is. Undeclared fields are never sent to Solr; they live in `_src` only.
+
+Index settings: all nine languages, per field, as the field types of `_default` (`text_en`,
+`text_tr`, `text_de`, `text_fr`, `text_es`, `text_it`, `text_pt`, `text_nl`, `text_ru`); weights as
+boosts in the query (`title:"harbor"^3`); synonyms expanded in the query (a one-word chunk of a
+group finds any word of it; a prefix is not expanded), so a change takes effect without touching
+the schema; typos `true` adds fuzzy terms (`word~1` from 3 letters, `word~2` from 6; not stemmed),
+`false` and none use exact words. The field type of an existing field never changes: a later
+language of it is ignored (make a new collection to change it).
 
 ## Writes, reads, searches
 

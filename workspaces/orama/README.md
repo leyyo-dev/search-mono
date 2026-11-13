@@ -81,6 +81,17 @@ small sets and data rebuilt at start.
   from the documents.
 - `schema`, `id` and `sort` of `create` belong to the driver.
 
+## Index settings
+
+- Languages: `en` only, with Orama's bundled English stemmer (the others need `@orama/stemmers`);
+  one per index. An index in English gets that tokenizer instead of the tokenizer and `language`
+  of the setup; a change of language rebuilds the database.
+- Weights: a text field's `weight` is its `boost`, over a `boost` of `.native(...)`.
+- Synonyms: each word of a query is searched with each of its synonyms, the best score kept.
+- Typos: `typos: true` sets `tolerance` to 1 edit from 5 letters and 2 from 9; `false` to 0.
+  Without it the options' `tolerance` stays.
+- Weights, synonyms and typos change in place on a later `ensureIndex`.
+
 <!-- lists:start -->
 
 ## Environment variables
