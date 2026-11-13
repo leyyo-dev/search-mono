@@ -35,6 +35,8 @@ export class SearchMemorySetup extends SearchSetup<SearchMemory, SearchOptions> 
  * tolerance, stemming or language rules. Its documents are gone when it closes.
  */
 export class SearchMemory extends SearchBase<MemorySearchData> {
+  /** Counts facets in the process (`searchMatcher`). */
+  override readonly hasFacets: boolean = true;
   /** The setup of a memory engine. */
   static create(name?: string): SearchMemorySetup {
     return new SearchMemorySetup(

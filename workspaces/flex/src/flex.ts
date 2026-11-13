@@ -57,6 +57,8 @@ export type FlexSearchData = Map<string, FlexSearchIndex>;
  * the process. Its documents are gone when it closes.
  */
 export class SearchFlex extends SearchBase<FlexSearchData, SearchFlexOptions> {
+  /** Counts facets in the process (`searchMatcher`). */
+  override readonly hasFacets: boolean = true;
   private readonly _library: SearchFlexNative;
   private _index: IndexOptions | undefined;
 

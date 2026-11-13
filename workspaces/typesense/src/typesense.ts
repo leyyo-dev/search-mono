@@ -27,6 +27,7 @@ import {
   type SearchHook,
   SearchFilterOpItems,
   type SearchFilterOp,
+  SEARCH_FACET_VALUES,
 } from '@leyyo/search';
 import { SearchTypesenseConfig, type SearchTypesenseOptions } from './config/typesense.config.ts';
 
@@ -82,6 +83,7 @@ const MAX_PAGE = 250;
  * three keys, `id` among them.
  */
 export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> {
+  override readonly hasFacets: boolean = true;
   private readonly _library: SearchTypesenseNative;
 
   /** The setup of a Typesense engine. */
@@ -267,6 +269,9 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
           }),
       offset: query.offset,
       limit: query.limit,
+      ...(query.facets.length === 0
+        ? {}
+        : { facet_by: query.facets.join(','), max_facet_values: SEARCH_FACET_VALUES }),
     });
   }
 
@@ -308,6 +313,16 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
           ) as SearchDocument,
       ),
       total: result.found,
+      ...(result.facet_counts === undefined || result.facet_counts.length === 0
+        ? {}
+        : {
+            facets: Object.fromEntries(
+              result.facet_counts.map((f) => [
+                f.field_name,
+                Object.fromEntries(f.counts.map((c) => [c.value, c.count])),
+              ]),
+            ),
+          }),
     };
   }
 
@@ -326,6 +341,8 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
       type: field.isArray ? (`${type}[]` as FieldType) : type,
       optional: true,
       ...(field.type === 'keyword' && !field.isArray ? { sort: true } : {}),
+      // Keywords and booleans are counted as facets.
+      ...(field.type === 'keyword' || field.type === 'boolean' ? { facet: true } : {}),
     };
   }
 

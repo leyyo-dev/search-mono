@@ -27,6 +27,8 @@ import {
   type SearchSettings,
   type SearchValue,
   type SearchHook,
+  SEARCH_FACET_VALUES,
+  type SearchFacets,
 } from '@leyyo/search';
 import { SearchMongoConfig, type SearchMongoOptions } from './config/mongo.config.ts';
 
@@ -95,6 +97,8 @@ interface StoredDocument {
 interface Faceted {
   readonly items: StoredDocument[];
   readonly meta: { readonly count?: { readonly total?: number }; readonly n?: number }[];
+  /** The counts of a facet, under `f_<field>`. */
+  readonly [facet: `f_${string}`]: { readonly _id: unknown; readonly n: number }[];
 }
 
 /**
@@ -110,6 +114,7 @@ interface Faceted {
  * without runs a plain aggregation. A write waits until the search index shows it.
  */
 export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
+  override readonly hasFacets: boolean = true;
   private readonly _library: SearchMongoNative | undefined;
   /** The collections known to have the search index. */
   private readonly _known = new Set<string>();
@@ -304,6 +309,7 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
             $facet: {
               items: [...this._sortStagesOf(query), ...page],
               meta: [{ $count: 'n' }],
+              ...this._facetStagesOf(query),
             },
           },
         ])
@@ -311,6 +317,7 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
       return {
         items: (result?.items ?? []).map((d) => this._documentOf(d)),
         total: result?.meta[0]?.n ?? 0,
+        ...this._facetsOf(query, result),
       };
     }
     const texts = Object.entries(query.shape.fields)
@@ -364,13 +371,14 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
         ...(plain === undefined
           ? [
               { $match: this._matchOf(query.where) },
-              { $facet: { items: page, meta: [{ $count: 'n' }] } },
+              { $facet: { items: page, meta: [{ $count: 'n' }], ...this._facetStagesOf(query) } },
             ]
           : [
               {
                 $facet: {
                   items: page,
                   meta: [{ $replaceWith: '$$SEARCH_META' }, { $limit: 1 }],
+                  ...this._facetStagesOf(query),
                 },
               },
             ]),
@@ -379,6 +387,46 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
     return {
       items: (result?.items ?? []).map((d) => this._documentOf(d)),
       total: result?.meta[0]?.count?.total ?? result?.meta[0]?.n ?? 0,
+      ...this._facetsOf(query, result),
+    };
+  }
+
+  /**
+   * A sub-pipeline of `$facet` per facet: the values of the field (an array's once per
+   * document), counted, the most frequent first.
+   */
+  private _facetStagesOf(query: SearchQuery): Record<string, mongodb.Document[]> {
+    return Object.fromEntries(
+      query.facets.map((f) => [
+        `f_${f}`,
+        [
+          {
+            $project: {
+              v: { $setUnion: [{ $cond: [{ $isArray: `$${f}` }, `$${f}`, [`$${f}`]] }, []] },
+            },
+          },
+          { $unwind: '$v' },
+          { $match: { v: { $ne: null } } },
+          { $group: { _id: '$v', n: { $sum: 1 } } },
+          { $sort: { n: -1, _id: 1 } },
+          { $limit: SEARCH_FACET_VALUES },
+        ],
+      ]),
+    );
+  }
+
+  /** The facets of a result, when the query asked for any. */
+  private _facetsOf(query: SearchQuery, result: Faceted | undefined): { facets?: SearchFacets } {
+    if (query.facets.length === 0) {
+      return {};
+    }
+    return {
+      facets: Object.fromEntries(
+        query.facets.map((f) => [
+          f,
+          Object.fromEntries((result?.[`f_${f}`] ?? []).map((b) => [String(b._id), b.n])),
+        ]),
+      ),
     };
   }
 

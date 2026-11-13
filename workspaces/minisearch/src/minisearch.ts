@@ -74,6 +74,8 @@ export type MiniSearchData = Map<string, MiniSearchIndex>;
  * over the matches in the process. Its documents are gone when it closes.
  */
 export class SearchMinisearch extends SearchBase<MiniSearchData, SearchMinisearchOptions> {
+  /** Counts facets in the process (`searchMatcher`). */
+  override readonly hasFacets: boolean = true;
   private readonly _library: SearchMinisearchNative;
   private _search: MiniOptions = {};
 

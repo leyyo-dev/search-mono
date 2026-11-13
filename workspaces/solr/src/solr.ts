@@ -29,6 +29,7 @@ import {
   type SearchScalar,
   type SearchSettings,
   type SearchHook,
+  SEARCH_FACET_VALUES,
 } from '@leyyo/search';
 import { SearchSolrConfig, type SearchSolrOptions } from './config/solr.config.ts';
 
@@ -61,6 +62,13 @@ interface SolrDocuments {
     readonly numFound?: number;
     readonly docs?: readonly Readonly<Record<string, unknown>>[];
   };
+  /** The JSON facets: per facet its buckets. */
+  readonly facets?: Readonly<
+    Record<
+      string,
+      { readonly buckets?: readonly { readonly val: unknown; readonly count: number }[] }
+    >
+  >;
 }
 
 /** A field of the Schema API. */
@@ -100,6 +108,7 @@ const JSON_HEADERS = { Accept: 'application/json' };
  * they return.
  */
 export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
+  override readonly hasFacets: boolean = true;
   private readonly _library: SearchSolrNative;
 
   /** The setup of a Solr engine. */
@@ -305,12 +314,35 @@ export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
         offset: query.offset,
         limit: query.limit,
         fields: SOURCE,
+        ...(query.facets.length === 0
+          ? {}
+          : {
+              facet: Object.fromEntries(
+                query.facets.map((f) => [
+                  f,
+                  { type: 'terms', field: f, limit: SEARCH_FACET_VALUES, mincount: 1 },
+                ]),
+              ),
+            }),
       },
       { headers: JSON_HEADERS },
     );
+    const facets = response.body.facets;
     return {
       items: this._documentsOf(response.body),
       total: response.body.response?.numFound ?? 0,
+      ...(query.facets.length === 0
+        ? {}
+        : {
+            facets: Object.fromEntries(
+              query.facets.map((f) => [
+                f,
+                Object.fromEntries(
+                  (facets?.[f]?.buckets ?? []).map((b) => [String(b.val), b.count]),
+                ),
+              ]),
+            ),
+          }),
     };
   }
 

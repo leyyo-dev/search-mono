@@ -1,6 +1,7 @@
 import type {
   SearchClause,
   SearchDocument,
+  SearchFacets,
   SearchFilter,
   SearchOrder,
   SearchPage,
@@ -31,6 +32,8 @@ export interface SearchMatcher {
     query: SearchQuery,
     scores?: ReadonlyMap<string, number>,
   ): SearchPage;
+  /** The counts of the values of the fields over the documents (a boolean as `true` / `false`). */
+  facets(documents: Iterable<SearchDocument>, fields: readonly string[]): SearchFacets;
   /** The lowercase words of a text: runs of letters and digits of any script. */
   words(text: string): string[];
 }
@@ -97,7 +100,31 @@ class SearchMatcherImpl implements SearchMatcher {
     return {
       items: found.slice(query.offset, query.offset + query.limit),
       total: found.length,
+      ...(query.facets.length === 0 ? {} : { facets: this.facets(found, query.facets) }),
     };
+  }
+
+  facets(documents: Iterable<SearchDocument>, fields: readonly string[]): SearchFacets {
+    const counts: Record<string, Record<string, number>> = {};
+    for (const field of fields) {
+      counts[field] = {};
+    }
+    for (const document of documents) {
+      for (const field of fields) {
+        const value = document[field];
+        const values = Array.isArray(value)
+          ? value
+          : value === undefined || value === null
+            ? []
+            : [value];
+        const bucket = counts[field] ?? {};
+        // An array counts each of its values once.
+        for (const v of new Set(values.map((i) => String(i)))) {
+          bucket[v] = (bucket[v] ?? 0) + 1;
+        }
+      }
+    }
+    return counts;
   }
 
   words(text: string): string[] {

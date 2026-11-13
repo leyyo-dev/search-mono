@@ -20,6 +20,8 @@ import {
   type SearchHook,
   SearchFilterOpItems,
   type SearchFilterOp,
+  SEARCH_FACET_VALUES,
+  type SearchFacets,
 } from '@leyyo/search';
 import {
   manticoresearch,
@@ -103,6 +105,9 @@ const ID_MASK = (1n << 63n) - 1n;
  * searchable when they return.
  */
 export class SearchManticore extends SearchBase<ManticoreClient, SearchManticoreOptions> {
+  override readonly hasFacets: boolean = true;
+  /** A GROUP BY of the JSON attribute takes an array as one value. */
+  override readonly hasArrayFacets: boolean = false;
   private readonly _library: SearchManticoreNative;
 
   /** The setup of a Manticore engine. */
@@ -330,7 +335,58 @@ export class SearchManticore extends SearchBase<ManticoreClient, SearchManticore
       ` OPTION max_matches=${String(MAX_MATCHES)}, cutoff=0; SHOW META`;
     const [rows, meta] = await this._sql(native, 'search', statement);
     const total = (meta?.data ?? []).find((r) => r['Variable_name'] === 'total_found')?.['Value'];
-    return { items: this._documentsOf(rows), total: Number(total ?? 0) };
+    return {
+      items: this._documentsOf(rows),
+      total: Number(total ?? 0),
+      ...(query.facets.length === 0
+        ? {}
+        : { facets: await this._facetsOf(native, index, query, conditions) }),
+    };
+  }
+
+  /**
+   * The counts of the facets over the matches: a GROUP BY of the JSON attribute per facet (an
+   * array by each of its values), keywords decoded from their hex.
+   */
+  private async _facetsOf(
+    native: ManticoreClient,
+    index: string,
+    query: SearchQuery,
+    conditions: readonly string[],
+  ): Promise<SearchFacets> {
+    const where = conditions.length === 0 ? '' : ` WHERE ${conditions.join(' AND ')}`;
+    const counted = await Promise.all(
+      query.facets.map(async (f) => {
+        const [rows] = await this._sql(
+          native,
+          'search',
+          `SELECT ${VALUES}.${f} AS v, COUNT(*) AS n FROM ${this._name(index)}${where}` +
+            ` GROUP BY v ORDER BY n DESC LIMIT ${String(SEARCH_FACET_VALUES)}` +
+            ` OPTION max_matches=${String(MAX_MATCHES)}`,
+        );
+        const isKeyword = query.shape.fields[f]?.type === 'keyword';
+        const counts: Record<string, number> = {};
+        for (const row of rows?.data ?? []) {
+          const value = row['v'];
+          if (value === undefined || value === null || value === '') {
+            continue;
+          }
+          const text =
+            typeof value === 'string' || typeof value === 'number'
+              ? String(value)
+              : JSON.stringify(value);
+          const isBoolean = query.shape.fields[f]?.type === 'boolean';
+          const key = isKeyword
+            ? Buffer.from(text, 'hex').toString('utf8')
+            : isBoolean
+              ? String(text === '1' || text === 'true')
+              : text;
+          counts[key] = Number(row['n'] ?? 0);
+        }
+        return [f, counts] as const;
+      }),
+    );
+    return Object.fromEntries(counted);
   }
 
   protected errorClassOf(e: unknown): SearchErrorClass | undefined {

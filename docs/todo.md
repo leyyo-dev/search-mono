@@ -4,8 +4,6 @@
   `SEARCH_ALGOLIA_APP_ID` and `SEARCH_ALGOLIA_API_KEY`.
 - [2][acc] Run the **Azure AI Search suite**: not run yet; no service here and no emulator. Run it
   with `SEARCH_AZURE_ENDPOINT` and `SEARCH_AZURE_API_KEY`.
-- [3][low] Add **facets**: counts per value of keyword fields (Meilisearch, Typesense,
-  Elasticsearch and Algolia have them; the in-process drivers through `searchMatcher`).
 - [4][low] Add **highlights and snippets** of the matched words.
 - [9][low] Add **languages**: an analyzer, stop words and stemming per index or field.
 - [10][low] Add **synonyms, ranking rules, typo settings** through a common shape; through

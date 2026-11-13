@@ -24,6 +24,8 @@ import {
   type SearchScalar,
   type SearchSettings,
   type SearchHook,
+  SEARCH_FACET_VALUES,
+  type SearchFacets,
 } from '@leyyo/search';
 import { SearchRedisConfig, type SearchRedisOptions } from './config/redis.config.ts';
 
@@ -79,6 +81,7 @@ const MIN_PREFIX = 2;
  * cache one.
  */
 export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOptions> {
+  override readonly hasFacets: boolean = true;
   private readonly _library: RedisClientOptions | undefined;
   private readonly _known = new Set<string>();
   private _connection: CacheRedis | undefined;
@@ -300,6 +303,8 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
     ];
     const where = parts.length === 0 ? '*' : parts.join(' ');
     const name = this._indexOf(index);
+    const facets =
+      query.facets.length === 0 ? {} : { facets: await this._facetsOf(native, name, where, query) };
     if (query.orderBy.length === 0) {
       // Relevance: FT.SEARCH orders by score and gives the documents.
       const reply = await native.sendCommand<SearchReply>([
@@ -321,6 +326,7 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
           return json === undefined ? [] : [JSON.parse(json) as SearchDocument];
         }),
         total: reply.total_results,
+        ...facets,
       };
     }
     // FT.SEARCH sorts by one key; FT.AGGREGATE by all of them, giving the ids (the last key).
@@ -344,7 +350,98 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
       const id = r.extra_attributes?.['id'];
       return id === undefined ? [] : [id];
     });
-    return { items: ids.length === 0 ? [] : await this._documentsOf(native, index, ids), total };
+    return {
+      items: ids.length === 0 ? [] : await this._documentsOf(native, index, ids),
+      total,
+      ...facets,
+    };
+  }
+
+  /**
+   * The counts of the facets over the matches: an FT.AGGREGATE per facet, grouped by the field (a
+   * TAG of an array groups by each of its values), the most frequent first.
+   */
+  private async _facetsOf(
+    native: RedisSearchClient,
+    name: string,
+    where: string,
+    query: SearchQuery,
+  ): Promise<SearchFacets> {
+    const counted = await Promise.all(
+      query.facets.map(async (f) => {
+        if (query.shape.fields[f]?.isArray === true) {
+          return [f, await this._arrayFacetOf(native, name, where, f)] as const;
+        }
+        const reply = await native.sendCommand<SearchReply>([
+          'FT.AGGREGATE',
+          name,
+          where,
+          'GROUPBY',
+          '1',
+          `@${f}`,
+          'REDUCE',
+          'COUNT',
+          '0',
+          'AS',
+          'n',
+          'SORTBY',
+          '4',
+          '@n',
+          'DESC',
+          `@${f}`,
+          'ASC',
+          'LIMIT',
+          '0',
+          String(SEARCH_FACET_VALUES),
+          'DIALECT',
+          DIALECT,
+        ]);
+        const counts: Record<string, number> = {};
+        for (const row of reply.results) {
+          const value = row.extra_attributes?.[f];
+          if (value !== undefined && value !== '') {
+            // A boolean is kept as the TAG 1 or 0.
+            const key =
+              query.shape.fields[f]?.type === 'boolean'
+                ? String(value === '1' || value === 'true')
+                : value;
+            counts[key] = Number(row.extra_attributes?.['n'] ?? 0);
+          }
+        }
+        return [f, counts] as const;
+      }),
+    );
+    return Object.fromEntries(counted);
+  }
+
+  /**
+   * The counts of an array field: GROUPBY takes only the first value of an array, so every value
+   * of the field (`FT.TAGVALS`) is counted on its own over the matches.
+   */
+  private async _arrayFacetOf(
+    native: RedisSearchClient,
+    name: string,
+    where: string,
+    field: string,
+  ): Promise<Record<string, number>> {
+    const tags = await native.sendCommand<string[]>(['FT.TAGVALS', name, field]);
+    const counts = await Promise.all(
+      tags.map(async (tag) => {
+        const scoped = `${where === '*' ? '' : `${where} `}@${field}:{${this._tagOf(tag)}}`;
+        const reply = await native.sendCommand<SearchReply>([
+          'FT.SEARCH',
+          name,
+          scoped,
+          'LIMIT',
+          '0',
+          '0',
+          'DIALECT',
+          DIALECT,
+        ]);
+        return [tag, reply.total_results] as const;
+      }),
+    );
+    return Object.fromEntries(counts.filter(([, n]) => n > 0));
   }
 
   protected errorClassOf(e: unknown): SearchErrorClass | undefined {

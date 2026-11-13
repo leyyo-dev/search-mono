@@ -3,6 +3,7 @@ import './literals.ts';
 
 export {
   SEARCH_DEFAULT_NAME,
+  SEARCH_FACET_VALUES,
   SearchBase,
   type SearchBaseLeyyo,
   type SearchOptions,
@@ -11,6 +12,7 @@ export {
   type SearchClause,
   type SearchClauseGroup,
   type SearchCondition,
+  type SearchFacets,
   type SearchFilter,
   type SearchFold,
   type SearchGroup,

@@ -77,6 +77,7 @@ const TASK_ERRORS: Readonly<Record<string, SearchErrorClass>> = {
  * sort given with a query wins over relevance. Every write waits for its task.
  */
 export class SearchMeili extends SearchBase<Meilisearch, SearchMeiliOptions> {
+  override readonly hasFacets: boolean = true;
   private readonly _library: SearchMeiliNative;
 
   /** The setup of a Meilisearch engine. */
@@ -234,11 +235,17 @@ export class SearchMeili extends SearchBase<Meilisearch, SearchMeiliOptions> {
       ...(query.orderBy.length === 0
         ? {}
         : { sort: query.orderBy.map((o) => `${o.name}:${o.direction}`) }),
+      ...(query.facets.length === 0 ? {} : { facets: [...query.facets] }),
     } satisfies SearchParams;
     const result = await native
       .index(index)
       .search<SearchDocument, typeof params>(query.query || null, params);
-    return { items: result.hits.slice(query.offset), total: result.totalHits };
+    return {
+      items: result.hits.slice(query.offset),
+      total: result.totalHits,
+      // Meilisearch counts up to maxValuesPerFacet (100 by default) values of each.
+      ...(query.facets.length === 0 ? {} : { facets: result.facetDistribution ?? {} }),
+    };
   }
 
   protected errorClassOf(e: unknown): SearchErrorClass | undefined {

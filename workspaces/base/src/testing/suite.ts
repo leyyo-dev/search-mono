@@ -645,4 +645,40 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       },
     );
   });
+
+  describe(`[${n}.12] facets`, () => {
+    test('12.1')(
+      `[${n}.12.1] counts the values of keyword and boolean fields over every match`,
+      async () => {
+        const facets = engine.hasArrayFacets ? ['lang', 'tags', 'isDraft'] : ['lang', 'isDraft'];
+        if (!engine.hasFacets) {
+          const error = await engine.search(index, { facets }).catch((e: unknown) => e);
+          expect((error as DeveloperError).code).toBe('leyyo.search.unsupported-filter');
+          return;
+        }
+        await settled(async () => {
+          const all = await engine.search(index, { facets, limit: 1 });
+          expect(all.facets).toEqual({
+            lang: { en: 2, tr: 1, de: 1, fr: 1 },
+            ...(engine.hasArrayFacets
+              ? { tags: { sea: 2, light: 2, snow: 1, food: 1, sand: 1, river: 1 } }
+              : {}),
+            isDraft: { true: 2, false: 3 },
+          });
+        });
+        if (!engine.hasArrayFacets) {
+          const error = await engine.search(index, { facets: ['tags'] }).catch((e: unknown) => e);
+          expect((error as DeveloperError).code).toBe('leyyo.search.unsupported-filter');
+          return;
+        }
+        const english = await engine.search(index, {
+          facets: ['tags'],
+          where: [{ name: 'lang', op: 'eq', values: ['en'] }],
+        });
+        expect(english.facets).toEqual({ tags: { sea: 2, light: 1, food: 1 } });
+        const plain = await engine.search(index, { limit: 1 });
+        expect(plain.facets).toBeUndefined();
+      },
+    );
+  });
 }

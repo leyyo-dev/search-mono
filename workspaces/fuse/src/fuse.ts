@@ -83,6 +83,8 @@ const DEFAULTS: FuseOptions = {
  * over the matches in the process. Its documents are gone when it closes.
  */
 export class SearchFuse extends SearchBase<FuseSearchData, SearchFuseOptions> {
+  /** Counts facets in the process (`searchMatcher`). */
+  override readonly hasFacets: boolean = true;
   private readonly _library: SearchFuseNative;
   private _fuse: FuseOptions = DEFAULTS;
 

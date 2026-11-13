@@ -18,6 +18,8 @@ import {
   type SearchSettings,
   type SearchValue,
   type SearchHook,
+  SEARCH_FACET_VALUES,
+  type SearchFacets,
 } from '@leyyo/search';
 import {
   SqlAuthenticationError,
@@ -96,6 +98,7 @@ interface Row {
  * sorts run on the JSON of the document.
  */
 export class SearchPostgres extends SearchBase<PgPool, SearchPostgresOptions> {
+  override readonly hasFacets: boolean = true;
   private readonly _library: SearchPostgresNative | undefined;
   private _database: SqlPostgres | undefined;
   private _isOwned = false;
@@ -295,19 +298,66 @@ export class SearchPostgres extends SearchBase<PgPool, SearchPostgresOptions> {
       values,
     );
     const items = result.rows.map((r) => this._documentOf(r));
+    const facets =
+      query.facets.length === 0
+        ? {}
+        : {
+            facets: await this._facetsOf(
+              native,
+              query,
+              `${table}${where}`,
+              values.slice(0, filtered),
+            ),
+          };
     const [first] = result.rows;
     if (first !== undefined) {
-      return { items, total: Number(first.total) };
+      return { items, total: Number(first.total), ...facets };
     }
     if (query.offset === 0) {
-      return { items, total: 0 };
+      return { items, total: 0, ...facets };
     }
     // A page after the last match has no row to carry the total.
     const counted = await native.query<{ count: number }>(
       `SELECT count(*)::int AS count FROM ${table}${where}`,
       values.slice(0, filtered),
     );
-    return { items, total: counted.rows[0]?.count ?? 0 };
+    return { items, total: counted.rows[0]?.count ?? 0, ...facets };
+  }
+
+  /**
+   * The counts of the facets over the matches (`source` is the table and its WHERE, whose
+   * parameters are `values`): each value of a field, an array's values once per document.
+   */
+  private async _facetsOf(
+    native: PgPool,
+    query: SearchQuery,
+    source: string,
+    values: unknown[],
+  ): Promise<SearchFacets> {
+    const parts = query.facets.map((f) => {
+      const key = this._literal(f);
+      const items = `CASE jsonb_typeof(m.doc->${key}) WHEN 'array' THEN m.doc->${key} ELSE jsonb_build_array(m.doc->${key}) END`;
+      return (
+        `(SELECT ${key} AS facet, v AS value, count(DISTINCT m.id)::int AS n` +
+        ` FROM (SELECT id, doc FROM ${source}) AS m` +
+        ` CROSS JOIN LATERAL jsonb_array_elements_text(${items}) AS v` +
+        ` WHERE m.doc ? ${key} GROUP BY v ORDER BY n DESC, v LIMIT ${String(SEARCH_FACET_VALUES)})`
+      );
+    });
+    const result = await native.query<{ facet: string; value: string; n: number }>(
+      parts.join(' UNION ALL '),
+      values,
+    );
+    const facets: Record<string, Record<string, number>> = Object.fromEntries(
+      query.facets.map((f) => [f, {}]),
+    );
+    for (const row of result.rows) {
+      const bucket = facets[row.facet];
+      if (bucket !== undefined) {
+        bucket[row.value] = row.n;
+      }
+    }
+    return facets;
   }
 
   /** The class of `@leyyo/sql-postgres`'s mapping, as a class of this package. */

@@ -17,6 +17,8 @@ import {
   type SearchQuery,
   type SearchSettings,
   type SearchHook,
+  SEARCH_FACET_VALUES,
+  type SearchFacets,
 } from '@leyyo/search';
 import { SearchElasticConfig, type SearchElasticOptions } from './config/elastic.config.ts';
 
@@ -68,6 +70,7 @@ const PROPERTIES: Readonly<Record<SearchFieldType, estypes.MappingProperty>> = {
  * refresh, so they are visible to searches when they return.
  */
 export class SearchElastic extends SearchBase<Client, SearchElasticOptions> {
+  override readonly hasFacets: boolean = true;
   private readonly _library: SearchElasticNative;
 
   /** The setup of an Elasticsearch engine. */
@@ -216,12 +219,37 @@ export class SearchElastic extends SearchBase<Client, SearchElasticOptions> {
       from: query.offset,
       size: query.limit,
       track_total_hits: true,
+      ...(query.facets.length === 0 ? {} : { aggs: this._aggsOf(query) }),
     });
     const { total } = result.hits;
     return {
       items: result.hits.hits.flatMap((h) => (h._source === undefined ? [] : [h._source])),
       total: typeof total === 'number' ? total : (total?.value ?? 0),
+      ...(query.facets.length === 0 ? {} : { facets: this._facetsOf(query, result.aggregations) }),
     };
+  }
+
+  /** A terms aggregation per facet, its values as their keys. */
+  private _aggsOf(query: SearchQuery): Record<string, { terms: { field: string; size: number } }> {
+    return Object.fromEntries(
+      query.facets.map((f) => [f, { terms: { field: f, size: SEARCH_FACET_VALUES } }]),
+    );
+  }
+
+  /** The counts of the buckets of the facet aggregations (a boolean by its `key_as_string`). */
+  private _facetsOf(query: SearchQuery, aggregations: unknown): SearchFacets {
+    const found = (aggregations ?? {}) as Record<
+      string,
+      { buckets?: { key: unknown; key_as_string?: string; doc_count: number }[] }
+    >;
+    return Object.fromEntries(
+      query.facets.map((f) => [
+        f,
+        Object.fromEntries(
+          (found[f]?.buckets ?? []).map((b) => [b.key_as_string ?? String(b.key), b.doc_count]),
+        ),
+      ]),
+    );
   }
 
   protected errorClassOf(e: unknown): SearchErrorClass | undefined {

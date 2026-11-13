@@ -92,6 +92,15 @@ op: 'eq', values: [true] }, { name: 'year', op: 'gt', values: [2021] }] }]`. `nu
   Redis finds missing fields with `INDEXMISSING` (Redis 7.4+), which an index made before this
   version lacks; make it again for `null`.
 
+- `facets: ['lang', 'tags']` counts the values of keyword and boolean fields (arrays too, each
+  value once per document) over every match, the 100 most frequent:
+  `result.facets` is `{ lang: { en: 12, tr: 4 }, tags: { sea: 7 } }` (a boolean as `true` /
+  `false`), there only when asked for. `engine.hasFacets` says whether the engine counts them,
+  `engine.hasArrayFacets` whether it counts arrays; another refuses with
+  `leyyo.search.unsupported-filter`. Every engine counts them but Azure AI Search and Algolia (not
+  run here yet, without an account); Manticore counts no array (its JSON GROUP BY takes an array
+  as one value), and Redis counts an array's values one by one (`FT.TAGVALS`). A Typesense index
+  made before keywords and booleans were facets needs to be made again for them.
 - Without a sort a search with a query gives the best matches first; one without a query is sorted
   by `id`. `limit` is 1 to 250 (20 by default), `offset + limit` at most 1000.
 - Writes are visible to searches when `upsert` and `delete` return. A bulk load that need not

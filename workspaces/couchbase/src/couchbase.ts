@@ -27,6 +27,8 @@ import {
   type SearchHook,
   SearchFilterOpItems,
   type SearchFilterOp,
+  SEARCH_FACET_VALUES,
+  type SearchFacets,
 } from '@leyyo/search';
 import { SearchCouchbaseConfig, type SearchCouchbaseOptions } from './config/couchbase.config.ts';
 
@@ -76,7 +78,16 @@ interface IndexParams {
 /** A row and the meta data of a search result, as far as the engine reads them. */
 interface SearchReply {
   readonly rows: readonly { readonly id: string }[];
-  readonly meta: { readonly metrics: { readonly total_rows?: number } };
+  readonly meta: {
+    readonly metrics: { readonly total_rows?: number };
+    /** The term facets asked for, by name. */
+    readonly facets?: Readonly<
+      Record<
+        string,
+        { readonly terms?: readonly { readonly term: string; readonly count: number }[] }
+      >
+    >;
+  };
 }
 
 /** The analyzer of `text` fields: lowercase runs of letters and digits, like `searchMatcher`. */
@@ -123,6 +134,7 @@ const RETRY_MS = 250;
  * the search index has taken it in.
  */
 export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbaseOptions> {
+  override readonly hasFacets: boolean = true;
   private readonly _library: SearchCouchbaseNative | undefined;
   private readonly _known = new Set<string>();
   private _store: DocumentCouchbase | undefined;
@@ -401,6 +413,13 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
     const reply = await this._search(native, index, search, {
       skip: query.offset,
       limit: query.limit,
+      ...(query.facets.length === 0
+        ? {}
+        : {
+            facets: Object.fromEntries(
+              query.facets.map((f) => [f, couchbase.SearchFacet.term(f, SEARCH_FACET_VALUES)]),
+            ),
+          }),
       ...(query.orderBy.length === 0
         ? {}
         : {
@@ -416,7 +435,26 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
     return {
       items: ids.length === 0 ? [] : await this._documentsOf(native, index, ids),
       total: reply.meta.metrics.total_rows ?? 0,
+      ...(query.facets.length === 0 ? {} : { facets: this._facetsOf(query, reply) }),
     };
+  }
+
+  /** The counts of the term facets of a reply; a boolean is indexed as `T` or `F`. */
+  private _facetsOf(query: SearchQuery, reply: SearchReply): SearchFacets {
+    return Object.fromEntries(
+      query.facets.map((f) => {
+        const isBoolean = query.shape.fields[f]?.type === 'boolean';
+        return [
+          f,
+          Object.fromEntries(
+            (reply.meta.facets?.[f]?.terms ?? []).map((t) => [
+              isBoolean ? String(t.term === 'T' || t.term === 'true') : t.term,
+              t.count,
+            ]),
+          ),
+        ];
+      }),
+    );
   }
 
   protected errorClassOf(e: unknown): SearchErrorClass | undefined {

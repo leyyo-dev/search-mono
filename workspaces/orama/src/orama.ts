@@ -71,6 +71,8 @@ export type OramaSearchData = Map<string, OramaSearchIndex>;
  * matches in the process. Its documents are gone when it closes.
  */
 export class SearchOrama extends SearchBase<OramaSearchData, SearchOramaOptions> {
+  /** Counts facets in the process (`searchMatcher`). */
+  override readonly hasFacets: boolean = true;
   private readonly _library: SearchOramaNative;
 
   /** The setup of an Orama engine. */

@@ -106,6 +106,11 @@ export interface SearchRequest {
   readonly limit?: number;
   /** How many documents to skip; `offset + limit` is at most 1000. */
   readonly offset?: number;
+  /**
+   * The fields to count the values of over every match (`keyword` and `boolean` fields, arrays
+   * too; at most 10), given back as `facets` of the result.
+   */
+  readonly facets?: readonly string[];
 }
 
 /** Options of `upsert` and `delete`. */
@@ -140,7 +145,18 @@ export interface SearchResult {
    * (Meilisearch) or stop counting at a limit.
    */
   readonly total: number;
+  /**
+   * The counts of the facets the search asked for, over every match: per field, per value (a
+   * boolean as `true` / `false`), the 100 most frequent values. Only when `facets` was given.
+   */
+  readonly facets?: SearchFacets;
 }
+
+/** The counts of facets: per field, per value. */
+export type SearchFacets = Readonly<Record<string, Readonly<Record<string, number>>>>;
+
+/** How many values of a facet are counted. */
+export const SEARCH_FACET_VALUES = 100;
 
 /**
  * Conditions joined in a group: `{ or: [a, b] }` (at least one), `{ and: [a, b] }` (every one);
@@ -199,6 +215,8 @@ export interface SearchQuery {
   readonly limit: number;
   /** How many documents to skip. */
   readonly offset: number;
+  /** The fields to count the values of; empty for none. */
+  readonly facets: readonly string[];
   /** The index. */
   readonly shape: SearchIndexShape;
 }
@@ -209,6 +227,8 @@ export interface SearchPage {
   readonly items: SearchDocument[];
   /** The number of every document that matches. */
   readonly total: number;
+  /** The counts of the facets of the query; the base keeps the most frequent values. */
+  readonly facets?: SearchFacets;
 }
 
 /** The options every search driver's options extend. */
@@ -314,6 +334,8 @@ const ONE_VALUE: readonly SearchFilterOp[] = [
 const NO_VALUE: readonly SearchFilterOp[] = ['null', 'not-null'];
 /** How deep groups of conditions go. */
 const MAX_DEPTH = 5;
+/** How many fields a search counts facets of. */
+const MAX_FACETS = 10;
 const ARRAY_TYPES: readonly SearchFieldType[] = ['text', 'keyword', 'number'];
 const SORT_TYPES: readonly SearchFieldType[] = ['keyword', 'number', 'date'];
 const ID_FIELD: SearchField = { type: 'keyword', isArray: false };
@@ -739,7 +761,28 @@ export abstract class SearchBase<
     return {
       items: page.items.slice(0, query.limit).map((d) => this._givenOf(shape, d)),
       total: page.total,
+      ...(query.facets.length === 0
+        ? {}
+        : { facets: this._trimmedFacets(query.facets, page.facets) }),
     };
+  }
+
+  /**
+   * The facets of a page: every asked field, its most frequent values first (ties by value), at
+   * most `SEARCH_FACET_VALUES` of them, no value counted 0.
+   */
+  private _trimmedFacets(fields: readonly string[], found: SearchFacets | undefined): SearchFacets {
+    return Object.fromEntries(
+      fields.map((f) => [
+        f,
+        Object.fromEntries(
+          Object.entries(found?.[f] ?? {})
+            .filter(([, n]) => n > 0)
+            .sort(([a, x], [b, y]) => y - x || (a < b ? -1 : a > b ? 1 : 0))
+            .slice(0, SEARCH_FACET_VALUES),
+        ),
+      ]),
+    );
   }
 
   /**
@@ -758,6 +801,18 @@ export abstract class SearchBase<
 
   /** Whether this engine runs groups of conditions (`{ or }`, `{ and }`); `true` by default. */
   readonly hasFilterGroups: boolean = true;
+
+  /**
+   * Whether this engine counts facets (`facets` of a search); a driver that does says so, a search
+   * with facets on another is a `DeveloperError` (`leyyo.search.unsupported-filter`).
+   */
+  readonly hasFacets: boolean = false;
+
+  /**
+   * Whether this engine counts the facets of array fields too (each value of an array); `true` by
+   * default, where `hasFacets` is.
+   */
+  readonly hasArrayFacets: boolean = true;
 
   /**
    * Writes one item of a filter with the driver's own clause and joins, its groups folded down to
@@ -1074,7 +1129,47 @@ export abstract class SearchBase<
         orderBy.push({ name: 'id', direction: 'asc' });
       }
     }
-    return { query: trimmed, where, orderBy, limit, offset, shape };
+    // A caller without types may give anything.
+    const given: unknown = request.facets ?? [];
+    if (!Array.isArray(given) || given.length > MAX_FACETS) {
+      throw invalid(`facets are a list of at most ${String(MAX_FACETS)} fields`);
+    }
+    const facets = given as readonly string[];
+    if (facets.length > 0 && !this.hasFacets) {
+      throw new DeveloperError(
+        'leyyo.search.unsupported-filter',
+        `The ${this.tech} engine ${this.name} counts no facets`,
+        {
+          engine: this.name,
+          tech: this.tech,
+          hint: 'Engines differ in what they count; facets the engine cannot count are refused rather than left out.',
+          fix: 'Check engine.hasFacets, and search without facets on this engine.',
+        },
+      );
+    }
+    for (const name of facets) {
+      const field = shape.fields[name];
+      if (field === undefined || (field.type !== 'keyword' && field.type !== 'boolean')) {
+        throw invalid(`${name} is not a declared keyword or boolean field to count`);
+      }
+      if (field.isArray && !this.hasArrayFacets) {
+        throw new DeveloperError(
+          'leyyo.search.unsupported-filter',
+          `The ${this.tech} engine ${this.name} counts no facets of an array field (${name})`,
+          {
+            engine: this.name,
+            tech: this.tech,
+            field: name,
+            hint: 'The engine groups an array as one value, so its values cannot be counted one by one.',
+            fix: 'Check engine.hasArrayFacets, and count facets of single fields on this engine.',
+          },
+        );
+      }
+    }
+    if (new Set(facets).size !== facets.length) {
+      throw invalid('a facet is asked for twice');
+    }
+    return { query: trimmed, where, orderBy, limit, offset, facets: [...facets], shape };
   }
 
   /**
