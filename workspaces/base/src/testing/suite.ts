@@ -681,4 +681,26 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       },
     );
   });
+
+  describe(`[${n}.13] highlights`, () => {
+    test('13.1')(
+      `[${n}.13.1] marks the words of the query in the text fields of the page, the last as a prefix`,
+      async () => {
+        await settled(async () => {
+          const found = await engine.search(index, { query: 'harbor', highlight: {} });
+          expect(found.highlights).toEqual({
+            a: { title: 'Quiet <em>harbor</em> lighthouse' },
+            c: { title: '<em>Harbor</em> market at dawn' },
+          });
+        });
+        const prefix = await engine.search(index, {
+          query: 'quiet light',
+          highlight: { pre: '[', post: ']', snippetWords: 2 },
+        });
+        expect(prefix.highlights).toEqual({ a: { title: '[Quiet] harbor …' } });
+        const plain = await engine.search(index, { query: 'harbor' });
+        expect(plain.highlights).toBeUndefined();
+      },
+    );
+  });
 }

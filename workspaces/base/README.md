@@ -101,6 +101,13 @@ op: 'eq', values: [true] }, { name: 'year', op: 'gt', values: [2021] }] }]`. `nu
   run here yet, without an account); Manticore counts no array (its JSON GROUP BY takes an array
   as one value), and Redis counts an array's values one by one (`FT.TAGVALS`). A Typesense index
   made before keywords and booleans were facets needs to be made again for them.
+- `highlight: {}` marks the words of the query in the text fields of the page:
+  `result.highlights` is `{ a: { title: 'Quiet <em>harbor</em> lighthouse' } }`, per id and field,
+  only where a word matched. `pre` and `post` set the marks (`<em>` / `</em>` by default),
+  `snippetWords` cuts a field to that many words around its first match (`…` where it is cut),
+  and the text is HTML-escaped before it is marked unless `isHtmlEscaped: false`. The marking is
+  done here, the same on every engine: a word of the query, the last one also as a prefix,
+  compared in lower case; the typos and stems an engine also matches are not marked.
 - Without a sort a search with a query gives the best matches first; one without a query is sorted
   by `id`. `limit` is 1 to 250 (20 by default), `offset + limit` at most 1000.
 - Writes are visible to searches when `upsert` and `delete` return. A bulk load that need not

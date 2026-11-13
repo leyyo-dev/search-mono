@@ -13,6 +13,8 @@ export {
   type SearchClauseGroup,
   type SearchCondition,
   type SearchFacets,
+  type SearchHighlight,
+  type SearchHighlights,
   type SearchFilter,
   type SearchFold,
   type SearchGroup,

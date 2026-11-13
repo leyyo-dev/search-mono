@@ -76,3 +76,32 @@ describe('[6.9] matcher', () => {
     expect(searchMatcher.words('Çay-bahçesi, 2 TEA')).toEqual(['çay', 'bahçesi', '2', 'tea']);
   });
 });
+
+describe('[6.10] highlights', () => {
+  afterEach(() => {
+    searches.$testReset();
+  });
+
+  it('[6.10.1] escapes the text as HTML unless told not to; marks every item of an array', async () => {
+    const engine = SearchMemory.create('marks').configure({}).attach();
+    await engine.connect();
+    await engine.ensureIndex('notes', {
+      fields: { title: 'text', lines: { type: 'text', isArray: true } },
+    });
+    await engine.upsert('notes', [
+      { id: 'n', title: '<b>harbor</b> & sea', lines: ['old harbor', 'no match', 'harbors'] },
+    ]);
+    const escaped = await engine.search('notes', { query: 'harbor', highlight: {} });
+    expect(escaped.highlights).toEqual({
+      n: {
+        title: '&lt;b&gt;<em>harbor</em>&lt;/b&gt; &amp; sea',
+        lines: 'old <em>harbor</em> … <em>harbors</em>',
+      },
+    });
+    const raw = await engine.search('notes', {
+      query: 'harbor',
+      highlight: { isHtmlEscaped: false },
+    });
+    expect(raw.highlights?.['n']?.['title']).toBe('<b><em>harbor</em></b> & sea');
+  });
+});

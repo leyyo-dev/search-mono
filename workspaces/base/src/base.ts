@@ -19,6 +19,7 @@ import {
 } from './errors.ts';
 import { searchHooks, type SearchHook } from './hooks.ts';
 import { searchMetrics } from './metrics.ts';
+import { searchHighlighter } from './highlighter.ts';
 import { SearchDirectionItems, type SearchDirection } from './search-direction.ts';
 import { SearchFieldTypeItems, type SearchFieldType } from './search-field-type.ts';
 import { SearchFilterOpItems, type SearchFilterOp } from './search-filter-op.ts';
@@ -111,6 +112,11 @@ export interface SearchRequest {
    * too; at most 10), given back as `facets` of the result.
    */
   readonly facets?: readonly string[];
+  /**
+   * Marks the words of the query in the text fields of the documents of the page (`highlights` of
+   * the result): `{}` for the defaults, `{ pre: '<b>', post: '</b>', snippetWords: 20 }`.
+   */
+  readonly highlight?: SearchHighlight;
 }
 
 /** Options of `upsert` and `delete`. */
@@ -150,7 +156,30 @@ export interface SearchResult {
    * boolean as `true` / `false`), the 100 most frequent values. Only when `facets` was given.
    */
   readonly facets?: SearchFacets;
+  /**
+   * The text fields of the documents of the page with the words of the query marked, per id and
+   * field (only the fields where a word matched). Only when `highlight` was given with a query.
+   */
+  readonly highlights?: SearchHighlights;
 }
+
+/** How the words a query matched are marked in the text fields of the documents of a page. */
+export interface SearchHighlight {
+  /** Put before a matched word; `<em>` by default. */
+  readonly pre?: string;
+  /** Put after a matched word; `</em>` by default. */
+  readonly post?: string;
+  /**
+   * The words around the first match a field is cut to (a snippet, `…` where it is cut); the
+   * whole field without it.
+   */
+  readonly snippetWords?: number;
+  /** Whether the text is HTML-escaped before it is marked; `true` by default. */
+  readonly isHtmlEscaped?: boolean;
+}
+
+/** The marked text fields of the documents of a page: per id, per field. */
+export type SearchHighlights = Readonly<Record<string, Readonly<Record<string, string>>>>;
 
 /** The counts of facets: per field, per value. */
 export type SearchFacets = Readonly<Record<string, Readonly<Record<string, number>>>>;
@@ -758,8 +787,13 @@ export abstract class SearchBase<
     const shape = this._knownShape(index);
     const query = this._queryOf(index, shape, request);
     const page = await this._call('search', (n) => this.searchDocuments(n, index, query));
+    const items = page.items.slice(0, query.limit).map((d) => this._givenOf(shape, d));
+    const highlight = request.highlight;
     return {
-      items: page.items.slice(0, query.limit).map((d) => this._givenOf(shape, d)),
+      items,
+      ...(highlight === undefined || query.query === ''
+        ? {}
+        : { highlights: searchHighlighter.mark(items, shape, query.query, highlight) }),
       total: page.total,
       ...(query.facets.length === 0
         ? {}
