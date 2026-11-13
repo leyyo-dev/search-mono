@@ -108,6 +108,29 @@ export interface SearchRequest {
   readonly offset?: number;
 }
 
+/** Options of `upsert` and `delete`. */
+export interface SearchWriteOptions {
+  /**
+   * Whether the call returns only once its writes are visible to searches; `true` by default.
+   * `false` lets a bulk load skip that wait: Elasticsearch and OpenSearch write without a refresh,
+   * Meilisearch and Algolia do not wait for their task, Solr commits within a second; the writes
+   * show after the engine's own refresh. The engines that show writes at once do the same either
+   * way.
+   */
+  readonly isWaiting?: boolean;
+  /**
+   * How many documents (or ids) one request carries; a larger call is split into requests of this
+   * size, sent one after another. 500 by default, 1 to 10 000.
+   */
+  readonly batchSize?: number;
+}
+
+/** A write as drivers receive it. */
+export interface SearchWrite {
+  /** Whether the driver waits until the write is visible to searches. */
+  readonly isWaiting: boolean;
+}
+
 /** What `search` found. */
 export interface SearchResult {
   /** The documents of the page, in order. */
@@ -221,6 +244,10 @@ const plain = (value: unknown): unknown => {
   return out;
 };
 
+/** The documents of one write request when the options give no size. */
+const DEFAULT_BATCH = 500;
+/** The largest write request. */
+const MAX_BATCH = 10_000;
 const NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 const INDEX = /^[a-z][a-z0-9_]{2,62}$/;
 const FIELD = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
@@ -550,8 +577,13 @@ export abstract class SearchBase<
    * @throws {DeveloperError} `leyyo.search.unknown-index`, `leyyo.search.invalid-document`.
    * @throws {SearchQueryError} when the index does not exist in the engine.
    */
-  async upsert(index: string, documents: readonly SearchDocument[]): Promise<void> {
+  async upsert(
+    index: string,
+    documents: readonly SearchDocument[],
+    options: SearchWriteOptions = {},
+  ): Promise<void> {
     const shape = this._knownShape(index);
+    const { write, batchSize } = this._writeOf(index, options);
     const ids = new Set<string>();
     const stored = documents.map((d) => {
       const document = this._storedOf(shape, d);
@@ -567,8 +599,9 @@ export abstract class SearchBase<
       ids.add(document.id);
       return document;
     });
-    if (stored.length > 0) {
-      await this._call('upsert', (n) => this.upsertDocuments(n, index, stored, shape));
+    for (let at = 0; at < stored.length; at += batchSize) {
+      const batch = stored.slice(at, at + batchSize);
+      await this._call('upsert', (n) => this.upsertDocuments(n, index, batch, shape, write));
     }
   }
 
@@ -597,12 +630,44 @@ export abstract class SearchBase<
    * @throws {DeveloperError} `leyyo.search.unknown-index`, `leyyo.search.invalid-id`.
    * @throws {SearchQueryError} when the index does not exist in the engine.
    */
-  async delete(index: string, ids: readonly string[]): Promise<void> {
+  async delete(
+    index: string,
+    ids: readonly string[],
+    options: SearchWriteOptions = {},
+  ): Promise<void> {
     this._knownShape(index);
     this._assertIds(index, ids);
-    if (ids.length > 0) {
-      await this._call('delete', (n) => this.deleteDocuments(n, index, [...new Set(ids)]));
+    const { write, batchSize } = this._writeOf(index, options);
+    const unique = [...new Set(ids)];
+    for (let at = 0; at < unique.length; at += batchSize) {
+      const batch = unique.slice(at, at + batchSize);
+      await this._call('delete', (n) => this.deleteDocuments(n, index, batch, write));
     }
+  }
+
+  /**
+   * The write of the options and the size of its requests.
+   * @throws {DeveloperError} `leyyo.search.invalid-write` for a batch size out of range.
+   */
+  private _writeOf(
+    index: string,
+    options: SearchWriteOptions,
+  ): { readonly write: SearchWrite; readonly batchSize: number } {
+    const batchSize = options.batchSize ?? DEFAULT_BATCH;
+    if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > MAX_BATCH) {
+      throw new DeveloperError(
+        'leyyo.search.invalid-write',
+        `A batch size is a whole number from 1 to ${String(MAX_BATCH)}, not ${String(batchSize)}`,
+        {
+          engine: this.name,
+          index,
+          batchSize,
+          hint: 'A large write is split into requests of this many documents; engines refuse requests that are too large.',
+          fix: 'Give a batchSize from 1 to 10000, or leave it out for 500.',
+        },
+      );
+    }
+    return { write: { isWaiting: options.isWaiting ?? true }, batchSize };
   }
 
   /**
@@ -669,6 +734,7 @@ export abstract class SearchBase<
     index: string,
     documents: readonly SearchDocument[],
     shape: SearchIndexShape,
+    write: SearchWrite,
   ): Promise<void>;
   /** The documents of the ids that exist, in any order; never called with none. */
   protected abstract fetchDocuments(
@@ -682,6 +748,7 @@ export abstract class SearchBase<
     native: N,
     index: string,
     ids: readonly string[],
+    write: SearchWrite,
   ): Promise<void>;
   /** The number of documents of the index. */
   protected abstract countDocuments(native: N, index: string): Promise<number>;

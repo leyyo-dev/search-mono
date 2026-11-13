@@ -20,6 +20,8 @@ export {
   type SearchQuery,
   type SearchRequest,
   type SearchResult,
+  type SearchWrite,
+  type SearchWriteOptions,
   type SearchScalar,
   type SearchValue,
 } from './base.ts';

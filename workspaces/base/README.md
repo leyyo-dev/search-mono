@@ -72,7 +72,11 @@ class ProductSearch {
   The other types are filtered and sorted; `date` values are ISO 8601 times.
 - Without a sort a search with a query gives the best matches first; one without a query is sorted
   by `id`. `limit` is 1 to 250 (20 by default), `offset + limit` at most 1000.
-- Writes are visible to searches when `upsert` and `delete` return.
+- Writes are visible to searches when `upsert` and `delete` return. A bulk load that need not
+  read its writes at once passes `{ isWaiting: false }`: Elasticsearch and OpenSearch skip the
+  refresh, Meilisearch and Algolia their task, Solr commits within a second; the writes show
+  after the engine's own refresh. A large write goes in requests of `batchSize` documents (500 by
+  default, up to 10 000), one after another: `upsert(index, documents, { batchSize: 1000 })`.
 
 The memory implementation is `SearchMemory`: it reads every document, matches each word of
 the query as the start of a word, and has no typo tolerance or stemming. `searchMatcher` filters,
@@ -178,6 +182,7 @@ The codes of the `DeveloperError`s the package throws: a mistake in the code or 
 | `leyyo.search.invalid-name`     | A search engine name is kebab-case                                          |
 | `leyyo.search.invalid-request`  | Invalid search: ${reason}                                                   |
 | `leyyo.search.invalid-spec`     | Invalid index spec: ${reason}                                               |
+| `leyyo.search.invalid-write`    | A batch size is a whole number from 1 to 10000                              |
 | `leyyo.search.missing-options`  | A search setup needs .configure(...) before .attach()                       |
 | `leyyo.search.not-found`        | No search engine of this name                                               |
 | `leyyo.search.not-open`         | The native client exists once the connection is open                        |

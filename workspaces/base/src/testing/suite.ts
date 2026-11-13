@@ -97,7 +97,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
   const n = String(file);
   const suffix = `${String(process.pid)}_${String(Date.now())}`;
   const index = `leyyo_suite_${suffix}`;
-  const others = [`${index}_x`, `${index}_a`, `${index}_m`];
+  const others = [`${index}_x`, `${index}_a`, `${index}_m`, `${index}_w`];
   let engine: SearchBase;
 
   /** `it` with the timeout of a remote engine, skipped for a gap of the target. */
@@ -476,5 +476,56 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       await expect(other.ping()).rejects.toThrow(SearchUnavailableError);
       expect(() => other.native).toThrow(DeveloperError);
     });
+  });
+
+  describe(`[${n}.8] writes`, () => {
+    const writes = `${index}_w`;
+    const docs = (count: number): SearchDocument[] =>
+      Array.from({ length: count }, (_, i) => ({
+        id: `w${String(i)}`,
+        title: 'batch',
+        lang: 'en',
+      }));
+
+    test('8.1')(`[${n}.8.1] a large write goes in requests of batchSize, deletes too`, async () => {
+      await engine.ensureIndex(writes, SPEC);
+      await engine.upsert(writes, docs(7), { batchSize: 3 });
+      await settled(async () => {
+        expect(await engine.count(writes)).toBe(7);
+      });
+      await engine.delete(
+        writes,
+        docs(5).map((d) => d.id),
+        { batchSize: 2 },
+      );
+      await settled(async () => {
+        expect(await engine.count(writes)).toBe(2);
+      });
+      const wrong = await engine.upsert(writes, docs(1), { batchSize: 0 }).catch((e: unknown) => e);
+      expect((wrong as DeveloperError).code).toBe('leyyo.search.invalid-write');
+    });
+
+    test('8.2')(
+      `[${n}.8.2] a write that does not wait shows after the engine's refresh`,
+      async () => {
+        await engine.ensureIndex(writes, SPEC);
+        await engine.upsert(writes, [{ id: 'later', title: 'unhurried', lang: 'tr' }], {
+          isWaiting: false,
+        });
+        await expect
+          .poll(async () => (await engine.get(writes, ['later'])).length, {
+            timeout: 20_000,
+            interval: 250,
+          })
+          .toBe(1);
+        await engine.delete(writes, ['later'], { isWaiting: false });
+        await expect
+          .poll(async () => (await engine.get(writes, ['later'])).length, {
+            timeout: 20_000,
+            interval: 250,
+          })
+          .toBe(0);
+      },
+    );
   });
 }

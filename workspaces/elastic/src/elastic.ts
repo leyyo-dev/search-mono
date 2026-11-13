@@ -12,6 +12,7 @@ import {
   type SearchErrorClass,
   type SearchFieldType,
   type SearchIndexShape,
+  type SearchWrite,
   type SearchPage,
   type SearchQuery,
   type SearchSettings,
@@ -158,13 +159,15 @@ export class SearchElastic extends SearchBase<Client, SearchElasticOptions> {
     native: Client,
     index: string,
     documents: readonly SearchDocument[],
+    _shape: SearchIndexShape,
+    write: SearchWrite,
   ): Promise<void> {
     // A bulk write would make a missing index with a dynamic mapping.
     if (!(await native.indices.exists({ index }))) {
       throw new SearchQueryError({ engine: this.name, op: 'upsert', index, reason: 'no-index' });
     }
     const result = await native.bulk({
-      refresh: 'wait_for',
+      refresh: write.isWaiting ? 'wait_for' : false,
       operations: documents.flatMap((d) => [{ index: { _index: index, _id: d.id } }, d]),
     });
     this._assertItems(result, index, 'upsert');
@@ -188,9 +191,10 @@ export class SearchElastic extends SearchBase<Client, SearchElasticOptions> {
     native: Client,
     index: string,
     ids: readonly string[],
+    write: SearchWrite,
   ): Promise<void> {
     const result = await native.bulk({
-      refresh: 'wait_for',
+      refresh: write.isWaiting ? 'wait_for' : false,
       operations: ids.map((i) => ({ delete: { _index: index, _id: i } })),
     });
     this._assertItems(result, index, 'delete');

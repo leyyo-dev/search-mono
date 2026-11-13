@@ -17,6 +17,7 @@ import {
   type SearchDocument,
   type SearchErrorClass,
   type SearchIndexShape,
+  type SearchWrite,
   type SearchPage,
   type SearchQuery,
   type SearchScalar,
@@ -123,11 +124,13 @@ export class SearchAlgolia extends SearchBase<Algoliasearch, SearchAlgoliaOption
     native: Algoliasearch,
     index: string,
     documents: readonly SearchDocument[],
+    _shape: SearchIndexShape,
+    write: SearchWrite,
   ): Promise<void> {
     await native.saveObjects({
       indexName: index,
       objects: documents.map((d) => ({ ...d, objectID: d.id })),
-      waitForTasks: true,
+      waitForTasks: write.isWaiting,
     });
   }
 
@@ -146,8 +149,13 @@ export class SearchAlgolia extends SearchBase<Algoliasearch, SearchAlgoliaOption
     native: Algoliasearch,
     index: string,
     ids: readonly string[],
+    write: SearchWrite,
   ): Promise<void> {
-    await native.deleteObjects({ indexName: index, objectIDs: [...ids], waitForTasks: true });
+    await native.deleteObjects({
+      indexName: index,
+      objectIDs: [...ids],
+      waitForTasks: write.isWaiting,
+    });
   }
 
   protected async countDocuments(native: Algoliasearch, index: string): Promise<number> {

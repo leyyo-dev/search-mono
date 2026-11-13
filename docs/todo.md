@@ -11,9 +11,6 @@
   `undefined` conditions (Typesense and Algolia cannot filter on a missing field).
 - [6][low] Add **text operators on keywords**: `starts`, `contains`, `matches` of the list
   filters.
-- [7][low] Add **writes without waiting**: an option for bulk loads that do not need to read their
-  writes at once (Elasticsearch `refresh: false`, Meilisearch without waiting for the task).
-- [8][low] Add **batches**: `upsert` sends one request; large loads are split by the application.
 - [9][low] Add **languages**: an analyzer, stop words and stemming per index or field.
 - [10][low] Add **synonyms, ranking rules, typo settings** through a common shape; through
   `native` until then.

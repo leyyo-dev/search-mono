@@ -22,6 +22,7 @@ import {
   type SearchDocument,
   type SearchErrorClass,
   type SearchIndexShape,
+  type SearchWrite,
   type SearchPage,
   type SearchQuery,
   type SearchScalar,
@@ -164,14 +165,13 @@ export class SearchMeili extends SearchBase<Meilisearch, SearchMeiliOptions> {
     native: Meilisearch,
     index: string,
     documents: readonly SearchDocument[],
+    _shape: SearchIndexShape,
+    write: SearchWrite,
   ): Promise<void> {
     // Meilisearch makes a missing index on a write; fail instead, like the other drivers.
     await native.getRawIndex(index);
-    await this._wait(
-      native.index(index).addDocuments(documents.map((d) => ({ ...d }))),
-      index,
-      'upsert',
-    );
+    const task = native.index(index).addDocuments(documents.map((d) => ({ ...d })));
+    await (write.isWaiting ? this._wait(task, index, 'upsert') : task);
   }
 
   protected async fetchDocuments(
@@ -189,8 +189,10 @@ export class SearchMeili extends SearchBase<Meilisearch, SearchMeiliOptions> {
     native: Meilisearch,
     index: string,
     ids: readonly string[],
+    write: SearchWrite,
   ): Promise<void> {
-    await this._wait(native.index(index).deleteDocuments([...ids]), index, 'delete');
+    const task = native.index(index).deleteDocuments([...ids]);
+    await (write.isWaiting ? this._wait(task, index, 'delete') : task);
   }
 
   protected async countDocuments(native: Meilisearch, index: string): Promise<number> {

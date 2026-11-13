@@ -23,6 +23,7 @@ import {
   type SearchField,
   type SearchFieldType,
   type SearchIndexShape,
+  type SearchWrite,
   type SearchPage,
   type SearchQuery,
   type SearchScalar,
@@ -213,6 +214,7 @@ export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
     index: string,
     documents: readonly SearchDocument[],
     shape: SearchIndexShape,
+    write: SearchWrite,
   ): Promise<void> {
     const docs = documents.map((d) => {
       const doc: Record<string, unknown> = { [ID]: d.id, [SOURCE]: JSON.stringify(d) };
@@ -226,7 +228,7 @@ export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
     });
     await native.post(`${index}/update`, docs, {
       headers: JSON_HEADERS,
-      query: { commit: true, softCommit: true },
+      query: this._commitOf(write),
     });
   }
 
@@ -252,12 +254,21 @@ export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
     native: HttpClient,
     index: string,
     ids: readonly string[],
+    write: SearchWrite,
   ): Promise<void> {
     await native.post(
       `${index}/update`,
       { delete: ids },
-      { headers: JSON_HEADERS, query: { commit: true, softCommit: true } },
+      { headers: JSON_HEADERS, query: this._commitOf(write) },
     );
+  }
+
+  /**
+   * The commit of a write: a soft commit before the answer, so it is visible at once, or within a
+   * second when the caller does not wait.
+   */
+  private _commitOf(write: SearchWrite): Record<string, string | boolean> {
+    return write.isWaiting ? { commit: true, softCommit: true } : { commitWithin: '1000' };
   }
 
   protected async countDocuments(native: HttpClient, index: string): Promise<number> {
