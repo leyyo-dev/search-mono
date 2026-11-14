@@ -32,7 +32,7 @@ named, set up the same way for every engine, opens at bootstrap and closes at sh
 injected into services. It makes indexes with typed fields, writes documents and searches them
 with a free-text query and the filters, sorts and pages of the leyyo list filters; everything else
 goes through the library's own client (`native`). Errors of every library come out as the same
-error classes. All workspaces share one version.
+error classes. Each workspace versions on its own.
 
 | Workspace  | Folder                  | Package                    | What it is                                                                                                                                                                                           |
 | ---------- | ----------------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
