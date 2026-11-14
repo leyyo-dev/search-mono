@@ -39,6 +39,10 @@ standard TC39 decorators, `@leyyo/core` imported first.
   demand. `.attach()` adds the engine to the pool (`searches.get(name)`, `main` by default,
   `@InjectSearch`), and `SearchHost` opens and closes them with the lifecycle. A driver reads its
   options when it opens, never in its constructor.
+- The fields of a config that name, reach or authenticate the engine, or shape what it keeps
+  (nodes, url, endpoint, app id, user, password, keys, token, schema, key prefix, an in-process
+  index's tokenizer or language) are `@Sealed()` (`dsr.9.1`); the tuning ones (timeouts, the match
+  settings of a search) are not. Each driver's config test checks which.
 - The drivers on another repo's driver (`dsr.5`: couchbase, postgres, mongo, redis) fork the root's
   config with a fallback to its keys (secrets excepted) and share an attached root connection with
   the same parameters (`SearchBase.shareOf`), else open their own and close it.
@@ -49,6 +53,9 @@ standard TC39 decorators, `@leyyo/core` imported first.
   `errorClassOf`.
 - The in-process drivers keep their documents in a map and filter, sort and page them with
   `searchMatcher`; their library only matches the text.
+- Elasticsearch and OpenSearch share their query DSL: `searchQueryDsl` of the base turns a search
+  into the query, the sort and the facet aggregations, and an index shape into the mapping, as
+  plain JSON; each driver only casts it to its client's types and makes the calls.
 - When the application has imported `@leyyo/app-infra`, `SearchHost` registers a non-critical
   health check per engine (`search-<name>`, running `ping()`); the package never loads it itself.
 - The base sends the hooks of `searches.hook(...)` (`docs/hooks.md` of leyyo/common-mono):

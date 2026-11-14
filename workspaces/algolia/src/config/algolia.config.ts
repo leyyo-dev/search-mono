@@ -1,4 +1,4 @@
-import { Config, Field, Secret } from '@leyyo/core';
+import { Config, Field, Sealed, Secret } from '@leyyo/core';
 import type { SearchOptions } from '@leyyo/search';
 
 /** The FQN of `SearchAlgoliaConfig`, its token in `.configure(...)`. */
@@ -23,9 +23,9 @@ export interface SearchAlgoliaOptions extends SearchOptions {
 @Config(SEARCH_ALGOLIA_CONFIG, { prefix: 'SEARCH_ALGOLIA', onDemand: true })
 export class SearchAlgoliaConfig implements SearchAlgoliaOptions {
   /** `SEARCH_ALGOLIA_APP_ID`: the id of the Algolia application. */
-  @Field('text') appId!: string;
+  @Field('text') @Sealed() appId!: string;
   /** `SEARCH_ALGOLIA_API_KEY`: the API key. */
-  @Field('text') @Secret() apiKey!: string;
+  @Field('text') @Secret() @Sealed() apiKey!: string;
   /** `SEARCH_ALGOLIA_TIMEOUT_MS`: how long a call may take; no limit when missing. */
   @Field('integer | undefined') timeoutMs: number | undefined;
 }

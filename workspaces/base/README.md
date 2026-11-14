@@ -157,6 +157,9 @@ op: 'eq', values: [true] }, { name: 'year', op: 'gt', values: [2021] }] }]`. `nu
 The memory implementation is `SearchMemory`: it reads every document, matches each word of
 the query as the start of a word, and has no typo tolerance or stemming. `searchMatcher` filters,
 sorts and pages documents in the process for the drivers that keep them there.
+`searchQueryDsl` turns a search into the query DSL that Elasticsearch and OpenSearch share (the
+query, the sort, the facet aggregations and their counts) and an index shape into its mapping, as
+plain JSON, for the drivers of both.
 
 ## Hooks
 

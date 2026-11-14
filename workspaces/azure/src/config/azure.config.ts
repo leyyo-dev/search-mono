@@ -1,5 +1,5 @@
 import type { SearchIndexClient } from '@azure/search-documents';
-import { Config, Field, Secret } from '@leyyo/core';
+import { Config, Field, Sealed, Secret } from '@leyyo/core';
 import type { SearchOptions } from '@leyyo/search';
 
 /** A credential of the Azure SDK: a key credential or a token credential. */
@@ -37,9 +37,9 @@ export interface SearchAzureOptions extends SearchAzureConf {
 @Config(SEARCH_AZURE_CONFIG, { prefix: 'SEARCH_AZURE', onDemand: true })
 export class SearchAzureConfig implements SearchAzureConf {
   /** `SEARCH_AZURE_ENDPOINT`: the endpoint of the search service. */
-  @Field('text') endpoint!: string;
+  @Field('text') @Sealed() endpoint!: string;
   /** `SEARCH_AZURE_API_KEY`: an admin key of the service. */
-  @Field('text') @Secret() apiKey!: string;
+  @Field('text') @Secret() @Sealed() apiKey!: string;
   /** `SEARCH_AZURE_TIMEOUT_MS`: how long a call may take; no limit when missing. */
   @Field('integer | undefined') timeoutMs: number | undefined;
 }

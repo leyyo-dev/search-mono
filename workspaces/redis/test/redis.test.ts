@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { config, envSource } from '@leyyo/core';
+import { config, envSource, registry, Sealed } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
 import { CacheRedis, SocketClosedUnexpectedlyError } from '@leyyo/cache-redis';
 import {
@@ -10,7 +10,7 @@ import {
   searches,
 } from '@leyyo/search';
 import { searchKeys, searchSuite } from '@leyyo/search/testing';
-import { SEARCH_REDIS_CONFIG, SearchRedis } from '@leyyo/search-redis';
+import { SEARCH_REDIS_CONFIG, SearchRedis, SearchRedisConfig } from '@leyyo/search-redis';
 
 // Runs when SEARCH_REDIS_URL names a Redis 8 (or Redis Stack); skipped otherwise. The URL is a
 // secret of the config, so it does not fall back to CACHE_REDIS_URL.
@@ -301,6 +301,12 @@ describe('[3.2] config', () => {
         expect(options.prefix).toBeUndefined();
       },
     );
+  });
+
+  it('[3.2.4] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
+    const sealed = registry.get(Sealed);
+    const fields: (keyof SearchRedisConfig)[] = ['keyPrefix', 'timeoutMs'];
+    expect(fields.filter((f) => registry.has(SearchRedisConfig, sealed, f))).toEqual(['keyPrefix']);
   });
 });
 

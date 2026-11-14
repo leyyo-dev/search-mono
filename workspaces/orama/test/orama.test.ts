@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { config, envSource } from '@leyyo/core';
+import { config, envSource, registry, Sealed } from '@leyyo/core';
 import { SearchEngineError, SearchQueryError, searches } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
-import { SEARCH_ORAMA_CONFIG, SearchOrama, orama } from '@leyyo/search-orama';
+import { orama, SEARCH_ORAMA_CONFIG, SearchOrama, SearchOramaConfig } from '@leyyo/search-orama';
 
 // Orama runs in the process, so the shared suite always runs.
 searchSuite(2, { attach: (name) => SearchOrama.create(name).configure({}).attach() });
@@ -192,5 +192,11 @@ describe('[3.2] config', () => {
     await engine.upsert('docs', [{ id: 'a', title: 'Mountain' }]);
     expect((await engine.search('docs', { query: 'mountan' })).total).toBe(0);
     await engine.close();
+  });
+
+  it('[3.2.5] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
+    const sealed = registry.get(Sealed);
+    const fields: (keyof SearchOramaConfig)[] = ['language', 'tolerance', 'timeoutMs'];
+    expect(fields.filter((f) => registry.has(SearchOramaConfig, sealed, f))).toEqual(['language']);
   });
 });

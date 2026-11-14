@@ -25,8 +25,9 @@ import {
 } from '@leyyo/search';
 import {
   SqlAuthenticationError,
-  SqlConstraintError,
   SqlDeadlockError,
+  SqlDuplicateError,
+  SqlIntegrityError,
   SqlQueryError,
   SqlUnavailableError,
   sqls,
@@ -60,7 +61,10 @@ const SQL_CLASSES: readonly (readonly [unknown, SearchErrorClass])[] = [
   [SqlAuthenticationError, SearchAuthenticationError],
   [SqlDeadlockError, SearchTimeoutError],
   [SqlQueryError, SearchQueryError],
-  [SqlConstraintError, SearchQueryError],
+  // The package has no conflict class: a duplicate key and a failed integrity rule are both
+  // faults of the statement.
+  [SqlDuplicateError, SearchQueryError],
+  [SqlIntegrityError, SearchQueryError],
 ];
 
 /**

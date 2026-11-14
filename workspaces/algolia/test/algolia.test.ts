@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { config, ConfigLoadError, envSource } from '@leyyo/core';
+import { config, ConfigLoadError, envSource, registry, Sealed } from '@leyyo/core';
 import {
   SearchAuthenticationError,
   SearchQueryError,
@@ -11,6 +11,7 @@ import { searchSuite } from '@leyyo/search/testing';
 import {
   SEARCH_ALGOLIA_CONFIG,
   SearchAlgolia,
+  SearchAlgoliaConfig,
   type SearchAlgoliaNative,
 } from '@leyyo/search-algolia';
 
@@ -374,5 +375,14 @@ describe('[3.2] config', () => {
     expect(received[0]?.path).toBe('/1/indexes');
     expect(engine.$leyyo.library).toBe(options);
     await engine.close();
+  });
+
+  it('[3.2.5] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
+    const sealed = registry.get(Sealed);
+    const fields: (keyof SearchAlgoliaConfig)[] = ['appId', 'apiKey', 'timeoutMs'];
+    expect(fields.filter((f) => registry.has(SearchAlgoliaConfig, sealed, f))).toEqual([
+      'appId',
+      'apiKey',
+    ]);
   });
 });

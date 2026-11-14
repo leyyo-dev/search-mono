@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { config, ConfigLoadError, envSource } from '@leyyo/core';
+import { config, ConfigLoadError, envSource, registry, Sealed } from '@leyyo/core';
 import {
   SearchAuthenticationError,
   SearchEngineError,
@@ -10,7 +10,11 @@ import {
   SearchUnavailableError,
 } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
-import { SEARCH_POSTGRES_CONFIG, SearchPostgres } from '@leyyo/search-postgres';
+import {
+  SEARCH_POSTGRES_CONFIG,
+  SearchPostgres,
+  SearchPostgresConfig,
+} from '@leyyo/search-postgres';
 import { sqls, type SqlServerOptions } from '@leyyo/sql';
 import { SqlPostgres } from '@leyyo/sql-postgres';
 import { server } from './server.ts';
@@ -278,6 +282,17 @@ describe('[3.1] PostgreSQL', { timeout: 60_000 }, () => {
       }
     },
   );
+
+  it('[3.1.11] a duplicate key and a failed integrity rule are SearchQueryError', () => {
+    const engine = SearchPostgres.create().configure(NOWHERE).attach();
+    (engine as unknown as { _database: SqlPostgres })._database = SqlPostgres.create('pg')
+      .configure(NOWHERE)
+      .$leyyo.build();
+    // unique_violation, not_null_violation, foreign_key_violation, check_violation
+    for (const code of ['23505', '23502', '23503', '23514']) {
+      expect(engine.mapError(pgError(code))).toBeInstanceOf(SearchQueryError);
+    }
+  });
 });
 
 describe('[3.2] config', () => {
@@ -420,5 +435,11 @@ describe('[3.2] config', () => {
     } finally {
       unstub(keys);
     }
+  });
+
+  it('[3.2.5] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
+    const sealed = registry.get(Sealed);
+    const fields: (keyof SearchPostgresConfig)[] = ['schema', 'timeoutMs'];
+    expect(fields.filter((f) => registry.has(SearchPostgresConfig, sealed, f))).toEqual(['schema']);
   });
 });

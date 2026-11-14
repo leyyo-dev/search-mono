@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { config, ConfigLoadError, envSource } from '@leyyo/core';
+import { config, ConfigLoadError, envSource, registry, Sealed } from '@leyyo/core';
 import { SearchQueryError, searches } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
 import {
@@ -8,6 +8,7 @@ import {
   FlexTokenizeItems,
   SEARCH_FLEX_CONFIG,
   SearchFlex,
+  SearchFlexConfig,
 } from '@leyyo/search-flex';
 import en from '../src/assets/i18n/en.json' with { type: 'json' };
 
@@ -186,6 +187,23 @@ describe('[3.2] config', () => {
     // the encoder Exact keeps the case.
     expect((await engine.search('docs', { query: 'lighthouse' })).total).toBe(0);
     await engine.close();
+  });
+
+  it('[3.2.5] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
+    const sealed = registry.get(Sealed);
+    const fields: (keyof SearchFlexConfig)[] = [
+      'preset',
+      'tokenize',
+      'resolution',
+      'rtl',
+      'timeoutMs',
+    ];
+    expect(fields.filter((f) => registry.has(SearchFlexConfig, sealed, f))).toEqual([
+      'preset',
+      'tokenize',
+      'resolution',
+      'rtl',
+    ]);
   });
 });
 

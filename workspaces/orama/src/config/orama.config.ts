@@ -1,4 +1,4 @@
-import { Config, Field } from '@leyyo/core';
+import { Config, Field, Sealed } from '@leyyo/core';
 import type { SearchOptions } from '@leyyo/search';
 
 /** The FQN of `SearchOramaConfig`, its token in `.configure(...)`. */
@@ -23,7 +23,7 @@ export interface SearchOramaOptions extends SearchOptions {
 @Config(SEARCH_ORAMA_CONFIG, { prefix: 'SEARCH_ORAMA', onDemand: true })
 export class SearchOramaConfig implements SearchOramaOptions {
   /** `SEARCH_ORAMA_LANGUAGE`: the language of the default tokenizer; `english` when missing. */
-  @Field('text | undefined') language: string | undefined;
+  @Field('text | undefined') @Sealed() language: string | undefined;
   /** `SEARCH_ORAMA_TOLERANCE`: how many edits a word of a query may be off; `0` when missing. */
   @Field('integer | undefined') tolerance: number | undefined;
   /** `SEARCH_ORAMA_TIMEOUT_MS`: how long a call may take; no limit when missing. */

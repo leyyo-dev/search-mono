@@ -1,4 +1,4 @@
-import { Config, Field, Secret } from '@leyyo/core';
+import { Config, Field, Sealed, Secret } from '@leyyo/core';
 import type { SearchOptions } from '@leyyo/search';
 
 /** The FQN of `SearchSolrConfig`, its token in `.configure(...)`. */
@@ -27,13 +27,13 @@ export interface SearchSolrOptions extends SearchOptions {
 @Config(SEARCH_SOLR_CONFIG, { prefix: 'SEARCH_SOLR', onDemand: true })
 export class SearchSolrConfig implements SearchSolrOptions {
   /** `SEARCH_SOLR_URL`: the address of Solr, with its context path. */
-  @Field('text') url!: string;
+  @Field('text') @Sealed() url!: string;
   /** `SEARCH_SOLR_USERNAME`: the user of Basic auth; missing without auth. */
-  @Field('text | undefined') username: string | undefined;
+  @Field('text | undefined') @Sealed() username: string | undefined;
   /** `SEARCH_SOLR_PASSWORD`: the password of the user. */
-  @Field('text | undefined') @Secret() password: string | undefined;
+  @Field('text | undefined') @Secret() @Sealed() password: string | undefined;
   /** `SEARCH_SOLR_TOKEN`: the bearer token; missing without auth. */
-  @Field('text | undefined') @Secret() token: string | undefined;
+  @Field('text | undefined') @Secret() @Sealed() token: string | undefined;
   /** `SEARCH_SOLR_TIMEOUT_MS`: how long a call (and each request) may take; no limit when missing. */
   @Field('integer | undefined') timeoutMs: number | undefined;
 }

@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { config, ConfigLoadError, envSource, sourceHookTool, type SourceOpened } from '@leyyo/core';
+import {
+  config,
+  ConfigLoadError,
+  envSource,
+  registry,
+  Sealed,
+  sourceHookTool,
+  type SourceOpened,
+} from '@leyyo/core';
 import {
   SearchAuthenticationError,
   SearchQueryError,
@@ -7,7 +15,7 @@ import {
   searches,
 } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
-import { SEARCH_MEILI_CONFIG, SearchMeili } from '@leyyo/search-meili';
+import { SEARCH_MEILI_CONFIG, SearchMeili, SearchMeiliConfig } from '@leyyo/search-meili';
 
 // Runs against a server when SEARCH_MEILI_URL is set (with SEARCH_MEILI_API_KEY for a server with
 // a master key); skipped otherwise.
@@ -118,6 +126,15 @@ describe('[3.2] config', () => {
     const engine = SearchMeili.create().configure(SEARCH_MEILI_CONFIG).attach();
     config.load({ sources: [envSource()] });
     await expect(engine.connect()).rejects.toBeInstanceOf(ConfigLoadError);
+  });
+
+  it('[3.2.3] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
+    const sealed = registry.get(Sealed);
+    const fields: (keyof SearchMeiliConfig)[] = ['url', 'apiKey', 'timeoutMs'];
+    expect(fields.filter((f) => registry.has(SearchMeiliConfig, sealed, f))).toEqual([
+      'url',
+      'apiKey',
+    ]);
   });
 });
 

@@ -1,4 +1,4 @@
-import { Config, Field } from '@leyyo/core';
+import { Config, Field, Sealed } from '@leyyo/core';
 import type { SearchOptions } from '@leyyo/search';
 import { SqlPostgresConfig, type SqlPostgresOptions } from '@leyyo/sql-postgres';
 
@@ -27,7 +27,7 @@ export interface SearchPostgresOptions extends SqlPostgresOptions, SearchOptions
 })
 export class SearchPostgresConfig extends SqlPostgresConfig implements SearchPostgresOptions {
   /** `SEARCH_POSTGRES_SCHEMA`: the schema of the index tables; `public` when missing. */
-  @Field('text | undefined') schema: string | undefined;
+  @Field('text | undefined') @Sealed() schema: string | undefined;
   /** `SEARCH_POSTGRES_TIMEOUT_MS`: how long a call may take; no limit when missing. */
   @Field('integer | undefined') timeoutMs: number | undefined;
 }

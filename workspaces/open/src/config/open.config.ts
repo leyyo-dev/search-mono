@@ -1,4 +1,4 @@
-import { Config, Field, Secret } from '@leyyo/core';
+import { Config, Field, Sealed, Secret } from '@leyyo/core';
 import type { SearchOptions } from '@leyyo/search';
 
 /** The FQN of `SearchOpenConfig`, its token in `.configure(...)`. */
@@ -25,11 +25,11 @@ export interface SearchOpenOptions extends SearchOptions {
 @Config(SEARCH_OPEN_CONFIG, { prefix: 'SEARCH_OPEN', onDemand: true })
 export class SearchOpenConfig implements SearchOpenOptions {
   /** `SEARCH_OPEN_NODES`: the addresses of the nodes, separated by `;`. */
-  @Field('List<text>') nodes!: string[];
+  @Field('List<text>') @Sealed() nodes!: string[];
   /** `SEARCH_OPEN_USERNAME`: the user of Basic auth; missing without security. */
-  @Field('text | undefined') username: string | undefined;
+  @Field('text | undefined') @Sealed() username: string | undefined;
   /** `SEARCH_OPEN_PASSWORD`: the password of the user. */
-  @Field('text | undefined') @Secret() password: string | undefined;
+  @Field('text | undefined') @Secret() @Sealed() password: string | undefined;
   /** `SEARCH_OPEN_TIMEOUT_MS`: how long a call may take; no limit when missing. */
   @Field('integer | undefined') timeoutMs: number | undefined;
 }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { config, ConfigLoadError, DeveloperError, envSource } from '@leyyo/core';
+import { config, ConfigLoadError, DeveloperError, envSource, registry, Sealed } from '@leyyo/core';
 import {
   SearchAuthenticationError,
   SearchQueryError,
@@ -9,9 +9,10 @@ import {
 } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
 import {
+  azure,
   SEARCH_AZURE_CONFIG,
   SearchAzure,
-  azure,
+  SearchAzureConfig,
   type SearchAzureNative,
 } from '@leyyo/search-azure';
 
@@ -578,5 +579,14 @@ describe('[3.2] config', () => {
     await engine.connect();
     expect(received[0]?.path).toBe('/servicestats');
     await engine.close();
+  });
+
+  it('[3.2.6] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
+    const sealed = registry.get(Sealed);
+    const fields: (keyof SearchAzureConfig)[] = ['endpoint', 'apiKey', 'timeoutMs'];
+    expect(fields.filter((f) => registry.has(SearchAzureConfig, sealed, f))).toEqual([
+      'endpoint',
+      'apiKey',
+    ]);
   });
 });

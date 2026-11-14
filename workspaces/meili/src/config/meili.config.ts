@@ -1,4 +1,4 @@
-import { Config, Field, Secret } from '@leyyo/core';
+import { Config, Field, Sealed, Secret } from '@leyyo/core';
 import type { SearchOptions } from '@leyyo/search';
 
 /** The FQN of `SearchMeiliConfig`, its token in `.configure(...)`. */
@@ -23,9 +23,9 @@ export interface SearchMeiliOptions extends SearchOptions {
 @Config(SEARCH_MEILI_CONFIG, { prefix: 'SEARCH_MEILI', onDemand: true })
 export class SearchMeiliConfig implements SearchMeiliOptions {
   /** `SEARCH_MEILI_URL`: the address of the server. */
-  @Field('text') url!: string;
+  @Field('text') @Sealed() url!: string;
   /** `SEARCH_MEILI_API_KEY`: the API key; missing for a server without one. */
-  @Field('text | undefined') @Secret() apiKey: string | undefined;
+  @Field('text | undefined') @Secret() @Sealed() apiKey: string | undefined;
   /** `SEARCH_MEILI_TIMEOUT_MS`: how long a call may take; no limit when missing. */
   @Field('integer | undefined') timeoutMs: number | undefined;
 }

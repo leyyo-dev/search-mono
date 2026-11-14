@@ -1,8 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { config, ConfigLoadError, envSource } from '@leyyo/core';
+import { config, ConfigLoadError, envSource, registry, Sealed } from '@leyyo/core';
 import { SearchQueryError, SearchUnavailableError, searches } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
-import { SEARCH_MANTICORE_CONFIG, SearchManticore } from '@leyyo/search-manticore';
+import {
+  SEARCH_MANTICORE_CONFIG,
+  SearchManticore,
+  SearchManticoreConfig,
+} from '@leyyo/search-manticore';
 
 // Runs against a server when SEARCH_MANTICORE_URL is set; skipped otherwise.
 const url = process.env['SEARCH_MANTICORE_URL'];
@@ -205,5 +209,22 @@ describe('[3.2] config', () => {
     const engine = SearchManticore.create().configure(SEARCH_MANTICORE_CONFIG).attach();
     config.load({ sources: [envSource()] });
     await expect(engine.connect()).rejects.toBeInstanceOf(ConfigLoadError);
+  });
+
+  it('[3.2.3] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
+    const sealed = registry.get(Sealed);
+    const fields: (keyof SearchManticoreConfig)[] = [
+      'url',
+      'username',
+      'password',
+      'token',
+      'timeoutMs',
+    ];
+    expect(fields.filter((f) => registry.has(SearchManticoreConfig, sealed, f))).toEqual([
+      'url',
+      'username',
+      'password',
+      'token',
+    ]);
   });
 });

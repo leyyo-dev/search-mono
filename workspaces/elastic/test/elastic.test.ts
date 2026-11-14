@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { config, ConfigLoadError, envSource } from '@leyyo/core';
+import { config, ConfigLoadError, envSource, registry, Sealed } from '@leyyo/core';
 import { SearchQueryError, SearchUnavailableError, searches } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
-import { SEARCH_ELASTIC_CONFIG, SearchElastic } from '@leyyo/search-elastic';
+import { SEARCH_ELASTIC_CONFIG, SearchElastic, SearchElasticConfig } from '@leyyo/search-elastic';
 
 // Runs against a server when SEARCH_ELASTIC_NODES is set (`;` between the nodes, with
 // SEARCH_ELASTIC_USERNAME and SEARCH_ELASTIC_PASSWORD for a server with security); skipped otherwise.
@@ -175,5 +175,22 @@ describe('[3.2] config', () => {
     const engine = SearchElastic.create().configure(SEARCH_ELASTIC_CONFIG).attach();
     config.load({ sources: [envSource()] });
     await expect(engine.connect()).rejects.toBeInstanceOf(ConfigLoadError);
+  });
+
+  it('[3.2.3] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
+    const sealed = registry.get(Sealed);
+    const fields: (keyof SearchElasticConfig)[] = [
+      'nodes',
+      'apiKey',
+      'username',
+      'password',
+      'timeoutMs',
+    ];
+    expect(fields.filter((f) => registry.has(SearchElasticConfig, sealed, f))).toEqual([
+      'nodes',
+      'apiKey',
+      'username',
+      'password',
+    ]);
   });
 });

@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { config, ConfigLoadError, envSource, provider } from '@leyyo/core';
+import { config, ConfigLoadError, envSource, provider, registry, Sealed } from '@leyyo/core';
 import {
   SearchAuthenticationError,
   SearchQueryError,
@@ -10,7 +10,7 @@ import {
 } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
 import { AxiosProvider } from '@leyyo/http-axios';
-import { SEARCH_SOLR_CONFIG, SearchSolr } from '@leyyo/search-solr';
+import { SEARCH_SOLR_CONFIG, SearchSolr, SearchSolrConfig } from '@leyyo/search-solr';
 import { FakeSolrServer } from './fake-server.ts';
 
 // The server tests run when SEARCH_SOLR_URL is set (SolrCloud, http://host:8983/solr); skipped
@@ -268,5 +268,22 @@ describe('[3.3] config', () => {
     const engine = SearchSolr.create().configure(SEARCH_SOLR_CONFIG).attach();
     config.load({ sources: [envSource()] });
     await expect(engine.connect()).rejects.toBeInstanceOf(ConfigLoadError);
+  });
+
+  it('[3.3.3] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
+    const sealed = registry.get(Sealed);
+    const fields: (keyof SearchSolrConfig)[] = [
+      'url',
+      'username',
+      'password',
+      'token',
+      'timeoutMs',
+    ];
+    expect(fields.filter((f) => registry.has(SearchSolrConfig, sealed, f))).toEqual([
+      'url',
+      'username',
+      'password',
+      'token',
+    ]);
   });
 });

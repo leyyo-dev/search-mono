@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { config, ConfigLoadError, envSource } from '@leyyo/core';
+import { config, ConfigLoadError, envSource, registry, Sealed } from '@leyyo/core';
 import {
   SearchAuthenticationError,
   SearchQueryError,
@@ -7,7 +7,11 @@ import {
   searches,
 } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
-import { SEARCH_TYPESENSE_CONFIG, SearchTypesense } from '@leyyo/search-typesense';
+import {
+  SEARCH_TYPESENSE_CONFIG,
+  SearchTypesense,
+  SearchTypesenseConfig,
+} from '@leyyo/search-typesense';
 
 // Runs against a server when SEARCH_TYPESENSE_NODES (`;` between the nodes) and
 // SEARCH_TYPESENSE_API_KEY are set; skipped otherwise.
@@ -161,5 +165,14 @@ describe('[3.2] config', () => {
     const engine = SearchTypesense.create().configure(SEARCH_TYPESENSE_CONFIG).attach();
     config.load({ sources: [envSource()] });
     await expect(engine.connect()).rejects.toBeInstanceOf(ConfigLoadError);
+  });
+
+  it('[3.2.3] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
+    const sealed = registry.get(Sealed);
+    const fields: (keyof SearchTypesenseConfig)[] = ['nodes', 'apiKey', 'timeoutMs'];
+    expect(fields.filter((f) => registry.has(SearchTypesenseConfig, sealed, f))).toEqual([
+      'nodes',
+      'apiKey',
+    ]);
   });
 });

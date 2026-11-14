@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { config, ConfigLoadError, envSource } from '@leyyo/core';
+import { config, ConfigLoadError, envSource, registry, Sealed } from '@leyyo/core';
 import { SearchQueryError, SearchUnavailableError, searches } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
-import { SEARCH_OPEN_CONFIG, SearchOpen } from '@leyyo/search-open';
+import { SEARCH_OPEN_CONFIG, SearchOpen, SearchOpenConfig } from '@leyyo/search-open';
 
 // Runs against a server when SEARCH_OPEN_NODES is set (`;` between the nodes, with
 // SEARCH_OPEN_USERNAME and SEARCH_OPEN_PASSWORD for a server with security); skipped otherwise.
@@ -173,5 +173,15 @@ describe('[3.2] config', () => {
     const engine = SearchOpen.create().configure(SEARCH_OPEN_CONFIG).attach();
     config.load({ sources: [envSource()] });
     await expect(engine.connect()).rejects.toBeInstanceOf(ConfigLoadError);
+  });
+
+  it('[3.2.3] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
+    const sealed = registry.get(Sealed);
+    const fields: (keyof SearchOpenConfig)[] = ['nodes', 'username', 'password', 'timeoutMs'];
+    expect(fields.filter((f) => registry.has(SearchOpenConfig, sealed, f))).toEqual([
+      'nodes',
+      'username',
+      'password',
+    ]);
   });
 });

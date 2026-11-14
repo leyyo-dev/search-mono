@@ -1,4 +1,4 @@
-import { Config, Field, Secret } from '@leyyo/core';
+import { Config, Field, Sealed, Secret } from '@leyyo/core';
 import type { SearchOptions } from '@leyyo/search';
 
 /** The FQN of `SearchTypesenseConfig`, its token in `.configure(...)`. */
@@ -23,9 +23,9 @@ export interface SearchTypesenseOptions extends SearchOptions {
 @Config(SEARCH_TYPESENSE_CONFIG, { prefix: 'SEARCH_TYPESENSE', onDemand: true })
 export class SearchTypesenseConfig implements SearchTypesenseOptions {
   /** `SEARCH_TYPESENSE_NODES`: the addresses of the nodes, separated by `;`. */
-  @Field('List<text>') nodes!: string[];
+  @Field('List<text>') @Sealed() nodes!: string[];
   /** `SEARCH_TYPESENSE_API_KEY`: the API key. */
-  @Field('text') @Secret() apiKey!: string;
+  @Field('text') @Secret() @Sealed() apiKey!: string;
   /** `SEARCH_TYPESENSE_TIMEOUT_MS`: how long a call may take; no limit when missing. */
   @Field('integer | undefined') timeoutMs: number | undefined;
 }
