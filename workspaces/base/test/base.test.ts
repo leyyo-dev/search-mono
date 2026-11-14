@@ -2,16 +2,20 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { DeveloperError, Injectable } from '@leyyo/core';
 import {
   InjectSearch,
+  SEARCH_PATTERN_MAX_LENGTH,
+  type SearchBase,
   SearchEngineError,
+  searches,
   SearchHost,
+  type SearchIndexSpec,
+  SearchPatternLengthError,
   SearchQueryError,
   SearchQuotaError,
+  SearchRegexRefusedError,
+  SearchTimeoutError,
   SearchUnavailableError,
-  searches,
-  type SearchBase,
-  type SearchIndexSpec,
 } from '@leyyo/search';
-import { FakeEngine, FakeSetup, FakeLibraryError, OtherEngine } from './fake.ts';
+import { FakeEngine, FakeSetup, fakeLibraryError, OtherEngine } from './fake.ts';
 
 /** The key of a developer error, or `undefined` for anything else. */
 function codeOf(call: () => unknown): string | undefined {
@@ -138,7 +142,7 @@ describe('[3.3] host', () => {
 
   it('[3.3.3] an engine that cannot open stops the bootstrap with a mapped error', async () => {
     const engine = FakeEngine.create('broken').configure({}).attach();
-    engine.failOpen = new FakeLibraryError('other', 'refused');
+    engine.failOpen = fakeLibraryError('other', 'refused');
     const error = await errorOf(new SearchHost().connect());
     expect(error).toBeInstanceOf(SearchEngineError);
     expect((error as SearchEngineError).params).toMatchObject({
@@ -182,7 +186,7 @@ describe('[3.4] calls and errors', () => {
 
   it('[3.4.4] maps the errors of the library, the original as the cause', async () => {
     const engine = await opened();
-    const original = new FakeLibraryError('quota', 'too many requests');
+    const original = fakeLibraryError('quota', 'too many requests');
     engine.native.next = original;
     const error = await errorOf(engine.count('items'));
     expect(error).toBeInstanceOf(SearchQuotaError);
@@ -192,21 +196,25 @@ describe('[3.4] calls and errors', () => {
 
   it('[3.4.5] an unknown error is SearchEngineError; an error of the platform stays', () => {
     const engine = FakeEngine.create().configure({}).attach();
-    expect(engine.mapError(new FakeLibraryError('other'))).toBeInstanceOf(SearchEngineError);
+    expect(engine.mapError(fakeLibraryError('other'))).toBeInstanceOf(SearchEngineError);
     const own = new SearchQueryError({ engine: 'x', op: 'y' });
     expect(engine.mapError(own)).toBe(own);
     const developer = new DeveloperError('x.y', 'z');
     expect(engine.mapError(developer)).toBe(developer);
   });
 
-  it('[3.4.6] a call longer than timeoutMs is SearchUnavailableError', async () => {
+  it('[3.4.6] a call longer than timeoutMs is SearchTimeoutError', async () => {
     const engine = FakeEngine.create('slow').configure({ timeoutMs: 20 }).attach();
     await engine.connect();
     engine.define('items', SPEC);
     engine.native.hold = new Promise(() => undefined);
     const error = await errorOf(engine.count('items'));
-    expect(error).toBeInstanceOf(SearchUnavailableError);
-    expect((error as SearchUnavailableError).params).toMatchObject({ op: 'count', timeoutMs: 20 });
+    expect(error).toBeInstanceOf(SearchTimeoutError);
+    expect((error as SearchTimeoutError).params).toMatchObject({
+      op: 'count',
+      timeoutMs: 20,
+      $status: 504,
+    });
     engine.native.hold = undefined;
     expect(await engine.count('items')).toBe(0);
   });
@@ -260,7 +268,12 @@ describe('[3.5] documents and searches', () => {
       ['d', 'b', 'a', 'c'].map((id) => ({ id })),
     );
     const result = await engine.search('items', { limit: 3 });
-    expect(result).toEqual({ items: [{ id: 'a' }, { id: 'b' }, { id: 'c' }], total: 4 });
+    expect(result).toEqual({
+      items: [{ id: 'a' }, { id: 'b' }, { id: 'c' }],
+      limit: 3,
+      offset: 0,
+      total: 4,
+    });
     expect(engine.native.queries[0]).toMatchObject({
       query: '',
       where: [],
@@ -380,11 +393,8 @@ describe('[3.6] checks of the arguments', () => {
       keyOf(engine.search('items', request));
     const invalid = 'leyyo.search.invalid-request';
     expect(await search({ query: 1 })).toBe(invalid);
-    expect(await search({ limit: 0 })).toBe(invalid);
-    expect(await search({ limit: 251 })).toBe(invalid);
     expect(await search({ limit: 1.5 })).toBe(invalid);
-    expect(await search({ offset: -1 })).toBe(invalid);
-    expect(await search({ offset: 990, limit: 20 })).toBe(invalid);
+    expect(await search({ offset: 0.5 })).toBe(invalid);
     const condition = (c: object): Promise<string | undefined> => search({ where: [c] });
     expect(await condition({ name: 'missing', op: 'eq', values: ['x'] })).toBe(invalid);
     expect(await condition({ name: 'title', op: 'eq', values: ['x'] })).toBe(invalid);
@@ -413,6 +423,55 @@ describe('[3.6] checks of the arguments', () => {
       }),
     ).toBe(invalid);
     expect(engine.native.calls).toEqual([]);
+  });
+
+  it('[3.6.5] a limit or an offset out of range is corrected to the nearest allowed value', async () => {
+    const engine = await opened();
+    const window = async (request: object): Promise<[number, number]> => {
+      const result = await engine.search('items', request);
+      const sent = engine.native.queries.at(-1);
+      expect([sent?.limit, sent?.offset]).toEqual([result.limit, result.offset]);
+      return [result.limit, result.offset];
+    };
+    expect(await window({ limit: 0 })).toEqual([1, 0]);
+    expect(await window({ limit: -5 })).toEqual([1, 0]);
+    expect(await window({ limit: 251 })).toEqual([250, 0]);
+    expect(await window({ offset: -1 })).toEqual([20, 0]);
+    expect(await window({ offset: 990, limit: 20 })).toEqual([20, 980]);
+    expect(await window({ offset: 5000, limit: 500 })).toEqual([250, 750]);
+    expect(await window({})).toEqual([20, 0]);
+  });
+
+  it('[3.6.6] names of the object prototype are no declared fields', async () => {
+    const engine = await opened();
+    const invalid = 'leyyo.search.invalid-request';
+    for (const name of ['toString', 'constructor', 'hasOwnProperty', 'valueOf']) {
+      const condition = engine.search('items', { where: [{ name, op: 'eq', values: ['x'] }] });
+      expect(await keyOf(condition)).toBe(invalid);
+      const order = engine.search('items', { orderBy: [{ name, direction: 'asc' }] });
+      expect(await keyOf(order)).toBe(invalid);
+    }
+    await engine.upsert('items', [{ id: 'p', toString: 'x', constructor: 1 }]);
+    expect(await engine.get('items', ['p'])).toEqual([{ id: 'p', toString: 'x', constructor: 1 }]);
+  });
+
+  it('[3.6.7] a matches pattern is refused when it is a regular expression or too long', async () => {
+    const engine = await opened();
+    const matches = (value: string): Promise<unknown> =>
+      errorOf(
+        engine.search('items', { where: [{ name: 'lang', op: 'matches', values: [value] }] }),
+      );
+    const regex = await matches('/a.*b/');
+    expect(regex).toBeInstanceOf(SearchRegexRefusedError);
+    expect((regex as SearchRegexRefusedError).params).not.toHaveProperty('pattern');
+    expect((regex as SearchRegexRefusedError).sensitive['pattern']).toBe('/a.*b/');
+    const long = 'a'.repeat(SEARCH_PATTERN_MAX_LENGTH + 1);
+    const tooLong = await matches(long);
+    expect(tooLong).toBeInstanceOf(SearchPatternLengthError);
+    expect((tooLong as SearchPatternLengthError).sensitive['pattern']).toBe(long);
+    expect(await matches('a'.repeat(SEARCH_PATTERN_MAX_LENGTH))).toBeUndefined();
+    expect(await matches('/')).toBeUndefined();
+    expect(engine.native.queries).toHaveLength(2);
   });
 });
 

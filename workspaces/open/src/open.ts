@@ -1,27 +1,26 @@
 import { logger, type BaseError, type HookSet } from '@leyyo/core';
 import { Client, errors, type ClientOptions, type Types } from '@opensearch-project/opensearch';
 import {
-  SearchAuthenticationError,
+  SEARCH_FACET_VALUES,
   SearchBase,
-  SearchQueryError,
-  SearchQuotaError,
-  SearchSetup,
-  SearchUnavailableError,
   type SearchClause,
   type SearchDocument,
   type SearchErrorClass,
+  type SearchFacets,
   type SearchFieldType,
-  type SearchIndexShape,
-  type SearchWrite,
-  type SearchPage,
-  type SearchQuery,
-  type SearchSettings,
   type SearchHook,
-  SEARCH_FACET_VALUES,
+  type SearchIndexShape,
+  type SearchLanguage,
   SearchLanguageItems,
   searchMatcher,
-  type SearchFacets,
-  type SearchLanguage,
+  type SearchPage,
+  type SearchQuery,
+  SearchQueryError,
+  type SearchSettings,
+  SearchSetup,
+  SearchTimeoutError,
+  SearchUnavailableError,
+  type SearchWrite,
 } from '@leyyo/search';
 import { SearchOpenConfig, type SearchOpenOptions } from './config/open.config.ts';
 
@@ -289,31 +288,18 @@ export class SearchOpen extends SearchBase<Client, SearchOpenOptions> {
 
   protected errorClassOf(e: unknown): SearchErrorClass | undefined {
     if (e instanceof errors.ResponseError) {
-      return this._classOf(e.meta.statusCode ?? 0);
+      return this.classOfStatus(e.meta.statusCode ?? 0);
     }
-    if (
-      e instanceof errors.ConnectionError ||
-      e instanceof errors.NoLivingConnectionsError ||
-      e instanceof errors.TimeoutError
-    ) {
+    if (e instanceof errors.ConnectionError || e instanceof errors.NoLivingConnectionsError) {
       return SearchUnavailableError;
+    }
+    if (e instanceof errors.TimeoutError) {
+      return SearchTimeoutError;
     }
     return undefined;
   }
 
   /** The error class of an HTTP status. */
-  private _classOf(status: number): SearchErrorClass | undefined {
-    if (status === 401 || status === 403) {
-      return SearchAuthenticationError;
-    }
-    if (status === 429) {
-      return SearchQuotaError;
-    }
-    if (status >= 400 && status < 500) {
-      return SearchQueryError;
-    }
-    return status >= 500 ? SearchUnavailableError : undefined;
-  }
 
   /** The error of a failed item of a bulk or mget call, as an error class of the package. */
   private _itemError(
@@ -323,7 +309,7 @@ export class SearchOpen extends SearchBase<Client, SearchOpenOptions> {
     op: string,
     id: string | null | undefined,
   ): BaseError {
-    const cls = this._classOf(status) ?? SearchQueryError;
+    const cls = this.classOfStatus(status) ?? SearchQueryError;
     return new cls({ engine: this.name, op, index, id, type: cause.type, reason: cause.reason });
   }
 

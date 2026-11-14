@@ -26,8 +26,8 @@
 
 The search base of the Leyyo platform: named engines, indexes with typed fields, documents,
 full-text search with the filters, sorts and pages of the leyyo list filters, one set of errors, a
-memory engine and the shared driver tests (`@leyyo/search/testing`). Drivers extend
-`SearchBase`; the application attaches them (`.configure(...)` with the options or the driver's
+memory engine and the shared driver tests with their helpers (`@leyyo/search/testing`:
+`searchSuite`, `searchKeys`). Drivers extend `SearchBase`; the application attaches them (`.configure(...)` with the options or the driver's
 config, `SEARCH_{DRIVER}_*`) and injects them with `@InjectSearch`.
 
 ```ts
@@ -59,7 +59,7 @@ class ProductSearch {
       limit: 20,
       offset: 0,
     });
-    // { items: [{ id, name, brand, ... }], total }
+    // { items: [{ id, name, brand, ... }], limit: 20, offset: 0, total }
   }
 }
 ```
@@ -108,7 +108,10 @@ class ProductSearch {
 op: 'eq', values: [true] }, { name: 'year', op: 'gt', values: [2021] }] }]`. `null` and
   `not-null` (no values) find the documents without a field and with it (a document never keeps a
   `null`). On a keyword, `starts`, `contains` and `matches` (a pattern of `*` and `?`) compare the
-  text, case-sensitive. An engine that cannot run a group or an operator refuses the search with
+  text, case-sensitive; every other character of a value is taken as it is, escaped for the
+  engine. A `matches` pattern has at most `SEARCH_PATTERN_MAX_LENGTH` (100) characters
+  (`SearchPatternLengthError` otherwise) and is never a regular expression: `/.../` is refused
+  with `SearchRegexRefusedError`. In the process (`searchMatcher`) it runs in linear time. An engine that cannot run a group or an operator refuses the search with
   a `DeveloperError` (`leyyo.search.unsupported-filter`) rather than ignore it;
   `engine.filterOps` and `engine.hasFilterGroups` say what it runs:
 
@@ -142,7 +145,9 @@ op: 'eq', values: [true] }, { name: 'year', op: 'gt', values: [2021] }] }]`. `nu
   done here, the same on every engine: a word of the query, the last one also as a prefix,
   compared in lower case; the typos and stems an engine also matches are not marked.
 - Without a sort a search with a query gives the best matches first; one without a query is sorted
-  by `id`. `limit` is 1 to 250 (20 by default), `offset + limit` at most 1000.
+  by `id`. `limit` is 1 to 250 (20 by default), `offset + limit` at most 1000; a value outside is
+  corrected to the nearest allowed one and the search goes on (the `pag` rule), and the result
+  gives the `limit` and `offset` it used.
 - Writes are visible to searches when `upsert` and `delete` return. A bulk load that need not
   read its writes at once passes `{ isWaiting: false }`: Elasticsearch and OpenSearch skip the
   refresh, Meilisearch and Algolia their task, Solr commits within a second; the writes show
@@ -201,8 +206,9 @@ SearchMeili.named('products').configure(SearchMeiliConfig).optional();
 
 When it cannot open, it is logged once as down (`connections` of `@leyyo/core`) and tried again in
 the background; its operations fail at once with `SearchUnavailableError` until it is back, logged
-once too. An operation that fails with `SearchUnavailableError` (or `SearchAuthenticationError`)
-marks it down the same way. Its health check shows `required: false`, and `usedBy` lists the
+once too. An operation that fails with `SearchUnavailableError` marks it down the same way; refused
+credentials or grants (`SearchAuthenticationError`, 500) and a call that ran out of time
+(`SearchTimeoutError`, 504) fail that call only. Its health check shows `required: false`, and `usedBy` lists the
 classes that inject it (`@InjectSearch`).
 
 ## Health and metrics
@@ -230,13 +236,16 @@ None: the package reads no environment variable.
 
 The error classes the package defines.
 
-| Error                       | Extends                   | Message                                                                 |
-| --------------------------- | ------------------------- | ----------------------------------------------------------------------- |
-| `SearchAuthenticationError` | `ServiceUnavailableError` | Search engine {{engine}} refused the credentials ({{op}})               |
-| `SearchEngineError`         | `BaseError`               | Search engine {{engine}} failed ({{op}})                                |
-| `SearchQueryError`          | `BaseError`               | Search engine {{engine}} could not run the call ({{op}})                |
-| `SearchQuotaError`          | `TooManyRequestsError`    | Search engine {{engine}} refused the call: a limit was reached ({{op}}) |
-| `SearchUnavailableError`    | `ServiceUnavailableError` | Search engine {{engine}} is unavailable ({{op}})                        |
+| Error                       | Extends                     | Message                                                                 |
+| --------------------------- | --------------------------- | ----------------------------------------------------------------------- |
+| `SearchAuthenticationError` | `BaseError`                 | Search engine {{engine}} refused the credentials or a grant ({{op}})    |
+| `SearchEngineError`         | `BaseError`                 | Search engine {{engine}} failed ({{op}})                                |
+| `SearchPatternLengthError`  | `UnprocessableContentError` | The pattern of {{field}} is longer than {{limit}} characters            |
+| `SearchQueryError`          | `BaseError`                 | Search engine {{engine}} could not run the call ({{op}})                |
+| `SearchQuotaError`          | `TooManyRequestsError`      | Search engine {{engine}} refused the call: a limit was reached ({{op}}) |
+| `SearchRegexRefusedError`   | `UnprocessableContentError` | The pattern of {{field}} may not be a regular expression                |
+| `SearchTimeoutError`        | `GatewayTimeoutError`       | Search engine {{engine}} did not finish the call in time ({{op}})       |
+| `SearchUnavailableError`    | `ServiceUnavailableError`   | Search engine {{engine}} is unavailable ({{op}})                        |
 
 ## Developer error codes
 

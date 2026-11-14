@@ -9,10 +9,8 @@ import {
 } from '@azure/search-documents';
 import { DeveloperError, type HookSet } from '@leyyo/core';
 import {
-  SearchAuthenticationError,
   SearchBase,
   SearchQueryError,
-  SearchQuotaError,
   SearchSetup,
   SearchUnavailableError,
   searchMatcher,
@@ -359,16 +357,7 @@ export class SearchAzure extends SearchBase<
       // A RestError without a status: the request never got an answer.
       return e.name === 'RestError' || e.name === 'AbortError' ? SearchUnavailableError : undefined;
     }
-    if (status === 401 || status === 403) {
-      return SearchAuthenticationError;
-    }
-    if (status === 429) {
-      return SearchQuotaError;
-    }
-    if (status >= 500) {
-      return SearchUnavailableError;
-    }
-    return status >= 400 || status === 207 ? SearchQueryError : undefined;
+    return status === 207 ? SearchQueryError : this.classOfStatus(status);
   }
 
   /** The search client of an index, made once per connection. */

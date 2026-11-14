@@ -13,23 +13,23 @@ import {
 import {
   SearchAuthenticationError,
   SearchBase,
-  SearchEngineError,
-  SearchQueryError,
-  SearchQuotaError,
-  SearchSetup,
-  SearchUnavailableError,
   type SearchClause,
   type SearchDocument,
+  SearchEngineError,
   type SearchErrorClass,
+  type SearchFilterOp,
+  SearchFilterOpItems,
+  type SearchHook,
   type SearchIndexShape,
-  type SearchWrite,
   type SearchPage,
   type SearchQuery,
+  SearchQueryError,
   type SearchScalar,
   type SearchSettings,
-  type SearchHook,
-  SearchFilterOpItems,
-  type SearchFilterOp,
+  SearchSetup,
+  SearchTimeoutError,
+  SearchUnavailableError,
+  type SearchWrite,
 } from '@leyyo/search';
 import { SearchMeiliConfig, type SearchMeiliOptions } from './config/meili.config.ts';
 
@@ -257,27 +257,16 @@ export class SearchMeili extends SearchBase<Meilisearch, SearchMeiliOptions> {
   }
 
   protected errorClassOf(e: unknown): SearchErrorClass | undefined {
-    if (
-      e instanceof MeilisearchRequestError ||
-      e instanceof MeilisearchRequestTimeOutError ||
-      e instanceof MeilisearchTaskTimeOutError
-    ) {
+    if (e instanceof MeilisearchRequestTimeOutError || e instanceof MeilisearchTaskTimeOutError) {
+      return SearchTimeoutError;
+    }
+    if (e instanceof MeilisearchRequestError) {
       return SearchUnavailableError;
     }
     if (!(e instanceof MeilisearchApiError)) {
       return undefined;
     }
-    const { status } = e.response;
-    if (status === 401 || status === 403) {
-      return SearchAuthenticationError;
-    }
-    if (status === 429) {
-      return SearchQuotaError;
-    }
-    if (status >= 400 && status < 500) {
-      return SearchQueryError;
-    }
-    return status >= 500 ? SearchUnavailableError : undefined;
+    return this.classOfStatus(e.response.status);
   }
 
   /**

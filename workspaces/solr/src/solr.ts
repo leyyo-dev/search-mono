@@ -9,29 +9,27 @@ import {
   type TokenProvider,
 } from '@leyyo/http';
 import {
-  SearchAuthenticationError,
+  SEARCH_FACET_VALUES,
   SearchBase,
-  SearchEngineError,
-  SearchQueryError,
-  SearchQuotaError,
-  SearchSetup,
-  SearchUnavailableError,
-  searchMatcher,
   type SearchClause,
   type SearchDocument,
+  SearchEngineError,
   type SearchErrorClass,
   type SearchField,
   type SearchFieldType,
+  type SearchHook,
   type SearchIndexShape,
-  type SearchWrite,
+  type SearchLanguage,
+  SearchLanguageItems,
+  searchMatcher,
   type SearchPage,
   type SearchQuery,
   type SearchScalar,
   type SearchSettings,
-  type SearchHook,
-  SEARCH_FACET_VALUES,
-  SearchLanguageItems,
-  type SearchLanguage,
+  SearchSetup,
+  SearchTimeoutError,
+  SearchUnavailableError,
+  type SearchWrite,
 } from '@leyyo/search';
 import { SearchSolrConfig, type SearchSolrOptions } from './config/solr.config.ts';
 
@@ -357,7 +355,10 @@ export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
   }
 
   protected errorClassOf(e: unknown): SearchErrorClass | undefined {
-    if (e instanceof HttpClientTimeoutError || e instanceof HttpClientNetworkError) {
+    if (e instanceof HttpClientTimeoutError) {
+      return SearchTimeoutError;
+    }
+    if (e instanceof HttpClientNetworkError) {
       return SearchUnavailableError;
     }
     if (!(e instanceof BaseError)) {
@@ -367,16 +368,7 @@ export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
     if (typeof status !== 'number') {
       return undefined;
     }
-    if (status === 401 || status === 403) {
-      return SearchAuthenticationError;
-    }
-    if (status === 429) {
-      return SearchQuotaError;
-    }
-    if (status >= 400 && status < 500) {
-      return SearchQueryError;
-    }
-    return status >= 500 ? SearchUnavailableError : undefined;
+    return this.classOfStatus(status);
   }
 
   /**

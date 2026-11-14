@@ -7,7 +7,7 @@ import {
   type DocumentCouchbaseOptions,
 } from '@leyyo/document-couchbase';
 import { SearchQueryError, SearchUnavailableError, searches } from '@leyyo/search';
-import { searchSuite } from '@leyyo/search/testing';
+import { searchKeys, searchSuite } from '@leyyo/search/testing';
 import { SEARCH_COUCHBASE_CONFIG, SearchCouchbase } from '@leyyo/search-couchbase';
 import { server } from './server.ts';
 
@@ -249,11 +249,7 @@ describe('[3.1] Couchbase', { timeout: 120_000 }, () => {
 describe('[3.2] config', () => {
   beforeAll(() => {
     // The keys of the machine never reach these tests.
-    for (const field of KEYS) {
-      for (const prefix of ['SEARCH_COUCHBASE', 'DOCUMENT_COUCHBASE', 'SEARCH_COUCHBASE_REPORTS']) {
-        vi.stubEnv(`${prefix}_${field}`, undefined);
-      }
-    }
+    searchKeys.hide(['SEARCH_COUCHBASE', 'DOCUMENT_COUCHBASE', 'SEARCH_COUCHBASE_REPORTS'], KEYS);
   });
 
   afterEach(() => {
@@ -266,22 +262,8 @@ describe('[3.2] config', () => {
     vi.unstubAllEnvs();
   });
 
-  /** Runs a test with keys stubbed, cleared again after it. */
-  const withKeys = (values: Readonly<Record<string, string>>, run: () => void): void => {
-    for (const [key, value] of Object.entries(values)) {
-      vi.stubEnv(key, value);
-    }
-    try {
-      run();
-    } finally {
-      for (const key of Object.keys(values)) {
-        vi.stubEnv(key, undefined);
-      }
-    }
-  };
-
   it('[3.2.1] the main name reads SEARCH_COUCHBASE_*', () => {
-    withKeys(
+    searchKeys.runWith(
       {
         SEARCH_COUCHBASE_URL: 'couchbase://search',
         SEARCH_COUCHBASE_USERNAME: 'reader',
@@ -308,7 +290,7 @@ describe('[3.2] config', () => {
   });
 
   it('[3.2.2] falls back to DOCUMENT_COUCHBASE_*, except the secret password', () => {
-    withKeys(
+    searchKeys.runWith(
       {
         DOCUMENT_COUCHBASE_URL: 'couchbase://db',
         DOCUMENT_COUCHBASE_USERNAME: 'app',
@@ -332,7 +314,7 @@ describe('[3.2] config', () => {
   });
 
   it('[3.2.3] another name reads SEARCH_COUCHBASE_<NAME>_*, without the fallback', () => {
-    withKeys(
+    searchKeys.runWith(
       {
         SEARCH_COUCHBASE_REPORTS_URL: 'couchbase://reports',
         SEARCH_COUCHBASE_REPORTS_USERNAME: 'reports',

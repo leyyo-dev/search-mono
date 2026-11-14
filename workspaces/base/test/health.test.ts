@@ -1,15 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { config, connections, Injectable } from '@leyyo/core';
+import { config, connections, Injectable, ServiceUnavailableError } from '@leyyo/core';
 import '@leyyo/app-infra';
 import { health } from '@leyyo/app-infra';
 import {
   InjectSearch,
+  SearchAuthenticationError,
   SearchHost,
+  SearchTimeoutError,
   SearchUnavailableError,
   searches,
   type SearchBase,
 } from '@leyyo/search';
-import { FakeEngine } from './fake.ts';
+import { FakeEngine, fakeLibraryError } from './fake.ts';
 
 // The metrics are not reset here: infra's shared registry keeps their names, so attaching them
 // again after a reset would be a duplicate.
@@ -84,5 +86,36 @@ describe('[5.1] health checks', () => {
       usedBy: ['FriendSearch'],
     });
     await host.close();
+  });
+
+  it('[5.1.6] refused credentials or a timed-out call fail that call only; the connection stays up', async () => {
+    config.load({ sources: [{ name: 'test', keys: () => [], get: () => undefined }] });
+    const cache = FakeEngine.create('cache').configure({}).optional().attach();
+    const host = new SearchHost();
+    await host.connect();
+    cache.define('items', { fields: { title: 'text' } });
+    cache.native.next = fakeLibraryError('auth', 'forbidden');
+    const denied = await cache.count('items').catch((e: unknown) => e);
+    expect(denied).toBeInstanceOf(SearchAuthenticationError);
+    expect(denied).not.toBeInstanceOf(ServiceUnavailableError);
+    cache.native.next = fakeLibraryError('timeout', 'took too long');
+    const late = await cache.count('items').catch((e: unknown) => e);
+    expect(late).toBeInstanceOf(SearchTimeoutError);
+    expect((late as SearchTimeoutError).params['$status']).toBe(504);
+    expect(connections.find('search', 'cache')?.isUp).toBe(true);
+    expect(await cache.count('items')).toBe(0);
+    await host.close();
+  });
+
+  it('[5.1.7] the HTTP status of an engine gives the error class', () => {
+    const engine = FakeEngine.create('statuses').configure({}).attach();
+    const classOf = (status: number): unknown =>
+      (engine as unknown as { classOfStatus: (status: number) => unknown }).classOfStatus(status);
+    expect(classOf(401)).toBe(SearchAuthenticationError);
+    expect(classOf(403)).toBe(SearchAuthenticationError);
+    expect(classOf(408)).toBe(SearchTimeoutError);
+    expect(classOf(504)).toBe(SearchTimeoutError);
+    expect(classOf(503)).toBe(SearchUnavailableError);
+    expect(classOf(200)).toBeUndefined();
   });
 });

@@ -41,6 +41,9 @@ export interface SearchMatcher {
 const WORD = /[\p{L}\p{N}]+/gu;
 
 class SearchMatcherImpl implements SearchMatcher {
+  // The pattern of each `matches` clause, split once for all the documents of a search.
+  private readonly _patterns = new WeakMap<SearchClause, readonly string[]>();
+
   matches(document: SearchDocument, where: readonly SearchFilter[]): boolean {
     return where.every((f) => this._passes(document, f));
   }
@@ -55,10 +58,46 @@ class SearchMatcherImpl implements SearchMatcher {
     return this._meets(document[filter.name], filter);
   }
 
-  /** Whether a text matches a pattern of `*` (any text) and `?` (one character). */
-  private _isLike(text: string, pattern: string): boolean {
-    const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&');
-    return new RegExp(`^${escaped.replaceAll('*', '.*').replaceAll('?', '.')}$`, 'su').test(text);
+  /**
+   * Whether a text matches a pattern of `*` (any text) and `?` (one character, by code point),
+   * every other character as it is: two pointers that go back only to the last `*`, so a pattern
+   * costs at most its length times the text's, never a backtracking blow-up.
+   */
+  private _isLike(text: string, clause: SearchClause): boolean {
+    const pattern = this._patternOf(clause);
+    const chars = Array.from(text);
+    let p = 0;
+    let t = 0;
+    let star = -1;
+    let mark = 0;
+    while (t < chars.length) {
+      if (pattern[p] === '*') {
+        star = p++;
+        mark = t;
+      } else if (p < pattern.length && (pattern[p] === '?' || pattern[p] === chars[t])) {
+        p++;
+        t++;
+      } else if (star !== -1) {
+        p = star + 1;
+        t = ++mark;
+      } else {
+        return false;
+      }
+    }
+    while (pattern[p] === '*') {
+      p++;
+    }
+    return p === pattern.length;
+  }
+
+  /** The code points of a clause's pattern, split once for all the documents of a search. */
+  private _patternOf(clause: SearchClause): readonly string[] {
+    let pattern = this._patterns.get(clause);
+    if (pattern === undefined) {
+      pattern = Array.from(String(clause.values[0]));
+      this._patterns.set(clause, pattern);
+    }
+    return pattern;
   }
 
   compare(a: SearchDocument, b: SearchDocument, orderBy: readonly SearchOrder[]): number {
@@ -195,7 +234,7 @@ class SearchMatcherImpl implements SearchMatcher {
       case 'contains':
         return typeof single === 'string' && single.includes(String(first));
       case 'matches':
-        return typeof single === 'string' && this._isLike(single, String(first));
+        return typeof single === 'string' && this._isLike(single, clause);
       case 'includes':
       case 'intersects':
         return false;

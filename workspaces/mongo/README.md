@@ -85,7 +85,7 @@ collection without them is `SearchQueryError`, and a write never makes a collect
 
 Atlas Search follows the collection in the background. So that a search sees a write when the call
 returns, `upsert` waits until `$searchMeta` counts every document of its stamp, and `delete` until
-it counts none of the ids; past `indexWaitMs` the call fails with `SearchUnavailableError` (the
+it counts none of the ids; past `indexWaitMs` the call fails with `SearchTimeoutError` (the
 write itself is done). This costs one or more extra calls per write, about a second on Atlas Local.
 
 ## Matching
@@ -130,7 +130,8 @@ directly.
 
 `$search` counts with `count: { type: 'total' }`, read through `$$SEARCH_META` in a `$facet` next
 to the page, so a page after the last match still has its total. Errors: network and server
-selection errors are `SearchUnavailableError`, codes 13 and 18 `SearchAuthenticationError`, the
+selection errors are `SearchUnavailableError`, network timeouts and code 50 (`maxTimeMS`)
+`SearchTimeoutError`, codes 13 and 18 `SearchAuthenticationError`, the
 memory and disk limits (146, 292, 14031) `SearchQuotaError`, other server errors
 `SearchQueryError`.
 

@@ -1,8 +1,10 @@
 import type { HookSet } from '@leyyo/core';
 import {
   SearchBase,
+  SearchAuthenticationError,
   SearchQuotaError,
   SearchSetup,
+  SearchTimeoutError,
   searchMatcher,
   type SearchDocument,
   type SearchErrorClass,
@@ -28,14 +30,23 @@ export interface FakeClient {
   isClosed: boolean;
 }
 
-/** An error of the fake library, with the kind the fake maps it by. */
-export class FakeLibraryError extends Error {
-  readonly kind: 'quota' | 'other';
+/** The kinds of errors of the fake library, by which the fake maps them. */
+export type FakeErrorKind = 'quota' | 'auth' | 'timeout' | 'other';
 
-  constructor(kind: 'quota' | 'other', message = '') {
-    super(message);
-    this.kind = kind;
-  }
+/** An error of the fake library: a native error with the kind the fake maps it by. */
+export type FakeLibraryError = Error & { readonly kind: FakeErrorKind };
+
+/** An error of the fake library, as the library would throw it. */
+export function fakeLibraryError(kind: FakeErrorKind, message = ''): FakeLibraryError {
+  return Object.assign(new Error(message), { kind });
+}
+
+/** The kind of an error of the fake library; `undefined` for any other error. */
+function kindOf(e: unknown): FakeErrorKind | undefined {
+  const kind = e instanceof Error ? (e as { kind?: unknown }).kind : undefined;
+  return kind === 'quota' || kind === 'auth' || kind === 'timeout' || kind === 'other'
+    ? kind
+    : undefined;
 }
 
 /** The setup of `FakeEngine`: `.configure({})`, `.attach()`. */
@@ -151,7 +162,14 @@ export class FakeEngine extends SearchBase<FakeClient> {
   }
 
   protected errorClassOf(e: unknown): SearchErrorClass | undefined {
-    return e instanceof FakeLibraryError && e.kind === 'quota' ? SearchQuotaError : undefined;
+    const kind = kindOf(e);
+    return kind === 'quota'
+      ? SearchQuotaError
+      : kind === 'auth'
+        ? SearchAuthenticationError
+        : kind === 'timeout'
+          ? SearchTimeoutError
+          : undefined;
   }
 
   /** Records the call, waits for `hold`, then throws `next` once or gives the value. */

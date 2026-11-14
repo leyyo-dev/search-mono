@@ -7,29 +7,30 @@ import {
   type DocumentCouchbaseOptions,
 } from '@leyyo/document-couchbase';
 import {
+  SEARCH_FACET_VALUES,
   SearchAuthenticationError,
   SearchBase,
-  SearchEngineError,
-  SearchQueryError,
-  SearchQuotaError,
-  SearchSetup,
-  SearchUnavailableError,
-  searchMatcher,
   type SearchClause,
   type SearchDocument,
+  SearchEngineError,
   type SearchErrorClass,
+  type SearchFacets,
   type SearchField,
+  type SearchFilterOp,
+  SearchFilterOpItems,
+  type SearchHook,
   type SearchIndexShape,
+  type SearchLanguage,
+  searchMatcher,
   type SearchPage,
   type SearchQuery,
+  SearchQueryError,
+  SearchQuotaError,
   type SearchScalar,
   type SearchSettings,
-  type SearchHook,
-  type SearchLanguage,
-  SearchFilterOpItems,
-  type SearchFilterOp,
-  SEARCH_FACET_VALUES,
-  type SearchFacets,
+  SearchSetup,
+  SearchTimeoutError,
+  SearchUnavailableError,
 } from '@leyyo/search';
 import { SearchCouchbaseConfig, type SearchCouchbaseOptions } from './config/couchbase.config.ts';
 
@@ -100,10 +101,14 @@ const LANGUAGES: readonly SearchLanguage[] = ['en', 'tr', 'de', 'fr', 'es', 'it'
 /** The shortest word that matches with one typo, and with two. */
 const TYPO_LENGTHS = [4, 8] as const;
 
-const UNAVAILABLE = [
+/** The errors of a call that ran out of time; the connection stays up. */
+const TIMEOUT = [
   couchbase.TimeoutError,
   couchbase.AmbiguousTimeoutError,
   couchbase.UnambiguousTimeoutError,
+];
+
+const UNAVAILABLE = [
   couchbase.ServiceNotAvailableError,
   couchbase.RequestCanceledError,
   couchbase.TemporaryFailureError,
@@ -482,6 +487,9 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
     if (QUERY.some((c) => e instanceof c)) {
       return SearchQueryError;
     }
+    if (TIMEOUT.some((c) => e instanceof c)) {
+      return SearchTimeoutError;
+    }
     return UNAVAILABLE.some((c) => e instanceof c) || e instanceof DocumentUnavailableError
       ? SearchUnavailableError
       : undefined;
@@ -638,7 +646,7 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
 
   /**
    * Waits until a new or changed search index answers.
-   * @throws {SearchUnavailableError} when it does not in time.
+   * @throws {SearchTimeoutError} when it does not in time.
    */
   private async _waitQueryable(native: couchbase.Scope, index: string): Promise<void> {
     await this._retry(index, 'ensure-index', () =>
@@ -648,7 +656,7 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
 
   /**
    * Runs a call until it succeeds or the wait is over; an error `isRetried` refuses fails at once.
-   * @throws {SearchUnavailableError} when it still fails then, the last error as its cause.
+   * @throws {SearchTimeoutError} when it still fails then, the last error as its cause.
    */
   private async _retry(
     index: string,
@@ -666,7 +674,7 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
           throw e;
         }
         if (Date.now() >= until) {
-          throw SearchUnavailableError.from(e, {
+          throw SearchTimeoutError.from(e, {
             engine: this.name,
             op,
             index,
@@ -782,22 +790,17 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
         return [false, range().min(first, true).max(second, true)];
       case 'starts':
         return [false, couchbase.SearchQuery.prefix(String(values[0])).field(name)];
-      // A wildcard of `*` and `?`; the other characters of a regular expression are escaped.
+      // A regular expression of the whole term, the value quoted: a wildcard query could not take
+      // a literal `*` or `?`.
       case 'contains':
         return [
           false,
-          couchbase.SearchQuery.wildcard(`*${this._literal(String(values[0]))}*`).field(name),
+          couchbase.SearchQuery.regexp(`.*${this._literal(String(values[0]))}.*`).field(name),
         ];
+      // A wildcard of `*` and `?` as it is: the search service escapes the other characters of a
+      // regular expression itself, so escaping them here too would match a backslash.
       case 'matches':
-        return [
-          false,
-          couchbase.SearchQuery.wildcard(
-            String(values[0])
-              .split(/([*?])/)
-              .map((part) => (part === '*' || part === '?' ? part : this._literal(part)))
-              .join(''),
-          ).field(name),
-        ];
+        return [false, couchbase.SearchQuery.wildcard(String(values[0])).field(name)];
       // Not in filterOps: the full-text search has no query of a missing field.
       case 'null':
       case 'not-null':
@@ -805,9 +808,9 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
     }
   }
 
-  /** A text with the characters of a regular expression escaped. */
+  /** A text with the characters of a regular expression (Go's syntax) escaped, as `QuoteMeta` does. */
   private _literal(text: string): string {
-    return text.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+    return text.replace(/[\\.+*?()|[\]{}^$]/g, '\\$&');
   }
 
   /** Every operator but `null` and `not-null`: the full-text search has no query of a missing field. */

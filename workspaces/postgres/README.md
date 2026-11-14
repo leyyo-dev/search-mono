@@ -130,8 +130,9 @@ keeps each field as `name`, `name:config` and `@class` when not `D`.
 ## Totals and errors
 
 The total is `count(*) over ()` of the page; a page after the last match counts with a second
-statement. Errors are mapped through `@leyyo/sql-postgres`: an unreachable server or a deadlock is
-`SearchUnavailableError`, refused credentials `SearchAuthenticationError`, a missing table or a bad
+statement. Errors are mapped through `@leyyo/sql-postgres`: an unreachable server is
+`SearchUnavailableError`, a deadlock, a statement timeout (57014) or a lock wait (55P03)
+`SearchTimeoutError`, refused credentials `SearchAuthenticationError`, a missing table or a bad
 statement `SearchQueryError`, and the SQLSTATE classes `53` (insufficient resources) and `54`
 (program limits, e.g. a text too long for a `tsvector`) `SearchQuotaError`.
 

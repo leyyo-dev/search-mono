@@ -4,12 +4,13 @@ import { documents } from '@leyyo/document';
 import { DocumentMongodb, type DocumentMongodbOptions } from '@leyyo/document-mongodb';
 import {
   SearchAuthenticationError,
+  searches,
   SearchQueryError,
   SearchQuotaError,
+  SearchTimeoutError,
   SearchUnavailableError,
-  searches,
 } from '@leyyo/search';
-import { searchSuite } from '@leyyo/search/testing';
+import { searchKeys, searchSuite } from '@leyyo/search/testing';
 import { SEARCH_MONGO_CONFIG, SearchMongo } from '@leyyo/search-mongo';
 
 // Runs against a MongoDB with Atlas Search (Atlas, `mongodb/mongodb-atlas-local`) when
@@ -97,8 +98,10 @@ describe('[3.1] MongoDB Atlas Search', { timeout: 60_000 }, () => {
   it('[3.1.3] maps the errors of the driver', () => {
     const engine = SearchMongo.create().configure(NOWHERE).attach();
     expect(engine.mapError(mongoError('MongoNetworkTimeoutError'))).toBeInstanceOf(
-      SearchUnavailableError,
+      SearchTimeoutError,
     );
+    expect(engine.mapError(mongoError('MongoNetworkError'))).toBeInstanceOf(SearchUnavailableError);
+    expect(engine.mapError(mongoError('MongoServerError', 50))).toBeInstanceOf(SearchTimeoutError);
     expect(engine.mapError(mongoError('MongoServerError', 18))).toBeInstanceOf(
       SearchAuthenticationError,
     );
@@ -239,11 +242,7 @@ describe('[3.1] MongoDB Atlas Search', { timeout: 60_000 }, () => {
 describe('[3.2] config', () => {
   beforeAll(() => {
     // The keys of the machine never reach these tests.
-    for (const field of KEYS) {
-      for (const prefix of ['SEARCH_MONGO', 'DOCUMENT_MONGODB', 'SEARCH_MONGO_REPORTS']) {
-        vi.stubEnv(`${prefix}_${field}`, undefined);
-      }
-    }
+    searchKeys.hide(['SEARCH_MONGO', 'DOCUMENT_MONGODB', 'SEARCH_MONGO_REPORTS'], KEYS);
   });
 
   afterEach(() => {
@@ -256,22 +255,8 @@ describe('[3.2] config', () => {
     vi.unstubAllEnvs();
   });
 
-  /** Runs a test with keys stubbed, cleared again after it. */
-  const withKeys = (values: Readonly<Record<string, string>>, run: () => void): void => {
-    for (const [key, value] of Object.entries(values)) {
-      vi.stubEnv(key, value);
-    }
-    try {
-      run();
-    } finally {
-      for (const key of Object.keys(values)) {
-        vi.stubEnv(key, undefined);
-      }
-    }
-  };
-
   it('[3.2.1] the main name reads SEARCH_MONGO_*', () => {
-    withKeys(
+    searchKeys.runWith(
       {
         SEARCH_MONGO_URL: 'mongodb://search:27017',
         SEARCH_MONGO_DATABASE: 'docs',
@@ -296,7 +281,7 @@ describe('[3.2] config', () => {
   });
 
   it('[3.2.2] falls back to DOCUMENT_MONGODB_*, except the secret URL and password', () => {
-    withKeys(
+    searchKeys.runWith(
       {
         DOCUMENT_MONGODB_URL: 'mongodb://not-read',
         DOCUMENT_MONGODB_DATABASE: 'app',
@@ -319,7 +304,7 @@ describe('[3.2] config', () => {
   });
 
   it('[3.2.3] another name reads SEARCH_MONGO_<NAME>_*, without the fallback', () => {
-    withKeys(
+    searchKeys.runWith(
       {
         SEARCH_MONGO_REPORTS_URL: 'mongodb://reports:27017',
         SEARCH_MONGO_REPORTS_DATABASE: 'reports',

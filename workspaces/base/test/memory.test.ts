@@ -137,3 +137,43 @@ describe('[6.11] nested fields', () => {
     expect(codeOf(request)).toBe('leyyo.search.invalid-request');
   });
 });
+
+describe('[6.12] wildcard patterns', () => {
+  afterEach(() => {
+    searches.$testReset();
+  });
+
+  it('[6.12.1] a pattern with many stars runs in linear time on a text that nearly matches', async () => {
+    const engine = SearchMemory.create('like').configure({}).attach();
+    await engine.connect();
+    await engine.ensureIndex('codes', { fields: { code: 'keyword' } });
+    await engine.upsert('codes', [
+      { id: 'a', code: 'a'.repeat(5000) },
+      { id: 'b', code: `${'a'.repeat(5000)}b` },
+    ]);
+    const started = performance.now();
+    const found = await engine.search('codes', {
+      where: [{ name: 'code', op: 'matches', values: ['*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*b'] }],
+    });
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(found.items.map((d) => d.id)).toEqual(['b']);
+    await engine.close();
+  });
+
+  it('[6.12.2] * and ? are the only wildcards; ? is one character, also a newline or an emoji', () => {
+    const like = (code: string, pattern: string): boolean =>
+      searchMatcher.matches({ id: 'x', code }, [
+        { name: 'code', op: 'matches', values: [pattern], type: 'keyword', isArray: false },
+      ]);
+    expect(like('a.c', 'a.c')).toBe(true);
+    expect(like('abc', 'a.c')).toBe(false);
+    expect(like('a(b)c', 'a(b)c')).toBe(true);
+    expect(like('a\\b', 'a\\b')).toBe(true);
+    expect(like('a\nb', 'a?b')).toBe(true);
+    expect(like('a\u{1F600}b', 'a?b')).toBe(true);
+    expect(like('ab', 'a*?*b')).toBe(false);
+    expect(like('axb', 'a*?*b')).toBe(true);
+    expect(like('', '*')).toBe(true);
+    expect(like('a*b?c', '*a*')).toBe(true);
+  });
+});

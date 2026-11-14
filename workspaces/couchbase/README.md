@@ -99,7 +99,10 @@ index is built again after a change of its fields, the wait tries again until it
   `match` in one of the `text` fields (analyzed like the field), the last also a `prefix`.
   `leyyo_words` cuts words the same way, so without a language matching is exact.
 - Conditions: `term`, `numericRange` and `booleanField` queries in the conjunction; negations go to
-  `must_not` of a boolean query, so a document without the field matches them.
+  `must_not` of a boolean query, so a document without the field matches them. `contains` is a
+  `regexp` query of the whole term with the value quoted (Go's `QuoteMeta`), so `*` and `?` in it
+  are literal; `matches` is a `wildcard` query as given, whose other characters the service
+  escapes itself.
 - Sort: field sorts (`string` for keywords and `id`, `number` for numbers and dates), documents
   without the field last; without a sort the service's score. `skip` and `limit` cut the page,
   `total_rows` is the total, and the documents come from KV in the order of the hits.

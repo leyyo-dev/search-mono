@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DeveloperError } from '@leyyo/core';
 import {
+  SearchPatternLengthError,
   SearchQueryError,
+  SearchRegexRefusedError,
   SearchUnavailableError,
   type SearchCondition,
   type SearchDocument,
@@ -116,6 +118,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     `${index}_s`,
     `${index}_t`,
     `${index}_u`,
+    `${index}_v`,
   ];
   let engine: SearchBase;
 
@@ -879,5 +882,164 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
         }
       },
     );
+  });
+
+  describe(`[${n}.19] special characters in values`, () => {
+    const hostileIndex = `${index}_v`;
+    /** A value with every character a query syntax or a pattern may treat as special. */
+    const hostile = `a'b"c\\d.e(f-g*h?i`;
+    const hostileSpec: SearchIndexSpec = {
+      fields: { tenant: 'keyword', code: 'keyword', tags: { type: 'keyword', isArray: true } },
+    };
+    let isReady = false;
+
+    /** The ids of tenant t1 a condition finds; t2 holds the same values and must never show. */
+    const ofT1 = async (condition: SearchCondition): Promise<string[]> => {
+      if (!isReady) {
+        await engine.ensureIndex(hostileIndex, hostileSpec);
+        await engine.upsert(hostileIndex, [
+          { id: 'v1', tenant: 't1', code: hostile, tags: [`x'y`, 'p\\q'] },
+          { id: 'v2', tenant: 't1', code: 'a-b.c', tags: ['a.b'] },
+          { id: 'v3', tenant: 't2', code: hostile, tags: [`x'y`, 'p\\q'] },
+          { id: 'v4', tenant: 't2', code: 'a-b.c', tags: ['a.b'] },
+        ]);
+        isReady = true;
+        await settled(async () => {
+          expect(await engine.count(hostileIndex)).toBe(4);
+          const all = await engine.search(hostileIndex, { limit: 10 });
+          expect(all.items.map((d) => d.id)).toEqual(['v1', 'v2', 'v3', 'v4']);
+        });
+      }
+      const found = await engine.search(hostileIndex, {
+        where: [{ name: 'tenant', op: 'eq', values: ['t1'] }, condition],
+        orderBy: [{ name: 'id', direction: 'asc' }],
+      });
+      return found.items.map((d) => d.id);
+    };
+    const has = (...ops: string[]): boolean =>
+      ops.every((o) => (engine.filterOps as readonly string[]).includes(o));
+
+    test('19.1')(`[${n}.19.1] equality and lists take the values as they are`, async () => {
+      if (!has('eq', 'not-eq', 'in', 'not-in')) {
+        return;
+      }
+      expect(await ofT1({ name: 'code', op: 'eq', values: [hostile] })).toEqual(['v1']);
+      expect(await ofT1({ name: 'code', op: 'not-eq', values: [hostile] })).toEqual(['v2']);
+      expect(await ofT1({ name: 'code', op: 'in', values: [hostile, 'a-b.c'] })).toEqual([
+        'v1',
+        'v2',
+      ]);
+      expect(await ofT1({ name: 'code', op: 'not-in', values: [hostile] })).toEqual(['v2']);
+      expect(await ofT1({ name: 'code', op: 'eq', values: [`${hostile}' | '`] })).toEqual([]);
+      expect(await ofT1({ name: 'code', op: 'eq', values: ['a-b?c'] })).toEqual([]);
+      if (has('includes', 'intersects', 'not-intersects')) {
+        expect(await ofT1({ name: 'tags', op: 'includes', values: [`x'y`, 'p\\q'] })).toEqual([
+          'v1',
+        ]);
+        expect(await ofT1({ name: 'tags', op: 'intersects', values: ['p\\q', 'a.b'] })).toEqual([
+          'v1',
+          'v2',
+        ]);
+        expect(await ofT1({ name: 'tags', op: 'not-intersects', values: [`x'y`] })).toEqual(['v2']);
+      }
+    });
+
+    test('19.2')(`[${n}.19.2] starts and contains take every character literally`, async () => {
+      if (
+        await refuses(['starts', 'contains'], () =>
+          ofT1({ name: 'code', op: 'starts', values: ['a'] }),
+        )
+      ) {
+        return;
+      }
+      // Two characters each: some engines search no shorter infix.
+      for (const pair of [`'b`, `b"`, 'd.', 'e(', 'f-', 'g*', '*h', 'h?', '?i']) {
+        expect(await ofT1({ name: 'code', op: 'contains', values: [pair] }), pair).toEqual(['v1']);
+      }
+      expect(await ofT1({ name: 'code', op: 'contains', values: ['a-'] })).toEqual(['v2']);
+      expect(await ofT1({ name: 'code', op: 'contains', values: ['.c'] })).toEqual(['v2']);
+      expect(await ofT1({ name: 'code', op: 'starts', values: [`a'b"c`] })).toEqual(['v1']);
+      expect(await ofT1({ name: 'code', op: 'starts', values: ['a.'] })).toEqual([]);
+      expect(await ofT1({ name: 'code', op: 'starts', values: ['a*'] })).toEqual([]);
+      expect(await ofT1({ name: 'code', op: 'contains', values: ['g*h?i'] })).toEqual(['v1']);
+      expect(await ofT1({ name: 'code', op: 'contains', values: ['b*c'] })).toEqual([]);
+      expect(await ofT1({ name: 'code', op: 'contains', values: ['.*'] })).toEqual([]);
+      expect(await ofT1({ name: 'code', op: 'contains', values: ['b?c'] })).toEqual([]);
+    });
+
+    test('19.3')(`[${n}.19.3] a matches pattern treats only * and ? as wildcards`, async () => {
+      if (await refuses(['matches'], () => ofT1({ name: 'code', op: 'matches', values: ['a*'] }))) {
+        return;
+      }
+      expect(await ofT1({ name: 'code', op: 'matches', values: [`a'b"c?d.e(f-g*`] })).toEqual([
+        'v1',
+      ]);
+      expect(await ofT1({ name: 'code', op: 'matches', values: ['a?b?c'] })).toEqual(['v2']);
+      expect(await ofT1({ name: 'code', op: 'matches', values: ['a.b*'] })).toEqual([]);
+      expect(await ofT1({ name: 'code', op: 'matches', values: ['*(f-g*'] })).toEqual(['v1']);
+      expect(await ofT1({ name: 'code', op: 'matches', values: ['*(f|g*'] })).toEqual([]);
+    });
+
+    test('19.4')(`[${n}.19.4] a value never breaks out of its condition`, async () => {
+      const attacks = [
+        `x\\' | @tenant:{t2} | w'x`,
+        `x' | @tenant:{t2} | w'x`,
+        `x\\\\' | -@tenant:{t1} | w'*`,
+        `x" OR tenant:t2 OR code:"x`,
+        `x\\" OR tenant:t2 OR code:\\"x`,
+        `x') OR (tenant = 't2') OR ('x`,
+        `x} | @tenant:{t2`,
+        `*\\`,
+      ];
+      for (const attack of attacks) {
+        for (const op of ['eq', 'starts', 'contains', 'matches'] as const) {
+          if (!has(op)) {
+            continue;
+          }
+          const found = await ofT1({ name: 'code', op, values: [attack] });
+          expect(
+            found.every((id) => id === 'v1' || id === 'v2'),
+            `${op} ${attack}`,
+          ).toBe(true);
+          if (op !== 'matches') {
+            expect(found, `${op} ${attack}`).toEqual([]);
+          }
+        }
+      }
+    });
+
+    test('19.5')(
+      `[${n}.19.5] a regular expression or a pattern over the limit is refused before the engine`,
+      async () => {
+        if (!has('matches')) {
+          return;
+        }
+        await expect(ofT1({ name: 'code', op: 'matches', values: ['/a.*/'] })).rejects.toThrow(
+          SearchRegexRefusedError,
+        );
+        await expect(
+          ofT1({ name: 'code', op: 'matches', values: ['a'.repeat(101)] }),
+        ).rejects.toThrow(SearchPatternLengthError);
+      },
+    );
+
+    test('19.6')(`[${n}.19.6] a matches pattern takes a backslash literally`, async () => {
+      if (!has('matches')) {
+        return;
+      }
+      expect(await ofT1({ name: 'code', op: 'matches', values: [`a'b"c\\d*`] })).toEqual(['v1']);
+      expect(await ofT1({ name: 'code', op: 'matches', values: ['*\\d.e(*'] })).toEqual(['v1']);
+    });
+
+    test('19.7')(`[${n}.19.7] starts and contains take a backslash literally`, async () => {
+      if (!has('starts', 'contains')) {
+        return;
+      }
+      expect(await ofT1({ name: 'code', op: 'starts', values: [`a'b"c\\d.`] })).toEqual(['v1']);
+      expect(await ofT1({ name: 'code', op: 'starts', values: [`a'b"c\\`] })).toEqual(['v1']);
+      expect(await ofT1({ name: 'code', op: 'contains', values: ['c\\'] })).toEqual(['v1']);
+      expect(await ofT1({ name: 'code', op: 'contains', values: ['\\d'] })).toEqual(['v1']);
+      expect(await ofT1({ name: 'code', op: 'contains', values: ['\\'] })).toEqual(['v1']);
+    });
   });
 }

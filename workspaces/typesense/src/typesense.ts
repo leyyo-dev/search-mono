@@ -9,26 +9,25 @@ import {
   type SearchParams,
 } from 'typesense';
 import {
-  SearchAuthenticationError,
+  SEARCH_FACET_VALUES,
   SearchBase,
-  SearchQueryError,
-  SearchQuotaError,
-  SearchSetup,
-  SearchUnavailableError,
   type SearchClause,
   type SearchDocument,
   type SearchErrorClass,
   type SearchField,
+  type SearchFilterOp,
+  SearchFilterOpItems,
+  type SearchHook,
   type SearchIndexShape,
+  type SearchLanguage,
   type SearchPage,
   type SearchQuery,
+  SearchQueryError,
   type SearchScalar,
   type SearchSettings,
-  type SearchHook,
-  type SearchLanguage,
-  SearchFilterOpItems,
-  type SearchFilterOp,
-  SEARCH_FACET_VALUES,
+  SearchSetup,
+  SearchTimeoutError,
+  SearchUnavailableError,
 } from '@leyyo/search';
 import { SearchTypesenseConfig, type SearchTypesenseOptions } from './config/typesense.config.ts';
 
@@ -319,21 +318,17 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
     }
     if (e instanceof Errors.TypesenseError) {
       const status = e.httpStatus;
-      if (status === 401 || status === 403) {
-        return SearchAuthenticationError;
-      }
-      if (status === 429) {
-        return SearchQuotaError;
-      }
-      if (status !== undefined && status >= 400 && status < 500) {
-        return SearchQueryError;
-      }
-      return status !== undefined && status >= 500 ? SearchUnavailableError : undefined;
+      return status === undefined ? undefined : this.classOfStatus(status);
     }
-    // A request that got no answer (refused, reset, timed out) is an error of axios.
-    return (e as { isAxiosError?: unknown } | null)?.isAxiosError === true
-      ? SearchUnavailableError
-      : undefined;
+    // A request that got no answer is an error of axios: timed out (ECONNABORTED, ETIMEDOUT), or
+    // refused or reset.
+    const axios = e as { isAxiosError?: unknown; code?: unknown } | null;
+    if (axios?.isAxiosError !== true) {
+      return undefined;
+    }
+    return axios.code === 'ECONNABORTED' || axios.code === 'ETIMEDOUT'
+      ? SearchTimeoutError
+      : SearchUnavailableError;
   }
 
   /** Runs a search and gives the documents without the copy of the id. */

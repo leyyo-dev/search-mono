@@ -3,10 +3,11 @@ import { config, ConfigLoadError, envSource } from '@leyyo/core';
 import {
   SearchAuthenticationError,
   SearchEngineError,
+  searches,
   SearchQueryError,
   SearchQuotaError,
+  SearchTimeoutError,
   SearchUnavailableError,
-  searches,
 } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
 import { SEARCH_POSTGRES_CONFIG, SearchPostgres } from '@leyyo/search-postgres';
@@ -90,7 +91,8 @@ describe('[3.1] PostgreSQL', { timeout: 60_000 }, () => {
     expect(engine.mapError(pgError('42P01'))).toBeInstanceOf(SearchQueryError);
     expect(engine.mapError(pgError('28P01'))).toBeInstanceOf(SearchAuthenticationError);
     expect(engine.mapError(pgError('54000'))).toBeInstanceOf(SearchQuotaError);
-    expect(engine.mapError(pgError('40P01'))).toBeInstanceOf(SearchUnavailableError);
+    expect(engine.mapError(pgError('40P01'))).toBeInstanceOf(SearchTimeoutError);
+    expect(engine.mapError(pgError('57014'))).toBeInstanceOf(SearchTimeoutError);
     expect(engine.mapError(pgError('ECONNREFUSED'))).toBeInstanceOf(SearchUnavailableError);
   });
 
@@ -161,6 +163,8 @@ describe('[3.1] PostgreSQL', { timeout: 60_000 }, () => {
         ]);
         expect(await engine.search(index, { offset: 5, limit: 5 })).toEqual({
           items: [],
+          limit: 5,
+          offset: 5,
           total: 2,
         });
         expect((await engine.search(index, { query: '!!!' })).total).toBe(2);

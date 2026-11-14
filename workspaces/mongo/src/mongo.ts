@@ -7,29 +7,30 @@ import {
   type mongodb,
 } from '@leyyo/document-mongodb';
 import {
+  SEARCH_FACET_VALUES,
   SearchAuthenticationError,
   SearchBase,
-  SearchEngineError,
-  SearchQueryError,
-  SearchQuotaError,
-  SearchSetup,
-  SearchUnavailableError,
-  searchMatcher,
   type SearchClause,
+  type SearchDocument,
+  SearchEngineError,
+  type SearchErrorClass,
+  type SearchFacets,
+  type SearchField,
   type SearchFilter,
   type SearchFilterOp,
-  type SearchDocument,
-  type SearchErrorClass,
-  type SearchField,
+  type SearchHook,
   type SearchIndexShape,
+  type SearchLanguage,
+  searchMatcher,
   type SearchPage,
   type SearchQuery,
+  SearchQueryError,
+  SearchQuotaError,
   type SearchSettings,
+  SearchSetup,
+  SearchTimeoutError,
+  SearchUnavailableError,
   type SearchValue,
-  type SearchHook,
-  type SearchLanguage,
-  SEARCH_FACET_VALUES,
-  type SearchFacets,
 } from '@leyyo/search';
 import { SearchMongoConfig, type SearchMongoOptions } from './config/mongo.config.ts';
 
@@ -55,6 +56,9 @@ const STAMP = '_w';
 
 /** How long a poll of the search index sleeps. */
 const POLL_MS = 200;
+
+/** The error code of MongoDB for an operation that outlived its `maxTimeMS`. */
+const MAX_TIME_EXPIRED = 50;
 
 /** Error codes of MongoDB for refused credentials or rights. */
 const AUTH_CODES = new Set([13, 18]);
@@ -461,6 +465,9 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
     if (!(e instanceof Error)) {
       return undefined;
     }
+    if (e.name === 'MongoNetworkTimeoutError' || e.name === 'MongoOperationTimeoutError') {
+      return SearchTimeoutError;
+    }
     if (
       e.name.startsWith('MongoNetwork') ||
       e.name === 'MongoServerSelectionError' ||
@@ -471,6 +478,9 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
       return SearchUnavailableError;
     }
     const code = (e as { code?: unknown }).code;
+    if (code === MAX_TIME_EXPIRED) {
+      return SearchTimeoutError;
+    }
     if (typeof code === 'number' && AUTH_CODES.has(code)) {
       return SearchAuthenticationError;
     }
@@ -589,7 +599,7 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
 
   /**
    * Waits until the search index of a collection is built and answers queries.
-   * @throws {SearchUnavailableError} when it is not in time.
+   * @throws {SearchTimeoutError} when it is not in time.
    */
   private async _waitReady(target: mongodb.Collection, index: string): Promise<void> {
     const until = Date.now() + this._indexWaitMs();
@@ -600,7 +610,7 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
       }
       await this._sleep();
     }
-    throw new SearchUnavailableError({
+    throw new SearchTimeoutError({
       engine: this.name,
       op: 'ensure-index',
       index,
@@ -611,7 +621,7 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
   /**
    * Waits until the search index shows a write: the number of documents an operator finds there
    * meets a check.
-   * @throws {SearchUnavailableError} when it does not in time; the write itself is done.
+   * @throws {SearchTimeoutError} when it does not in time; the write itself is done.
    */
   private async _waitSearchable(
     target: mongodb.Collection<StoredDocument>,
@@ -631,7 +641,7 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
         return;
       }
       if (Date.now() >= until) {
-        throw new SearchUnavailableError({
+        throw new SearchTimeoutError({
           engine: this.name,
           op,
           index,

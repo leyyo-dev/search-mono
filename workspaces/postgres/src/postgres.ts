@@ -1,26 +1,27 @@
 import { DeveloperError, type HookSet } from '@leyyo/core';
 import {
+  SEARCH_FACET_VALUES,
   SearchAuthenticationError,
   SearchBase,
-  SearchEngineError,
-  SearchQueryError,
-  SearchQuotaError,
-  SearchSetup,
-  SearchUnavailableError,
-  searchMatcher,
   type SearchClause,
   type SearchDocument,
+  SearchEngineError,
   type SearchErrorClass,
+  type SearchFacets,
+  type SearchHook,
   type SearchIndexShape,
+  type SearchLanguage,
+  searchMatcher,
   type SearchOrder,
   type SearchPage,
   type SearchQuery,
+  SearchQueryError,
+  SearchQuotaError,
   type SearchSettings,
+  SearchSetup,
+  SearchTimeoutError,
+  SearchUnavailableError,
   type SearchValue,
-  type SearchHook,
-  type SearchLanguage,
-  SEARCH_FACET_VALUES,
-  type SearchFacets,
 } from '@leyyo/search';
 import {
   SqlAuthenticationError,
@@ -57,7 +58,7 @@ export class SearchPostgresSetup extends SearchSetup<
 const SQL_CLASSES: readonly (readonly [unknown, SearchErrorClass])[] = [
   [SqlUnavailableError, SearchUnavailableError],
   [SqlAuthenticationError, SearchAuthenticationError],
-  [SqlDeadlockError, SearchUnavailableError],
+  [SqlDeadlockError, SearchTimeoutError],
   [SqlQueryError, SearchQueryError],
   [SqlConstraintError, SearchQueryError],
 ];
@@ -67,6 +68,12 @@ const SQL_CLASSES: readonly (readonly [unknown, SearchErrorClass])[] = [
  * connections) and program limits (`54`: e.g. a text too long for a `tsvector`).
  */
 const QUOTA_CLASSES = new Set(['53', '54']);
+
+/**
+ * SQLSTATEs of a statement that ran out of time: canceled by `statement_timeout` (57014), a lock
+ * not available in time (55P03).
+ */
+const TIMEOUT_STATES = new Set(['57014', '55P03']);
 
 /** SQLSTATE of a relation that already exists. */
 const DUPLICATE_TABLE = '42P07';
@@ -410,6 +417,9 @@ export class SearchPostgres extends SearchBase<PgPool, SearchPostgresOptions> {
     const code = this._codeOf(e);
     if (code !== undefined && QUOTA_CLASSES.has(code.slice(0, 2)) && /^[0-9A-Z]{5}$/.test(code)) {
       return SearchQuotaError;
+    }
+    if (code !== undefined && TIMEOUT_STATES.has(code)) {
+      return SearchTimeoutError;
     }
     const mapped = this._database?.mapError(e);
     return SQL_CLASSES.find(([sql]) => mapped instanceof (sql as typeof SqlQueryError))?.[1];

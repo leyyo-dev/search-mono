@@ -100,7 +100,11 @@ fails with `SearchQueryError` instead of touching keys.
   prefix expands to at most 200 words (`MAXEXPANSIONS`). Redis tokenizes the documents itself: `_`
   belongs to a word there.
 - Conditions: `@lang:{en|tr}`, `@year:[(2020 +inf]`, negations as `-@...`, so a document without
-  the field matches them; `includes` is one clause per value.
+  the field matches them; `includes` is one clause per value. A TAG value escapes every
+  punctuation character of the query syntax, `*`, `?` and white space; a `matches` pattern
+  (`w'...'`) escapes its quote and backslashes, so no value adds clauses of its own. RediSearch
+  finds no literal backslash in a wildcard pattern after a fixed prefix, nor a prefix or infix
+  ending in one.
 - Without a sort, `FT.SEARCH` orders by score with `LIMIT offset limit` and gives the total.
 - With a sort, `FT.AGGREGATE ... SORTBY` sorts by all its keys (`FT.SEARCH` takes one); it gives the
   ids of the page, the documents come from `JSON.MGET` and the total from an `FT.SEARCH ... LIMIT

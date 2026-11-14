@@ -1,9 +1,15 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { config, envSource } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
-import { CacheRedis } from '@leyyo/cache-redis';
-import { SearchQueryError, SearchUnavailableError, searches } from '@leyyo/search';
-import { searchSuite } from '@leyyo/search/testing';
+import { CacheRedis, SocketClosedUnexpectedlyError } from '@leyyo/cache-redis';
+import {
+  SearchAuthenticationError,
+  SearchQueryError,
+  SearchTimeoutError,
+  SearchUnavailableError,
+  searches,
+} from '@leyyo/search';
+import { searchKeys, searchSuite } from '@leyyo/search/testing';
 import { SEARCH_REDIS_CONFIG, SearchRedis } from '@leyyo/search-redis';
 
 // Runs when SEARCH_REDIS_URL names a Redis 8 (or Redis Stack); skipped otherwise. The URL is a
@@ -23,7 +29,15 @@ const attach = (name: string, keyPrefix = `st${String(process.pid)}:`): SearchRe
 const KEYS = ['URL', 'PREFIX', 'KEY_PREFIX', 'TIMEOUT_MS'];
 
 describe.skipIf(url === undefined)('[2] the shared suite on Redis', () => {
-  searchSuite(2, { attach: (name) => attach(name) });
+  searchSuite(2, {
+    attach: (name) => attach(name),
+    gaps: {
+      '19.6':
+        "RediSearch wildcard patterns (w'...') match no literal backslash after a fixed prefix; the value is escaped, so it stays inside its condition",
+      '19.7':
+        'RediSearch finds no prefix or infix ending in an escaped backslash ({*c\\\\*}); the value is escaped, so it stays inside its condition',
+    },
+  });
 });
 
 describe('[3.1] Redis', { timeout: 60_000 }, () => {
@@ -220,11 +234,7 @@ describe('[3.1] Redis', { timeout: 60_000 }, () => {
 describe('[3.2] config', () => {
   beforeAll(() => {
     // The keys of the machine never reach these tests.
-    for (const field of KEYS) {
-      for (const prefix of ['SEARCH_REDIS', 'CACHE_REDIS', 'SEARCH_REDIS_REPORTS']) {
-        vi.stubEnv(`${prefix}_${field}`, undefined);
-      }
-    }
+    searchKeys.hide(['SEARCH_REDIS', 'CACHE_REDIS', 'SEARCH_REDIS_REPORTS'], KEYS);
   });
 
   afterEach(() => {
@@ -237,22 +247,8 @@ describe('[3.2] config', () => {
     vi.unstubAllEnvs();
   });
 
-  /** Runs a test with keys stubbed, cleared again after it. */
-  const withKeys = (values: Readonly<Record<string, string>>, run: () => void): void => {
-    for (const [key, value] of Object.entries(values)) {
-      vi.stubEnv(key, value);
-    }
-    try {
-      run();
-    } finally {
-      for (const key of Object.keys(values)) {
-        vi.stubEnv(key, undefined);
-      }
-    }
-  };
-
   it('[3.2.1] the main name reads SEARCH_REDIS_*', () => {
-    withKeys(
+    searchKeys.runWith(
       {
         SEARCH_REDIS_URL: 'redis://search:6379',
         SEARCH_REDIS_PREFIX: 'svc',
@@ -273,7 +269,7 @@ describe('[3.2] config', () => {
   });
 
   it('[3.2.2] falls back to CACHE_REDIS_*, except the secret URL', () => {
-    withKeys(
+    searchKeys.runWith(
       {
         CACHE_REDIS_URL: 'redis://not-read:6379',
         CACHE_REDIS_PREFIX: 'svc',
@@ -291,7 +287,7 @@ describe('[3.2] config', () => {
   });
 
   it('[3.2.3] another name reads SEARCH_REDIS_<NAME>_*, without the fallback', () => {
-    withKeys(
+    searchKeys.runWith(
       {
         SEARCH_REDIS_REPORTS_URL: 'redis://reports:6379',
         SEARCH_REDIS_REPORTS_KEY_PREFIX: 'reports:',
@@ -304,6 +300,26 @@ describe('[3.2] config', () => {
         expect(options).toMatchObject({ url: 'redis://reports:6379', keyPrefix: 'reports:' });
         expect(options.prefix).toBeUndefined();
       },
+    );
+  });
+});
+
+describe('[3.3] errors of node-redis', () => {
+  /** An error of node-redis's class `kind`: its name stays `Error`, only its class tells it. */
+  const ofClass = (kind: string): Error =>
+    Object.defineProperty(new Error(kind), 'constructor', { value: { name: kind } });
+
+  it('[3.3.1] a command timeout is SearchTimeoutError, a broken socket SearchUnavailableError, refused credentials SearchAuthenticationError', () => {
+    const engine = SearchRedis.create('errors').configure({ url: 'redis://127.0.0.1:1' }).attach();
+    expect(engine.mapError(ofClass('TimeoutError'))).toBeInstanceOf(SearchTimeoutError);
+    expect(engine.mapError(new SocketClosedUnexpectedlyError())).toBeInstanceOf(
+      SearchUnavailableError,
+    );
+    expect(engine.mapError(ofClass('ConnectionTimeoutError'))).toBeInstanceOf(
+      SearchUnavailableError,
+    );
+    expect(engine.mapError(new Error('WRONGPASS invalid username-password pair'))).toBeInstanceOf(
+      SearchAuthenticationError,
     );
   });
 });

@@ -7,26 +7,27 @@ import {
   type RedisClient,
 } from '@leyyo/cache-redis';
 import {
+  SEARCH_FACET_VALUES,
   SearchAuthenticationError,
   SearchBase,
-  SearchQueryError,
-  SearchQuotaError,
-  SearchSetup,
-  SearchUnavailableError,
-  searchMatcher,
   type SearchClause,
   type SearchDocument,
   type SearchErrorClass,
+  type SearchFacets,
   type SearchField,
+  type SearchHook,
   type SearchIndexShape,
+  type SearchLanguage,
+  searchMatcher,
   type SearchPage,
   type SearchQuery,
+  SearchQueryError,
+  SearchQuotaError,
   type SearchScalar,
   type SearchSettings,
-  type SearchHook,
-  type SearchLanguage,
-  SEARCH_FACET_VALUES,
-  type SearchFacets,
+  SearchSetup,
+  SearchTimeoutError,
+  SearchUnavailableError,
 } from '@leyyo/search';
 import { SearchRedisConfig, type SearchRedisOptions } from './config/redis.config.ts';
 
@@ -58,8 +59,17 @@ interface InfoReply {
   readonly attributes?: readonly Readonly<Record<string, unknown>>[];
 }
 
-/** The characters a TAG value escapes in a query. */
-const TAG_SPECIALS = /[,.<>{}[\]"':;!@#$%^&*()\-+=~|/\\ ]/g;
+/**
+ * The characters a TAG value escapes in a query: the punctuation of the query syntax, `*` and `?`
+ * of the prefix, suffix and infix forms, and white space.
+ */
+const TAG_SPECIALS = /[,.<>{}[\]"':;!@#$%^&*?()\-+=~|/\\\s]/g;
+
+/**
+ * The characters a wildcard pattern (`w'...'`) escapes: its quote and the backslash, so a value
+ * never closes the pattern and adds clauses of its own.
+ */
+const WILDCARD_SPECIALS = /['\\]/g;
 
 /** Keeps a keyword whole: the unit separator never shows in a value. */
 const SEPARATOR = '\u001f';
@@ -491,11 +501,19 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
     if (kind === 'SimpleError' || kind === 'BlobError' || kind === 'ErrorReply') {
       return SearchQueryError;
     }
+    // node-redis's own errors keep the name `Error`; their class tells them apart. A command that
+    // ran out of time; a socket or a connection that timed out is a broken connection.
+    if (kind === 'TimeoutError' || kind === 'CommandTimeoutDuringMaintenanceError') {
+      return SearchTimeoutError;
+    }
     const code = (e as { code?: unknown }).code;
-    return e.name.includes('Socket') ||
-      e.name.includes('Timeout') ||
-      e.name === 'ClientClosedError' ||
-      e.name === 'ClientOfflineError' ||
+    return [e.name, kind].some(
+      (n) =>
+        n.includes('Socket') ||
+        n.includes('Timeout') ||
+        n === 'ClientClosedError' ||
+        n === 'ClientOfflineError',
+    ) ||
       (typeof code === 'string' && code.startsWith('E'))
       ? SearchUnavailableError
       : undefined;
@@ -695,9 +713,9 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
         return `${field}:{${this._tagOf(first)}*}`;
       case 'contains':
         return `${field}:{*${this._tagOf(first)}*}`;
-      // A wildcard pattern of `*` and `?`; only its quote is escaped.
+      // A wildcard pattern of `*` and `?`; its quote and backslashes are escaped.
       case 'matches':
-        return `${field}:{w'${String(first).replaceAll("'", "\\'")}'}`;
+        return `${field}:{w'${String(first).replace(WILDCARD_SPECIALS, (c) => `\\${c}`)}'}`;
       case 'null':
         return `ismissing(${field})`;
       case 'not-null':

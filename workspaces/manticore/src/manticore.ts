@@ -1,7 +1,6 @@
 import type { HookSet } from '@leyyo/core';
 import { createHash } from 'node:crypto';
 import {
-  SearchAuthenticationError,
   SearchBase,
   SearchQueryError,
   SearchQuotaError,
@@ -498,18 +497,15 @@ export class SearchManticore extends SearchBase<ManticoreClient, SearchManticore
     const body = (e as { body?: unknown }).body;
     const reason =
       typeof body === 'object' && body !== null && 'error' in body ? String(body.error) : '';
-    if (status === 401 || status === 403) {
-      return SearchAuthenticationError;
-    }
     if (status === 429 || QUOTA.test(reason)) {
       return SearchQuotaError;
     }
     // Manticore answers a statement it cannot run (an unknown table, a wrong column) with 500 and
     // the reason.
-    if ((status >= 400 && status < 500) || (status === 500 && reason !== '')) {
+    if (status === 500 && reason !== '') {
       return SearchQueryError;
     }
-    return status >= 500 ? SearchUnavailableError : undefined;
+    return this.classOfStatus(status);
   }
 
   /**

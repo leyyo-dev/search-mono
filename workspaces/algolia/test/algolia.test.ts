@@ -215,6 +215,8 @@ describe('[3.1] Algolia', () => {
     });
     expect(result).toEqual({
       items: [{ id: 'a', title: 'Harbor', publishedAt: '2020-03-01T10:00:00.000Z' }],
+      limit: 10,
+      offset: 20,
       total: 41,
     });
     const query = received.find((r) => r.path === '/1/indexes/docs/query');
@@ -254,6 +256,8 @@ describe('[3.1] Algolia', () => {
         { id: 'c', year: 2021 },
         { id: 'a', year: 2020 },
       ],
+      limit: 2,
+      offset: 1,
       total: 3,
     });
     expect(received.find((r) => r.path.endsWith('/query'))?.body).toMatchObject({

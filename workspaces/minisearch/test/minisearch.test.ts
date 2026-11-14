@@ -102,7 +102,12 @@ describe('[3.1] MiniSearch', () => {
     await engine.connect();
     await engine.ensureIndex('codes', { fields: { code: 'keyword' } });
     await engine.upsert('codes', [{ id: 'a', code: 'harbor' }]);
-    expect(await engine.search('codes', { query: 'harbor' })).toEqual({ items: [], total: 0 });
+    expect(await engine.search('codes', { query: 'harbor' })).toEqual({
+      items: [],
+      limit: 20,
+      offset: 0,
+      total: 0,
+    });
     expect((await engine.search('codes')).total).toBe(1);
     await engine.close();
   });

@@ -315,6 +315,8 @@ describe('[3.1] Azure AI Search', () => {
           note: 'x',
         },
       ],
+      limit: 10,
+      offset: 20,
       total: 41,
     });
     const search = received.find((r) => r.path.endsWith('/docs/search.post.search'));
@@ -343,14 +345,19 @@ describe('[3.1] Azure AI Search', () => {
     const engine = attach('all', options);
     await engine.connect();
     engine.define('docs', SPEC);
-    expect(await engine.search('docs')).toEqual({ items: [], total: 0 });
+    expect(await engine.search('docs')).toEqual({ items: [], limit: 20, offset: 0, total: 0 });
     expect(received.at(-1)?.body).toMatchObject({ search: '*', orderby: 'id asc' });
     expect(received.at(-1)?.body).not.toHaveProperty('searchFields');
     await engine.search('docs', { query: 'harbor' });
     expect(received.at(-1)?.body).not.toHaveProperty('orderby');
     engine.define('codes', { fields: { code: 'keyword' } });
     const before = received.length;
-    expect(await engine.search('codes', { query: 'harbor' })).toEqual({ items: [], total: 0 });
+    expect(await engine.search('codes', { query: 'harbor' })).toEqual({
+      items: [],
+      limit: 20,
+      offset: 0,
+      total: 0,
+    });
     expect(received).toHaveLength(before);
     await engine.close();
   });

@@ -108,7 +108,8 @@ language of it is ignored (make a new collection to change it).
 
 ## Errors
 
-A timeout or no answer is `SearchUnavailableError`; 401 and 403 `SearchAuthenticationError`; 429
+A timeout is `SearchTimeoutError`, no answer `SearchUnavailableError`; 401 and 403
+`SearchAuthenticationError`; 408 and 504 `SearchTimeoutError`; 429
 `SearchQuotaError`; other 4xx (an unknown collection, an unknown field) `SearchQueryError`; 5xx
 `SearchUnavailableError`; a failure reported by the Collections API `SearchEngineError`.
 

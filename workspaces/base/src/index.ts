@@ -4,6 +4,7 @@ import './literals.ts';
 export {
   SEARCH_DEFAULT_NAME,
   SEARCH_FACET_VALUES,
+  SEARCH_PATTERN_MAX_LENGTH,
   SearchBase,
   type SearchBaseLeyyo,
   type SearchOptions,
@@ -38,8 +39,11 @@ export {
 export {
   SearchAuthenticationError,
   SearchEngineError,
+  SearchPatternLengthError,
   SearchQueryError,
   SearchQuotaError,
+  SearchRegexRefusedError,
+  SearchTimeoutError,
   SearchUnavailableError,
   type SearchErrorClass,
 } from './errors.ts';

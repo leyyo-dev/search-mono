@@ -6,10 +6,8 @@ import {
   type SearchParamsObject,
 } from 'algoliasearch';
 import {
-  SearchAuthenticationError,
   SearchBase,
   SearchQueryError,
-  SearchQuotaError,
   SearchSetup,
   SearchUnavailableError,
   searchMatcher,
@@ -253,16 +251,7 @@ export class SearchAlgolia extends SearchBase<Algoliasearch, SearchAlgoliaOption
     if (typeof status !== 'number') {
       return undefined;
     }
-    if (status === 401 || status === 403) {
-      return SearchAuthenticationError;
-    }
-    if (status === 429) {
-      return SearchQuotaError;
-    }
-    if (status >= 400 && status < 500) {
-      return SearchQueryError;
-    }
-    return status >= 500 ? SearchUnavailableError : undefined;
+    return this.classOfStatus(status);
   }
 
   /**

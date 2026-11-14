@@ -6,8 +6,11 @@ import {
   SearchFieldTypeItems,
   SearchFilterOpItems,
   SearchLanguageItems,
+  SearchPatternLengthError,
   SearchQueryError,
   SearchQuotaError,
+  SearchRegexRefusedError,
+  SearchTimeoutError,
   SearchUnavailableError,
 } from '@leyyo/search';
 import en from '../src/assets/i18n/en.json' with { type: 'json' };
@@ -25,8 +28,11 @@ describe('[2.1] en texts', () => {
     const classes = [
       SearchAuthenticationError,
       SearchEngineError,
+      SearchPatternLengthError,
       SearchQueryError,
       SearchQuotaError,
+      SearchRegexRefusedError,
+      SearchTimeoutError,
       SearchUnavailableError,
     ];
     expect(keysOf('leyyo.search.error')).toEqual(classes.map((c) => c.name).sort());

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { config } from '@leyyo/core';
 import { MetricsService } from '@leyyo/app-infra';
 import { SearchMemory, searches, searchMetrics } from '@leyyo/search';
-import { FakeEngine, FakeLibraryError } from './fake.ts';
+import { FakeEngine, fakeLibraryError } from './fake.ts';
 
 afterEach(() => {
   searchMetrics.$testReset();
@@ -25,7 +25,7 @@ describe('[7.1] metrics', () => {
     const fake = FakeEngine.create('broken').configure({}).attach();
     await fake.connect();
     fake.define('items', { fields: {} });
-    fake.native.next = new FakeLibraryError('quota', 'too many');
+    fake.native.next = fakeLibraryError('quota', 'too many');
     await expect(fake.count('items')).rejects.toThrow();
     const text = await service.render();
     expect(text).toContain(

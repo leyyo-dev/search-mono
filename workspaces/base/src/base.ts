@@ -12,8 +12,11 @@ import {
 import {
   SearchAuthenticationError,
   SearchEngineError,
+  SearchPatternLengthError,
   SearchQueryError,
   SearchQuotaError,
+  SearchRegexRefusedError,
+  SearchTimeoutError,
   SearchUnavailableError,
   type SearchErrorClass,
 } from './errors.ts';
@@ -152,9 +155,15 @@ export interface SearchRequest {
    * query sorts by `id`.
    */
   readonly orderBy?: readonly SearchOrder[];
-  /** How many documents at most; 1 to 250, 20 when not given. */
+  /**
+   * How many documents at most; 1 to 250, 20 when not given. A value outside is corrected to the
+   * nearest allowed one (`limit` of the result).
+   */
   readonly limit?: number;
-  /** How many documents to skip; `offset + limit` is at most 1000. */
+  /**
+   * How many documents to skip, from 0; `offset + limit` is at most 1000. A value outside is
+   * corrected to the nearest allowed one (`offset` of the result).
+   */
   readonly offset?: number;
   /**
    * The fields to count the values of over every match (`keyword` and `boolean` fields, arrays
@@ -195,6 +204,10 @@ export interface SearchWrite {
 export interface SearchResult {
   /** The documents of the page, in order. */
   readonly items: SearchDocument[];
+  /** The limit the search used: the one asked, corrected into 1 to 250. */
+  readonly limit: number;
+  /** The offset the search used: the one asked, corrected so that `offset + limit` is at most 1000. */
+  readonly offset: number;
   /**
    * The number of every document that matches. Engines may estimate it for large results
    * (Meilisearch) or stop counting at a limit.
@@ -235,6 +248,12 @@ export type SearchFacets = Readonly<Record<string, Readonly<Record<string, numbe
 
 /** How many values of a facet are counted. */
 export const SEARCH_FACET_VALUES = 100;
+
+/**
+ * The longest `matches` value, in characters; a longer one is refused with
+ * `SearchPatternLengthError`.
+ */
+export const SEARCH_PATTERN_MAX_LENGTH = 100;
 
 /**
  * Conditions joined in a group: `{ or: [a, b] }` (at least one), `{ and: [a, b] }` (every one);
@@ -312,8 +331,8 @@ export interface SearchPage {
 /** The options every search driver's options extend. */
 export interface SearchOptions {
   /**
-   * How long a call may take; it fails with `SearchUnavailableError` after that, while the engine
-   * may still finish it.
+   * How long a call may take; it fails with `SearchTimeoutError` after that (opening the connection
+   * with `SearchUnavailableError`), while the engine may still finish it.
    */
   readonly timeoutMs?: number | undefined;
 }
@@ -430,6 +449,7 @@ const ID_FIELD: SearchField = { type: 'keyword', isArray: false, weight: 1 };
 const OWN_ERRORS: readonly SearchErrorClass[] = [
   SearchUnavailableError,
   SearchAuthenticationError,
+  SearchTimeoutError,
   SearchQuotaError,
   SearchQueryError,
   SearchEngineError,
@@ -838,6 +858,8 @@ export abstract class SearchBase<
   /**
    * Searches the index: the free text in its `text` fields, the conditions, the sort and the page.
    * @throws {DeveloperError} `leyyo.search.unknown-index`, `leyyo.search.invalid-request`.
+   * @throws {SearchPatternLengthError} for a `matches` value over `SEARCH_PATTERN_MAX_LENGTH` characters.
+   * @throws {SearchRegexRefusedError} for a `matches` value written as a regular expression.
    * @throws {SearchQueryError} when the index does not exist in the engine.
    */
   async search(index: string, request: SearchRequest = {}): Promise<SearchResult> {
@@ -848,6 +870,8 @@ export abstract class SearchBase<
     const highlight = request.highlight;
     return {
       items: flat.map((d) => this._givenOf(shape, d)),
+      limit: query.limit,
+      offset: query.offset,
       ...(highlight === undefined || query.query === ''
         ? {}
         : {
@@ -951,7 +975,9 @@ export abstract class SearchBase<
   }
 
   /**
-   *
+   * The error of the package for an error of `op`: an error of the package stays as it is, an error
+   * of the library becomes the class of `errorClassOf` (`SearchEngineError` without one), any other
+   * error of the org stays as it is.
    */
   mapError(e: unknown, op = 'search'): BaseError {
     if (OWN_ERRORS.some((c) => e instanceof c)) {
@@ -1015,9 +1041,31 @@ export abstract class SearchBase<
   protected abstract errorClassOf(e: unknown): SearchErrorClass | undefined;
 
   /**
+   * The error class of an HTTP status of the engine, for the drivers that talk HTTP: 401 and 403
+   * `SearchAuthenticationError`, 408 and 504 `SearchTimeoutError`, 429 `SearchQuotaError`, any other
+   * 4xx `SearchQueryError`, any other 5xx `SearchUnavailableError`; `undefined` below 400.
+   */
+  protected classOfStatus(status: number): SearchErrorClass | undefined {
+    if (status === 401 || status === 403) {
+      return SearchAuthenticationError;
+    }
+    if (status === 408 || status === 504) {
+      return SearchTimeoutError;
+    }
+    if (status === 429) {
+      return SearchQuotaError;
+    }
+    if (status >= 400 && status < 500) {
+      return SearchQueryError;
+    }
+    return status >= 500 ? SearchUnavailableError : undefined;
+  }
+
+  /**
    * Runs a call of the driver on the open client, within the timeout: measures it
    * (`searchMetrics`) and maps its errors.
-   * @throws {SearchUnavailableError} when the connection is not open or the call timed out.
+   * @throws {SearchUnavailableError} when the connection is not open.
+   * @throws {SearchTimeoutError} when the call timed out.
    */
   private async _call<T>(op: string, call: (native: N) => Promise<T>): Promise<T> {
     // The state of an optional connection: down, its operations fail at once (not the ping, which
@@ -1044,7 +1092,11 @@ export abstract class SearchBase<
     }
   }
 
-  /** Runs a call, failing with `SearchUnavailableError` when it takes longer than the timeout. */
+  /**
+   * Runs a call, failing when it takes longer than the timeout: opening the connection with
+   * `SearchUnavailableError` (there is no connection yet), any other call with `SearchTimeoutError`,
+   * which leaves the connection up.
+   */
   private async _withTimeout<T>(op: string, call: () => Promise<T>): Promise<T> {
     const timeoutMs = this.resolved().timeoutMs;
     if (timeoutMs === undefined) {
@@ -1053,7 +1105,8 @@ export abstract class SearchBase<
     let timer: NodeJS.Timeout | undefined;
     const expired = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
-        reject(new SearchUnavailableError({ engine: this.name, op, timeoutMs }));
+        const cls = op === 'connect' ? SearchUnavailableError : SearchTimeoutError;
+        reject(new cls({ engine: this.name, op, timeoutMs }));
       }, timeoutMs);
     });
     try {
@@ -1261,11 +1314,11 @@ export abstract class SearchBase<
     }
     const stored: Record<string, SearchValue> = { id: document.id };
     for (const [name, value] of this._flatOf(document, '', 1, invalid)) {
-      const field = shape.fields[name];
+      const field = this._declaredField(shape, name);
       if (field === undefined) {
         const parts = name.split(JOIN);
         const parent = parts.findIndex(
-          (_, i) => i > 0 && shape.fields[parts.slice(0, i).join(JOIN)] !== undefined,
+          (_, i) => i > 0 && this._declaredField(shape, parts.slice(0, i).join(JOIN)) !== undefined,
         );
         if (parent > 0) {
           throw invalid(`${parts.slice(0, parent).join('.')} is a declared value, not an object`);
@@ -1336,7 +1389,7 @@ export abstract class SearchBase<
         continue;
       }
       const shown =
-        shape.fields[name]?.type === 'date' && typeof value === 'number'
+        this._declaredField(shape, name)?.type === 'date' && typeof value === 'number'
           ? new Date(value).toISOString()
           : value;
       const parts = name.split(JOIN);
@@ -1352,6 +1405,14 @@ export abstract class SearchBase<
       into[last] = shown;
     }
     return given as SearchDocument;
+  }
+
+  /**
+   * A declared field by its key; only the index's own fields, so a name such as `toString` or
+   * `constructor` is no field.
+   */
+  private _declaredField(shape: SearchIndexShape, key: string): SearchField | undefined {
+    return Object.hasOwn(shape.fields, key) ? shape.fields[key] : undefined;
   }
 
   /** The name of a field as drivers see it: `address.city` as `address__city`. */
@@ -1389,27 +1450,24 @@ export abstract class SearchBase<
         engine: this.name,
         index,
         hint: 'A search is checked against the fields of the index and the limits of the leyyo list filters before any engine sees it.',
-        fix: "Use declared fields with an operator of their type and the right number of values, sort only by keyword, number, date fields or id, limit 1 to 250 and offset + limit at most 1000: search('products', { query, where: [{ name: 'price', op: 'between', values: [10, 50] }], orderBy: [{ name: 'createdAt', direction: 'desc' }], limit: 20, offset: 0 }).",
+        fix: "Use declared fields with an operator of their type and the right number of values, sort only by keyword, number, date fields or id, integers as limit and offset (corrected into 1 to 250 and offset + limit at most 1000): search('products', { query, where: [{ name: 'price', op: 'between', values: [10, 50] }], orderBy: [{ name: 'createdAt', direction: 'desc' }], limit: 20, offset: 0 }).",
       });
     const query = request.query ?? '';
     if (typeof query !== 'string') {
       throw invalid('the query is a text');
     }
-    const limit = request.limit ?? DEFAULT_LIMIT;
-    const offset = request.offset ?? 0;
-    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
-      throw invalid(`the limit is an integer from 1 to ${String(MAX_LIMIT)}`);
+    const asked = { limit: request.limit ?? DEFAULT_LIMIT, offset: request.offset ?? 0 };
+    if (!Number.isInteger(asked.limit) || !Number.isInteger(asked.offset)) {
+      throw invalid('the limit and the offset are integers');
     }
-    if (!Number.isInteger(offset) || offset < 0 || offset + limit > MAX_WINDOW) {
-      throw invalid(
-        `the offset is an integer from 0, offset + limit at most ${String(MAX_WINDOW)}`,
-      );
-    }
+    // Out of range is corrected, never refused (pag.2.7): the result says what was used.
+    const limit = Math.min(Math.max(asked.limit, 1), MAX_LIMIT);
+    const offset = Math.min(Math.max(asked.offset, 0), MAX_WINDOW - limit);
     const where = (request.where ?? []).map((w) => this._whereItemOf(shape, w, invalid, 1));
     const orderBy: SearchOrder[] = [];
     for (const order of request.orderBy ?? []) {
       const key = this._fieldKeyOf(order.name);
-      const field = order.name === 'id' ? ID_FIELD : shape.fields[key];
+      const field = order.name === 'id' ? ID_FIELD : this._declaredField(shape, key);
       if (field === undefined || field.isArray || !SORT_TYPES.includes(field.type)) {
         throw invalid(`${order.name} is not a declared keyword, number or date field to sort by`);
       }
@@ -1446,7 +1504,7 @@ export abstract class SearchBase<
       );
     }
     for (const name of facets) {
-      const field = shape.fields[this._fieldKeyOf(name)];
+      const field = this._declaredField(shape, this._fieldKeyOf(name));
       if (field === undefined || (field.type !== 'keyword' && field.type !== 'boolean')) {
         throw invalid(`${name} is not a declared keyword or boolean field to count`);
       }
@@ -1540,7 +1598,7 @@ export abstract class SearchBase<
   ): SearchClause {
     const { name, op, values } = condition;
     const key = this._fieldKeyOf(name);
-    const field = name === 'id' ? ID_FIELD : shape.fields[key];
+    const field = name === 'id' ? ID_FIELD : this._declaredField(shape, key);
     if (field === undefined) {
       throw invalid(`${name} is not a declared field`);
     }
@@ -1567,6 +1625,9 @@ export abstract class SearchBase<
     if (!values.every((v) => this._fits(field.type, v))) {
       throw invalid(`a value for ${name} is not a ${field.type} value`);
     }
+    if (op === 'matches') {
+      this._checkPattern(name, String(values[0]));
+    }
     return {
       name: key,
       op,
@@ -1577,6 +1638,26 @@ export abstract class SearchBase<
       type: field.type,
       isArray: field.isArray,
     };
+  }
+
+  /**
+   * Checks a `matches` value: a wildcard pattern of at most `SEARCH_PATTERN_MAX_LENGTH`
+   * characters, never a regular expression (`/.../`), which no engine here takes.
+   * @throws {SearchPatternLengthError} for a longer one.
+   * @throws {SearchRegexRefusedError} for a regular expression.
+   */
+  private _checkPattern(field: string, pattern: string): void {
+    // A search pattern may hold what a user typed: kept only where logs mask it.
+    if (pattern.length > SEARCH_PATTERN_MAX_LENGTH) {
+      throw new SearchPatternLengthError({
+        field,
+        limit: SEARCH_PATTERN_MAX_LENGTH,
+        $sensitive: { pattern },
+      });
+    }
+    if (pattern.length > 1 && pattern.startsWith('/') && pattern.endsWith('/')) {
+      throw new SearchRegexRefusedError({ field, $sensitive: { pattern } });
+    }
   }
 
   /** Whether a single value fits a field type; a date is an ISO 8601 time. */
