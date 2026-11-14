@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { config, ConfigLoadError, envSource, registry, Sealed } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { SearchQueryError, SearchUnavailableError, searches } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
 import {
@@ -9,7 +10,8 @@ import {
 } from '@leyyo/search-manticore';
 
 // Runs against a server when SEARCH_MANTICORE_URL is set; skipped otherwise.
-const url = process.env['SEARCH_MANTICORE_URL'];
+const env = testTool.envOf('SEARCH_MANTICORE');
+const url = env['url'];
 
 /** An attached engine on the server of the tests. */
 const attach = (name: string): SearchManticore =>

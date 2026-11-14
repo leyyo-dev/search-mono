@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { config, envSource, registry, Sealed } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { cache } from '@leyyo/cache';
 import { CacheRedis, SocketClosedUnexpectedlyError } from '@leyyo/cache-redis';
 import {
@@ -14,7 +15,8 @@ import { SEARCH_REDIS_CONFIG, SearchRedis, SearchRedisConfig } from '@leyyo/sear
 
 // Runs when SEARCH_REDIS_URL names a Redis 8 (or Redis Stack); skipped otherwise. The URL is a
 // secret of the config, so it does not fall back to CACHE_REDIS_URL.
-const url = process.env['SEARCH_REDIS_URL'];
+const env = testTool.envOf('SEARCH_REDIS');
+const url = env['url'];
 
 /** A server nobody listens on. */
 const NOWHERE = 'redis://127.0.0.1:1';

@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { config, envSource } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { documents } from '@leyyo/document';
 import { DocumentMongodb, type DocumentMongodbOptions } from '@leyyo/document-mongodb';
 import {
@@ -16,15 +17,13 @@ import { SEARCH_MONGO_CONFIG, SearchMongo } from '@leyyo/search-mongo';
 // Runs against a MongoDB with Atlas Search (Atlas, `mongodb/mongodb-atlas-local`) when
 // SEARCH_MONGO_URL is set (mongodb://host:27017/?directConnection=true, with SEARCH_MONGO_DATABASE
 // or DOCUMENT_MONGODB_DATABASE); skipped otherwise.
-const url = process.env['SEARCH_MONGO_URL'];
+const env = testTool.envOf('SEARCH_MONGO');
+const url = env['url'];
 
 /** The server of the tests; the URL is a secret of the config, so it has no fallback. */
 const server: DocumentMongodbOptions = {
   url: url ?? 'mongodb://127.0.0.1:1',
-  database:
-    process.env['SEARCH_MONGO_DATABASE'] ??
-    process.env['DOCUMENT_MONGODB_DATABASE'] ??
-    'leyyo_test',
+  database: env['database'] ?? testTool.envOf('DOCUMENT_MONGODB')['database'] ?? 'leyyo_test',
 };
 
 /** A server nobody listens on. */

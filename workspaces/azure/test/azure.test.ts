@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { config, ConfigLoadError, DeveloperError, envSource, registry, Sealed } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import {
   SearchAuthenticationError,
   SearchQueryError,
@@ -18,8 +19,9 @@ import {
 
 // Runs against Azure AI Search when SEARCH_AZURE_ENDPOINT and SEARCH_AZURE_API_KEY (an admin key)
 // are set; skipped otherwise. Azure AI Search has no local server.
-const endpoint = process.env['SEARCH_AZURE_ENDPOINT'];
-const key = process.env['SEARCH_AZURE_API_KEY'];
+const env = testTool.envOf('SEARCH_AZURE');
+const endpoint = env['endpoint'];
+const key = env['apiKey'];
 
 describe.skipIf(endpoint === undefined || key === undefined)(
   '[2] the shared suite on Azure AI Search',

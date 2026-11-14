@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { config, ConfigLoadError, envSource, provider, registry, Sealed } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import {
   SearchAuthenticationError,
   SearchQueryError,
@@ -15,7 +16,8 @@ import { FakeSolrServer } from './fake-server.ts';
 
 // The server tests run when SEARCH_SOLR_URL is set (SolrCloud, http://host:8983/solr); skipped
 // otherwise.
-const url = process.env['SEARCH_SOLR_URL'];
+const env = testTool.envOf('SEARCH_SOLR');
+const url = env['url'];
 
 /** An attached engine on the server of the tests. */
 const attach = (name: string): SearchSolr =>

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { config, ConfigLoadError, envSource, registry, Sealed } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import {
   SearchAuthenticationError,
   SearchQueryError,
@@ -15,8 +16,9 @@ import {
 
 // Runs against a server when SEARCH_TYPESENSE_NODES (`;` between the nodes) and
 // SEARCH_TYPESENSE_API_KEY are set; skipped otherwise.
-const url = process.env['SEARCH_TYPESENSE_NODES'];
-const key = process.env['SEARCH_TYPESENSE_API_KEY'];
+const env = testTool.envOf('SEARCH_TYPESENSE');
+const url = env['nodes'];
+const key = env['apiKey'];
 
 /** An attached engine on the server of the tests, with the key given. */
 const attach = (name: string, apiKey = key ?? ''): SearchTypesense =>

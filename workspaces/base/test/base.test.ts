@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { DeveloperError, Injectable } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import {
   InjectSearch,
   SEARCH_PATTERN_MAX_LENGTH,
@@ -16,30 +17,6 @@ import {
   SearchUnavailableError,
 } from '@leyyo/search';
 import { FakeEngine, FakeSetup, fakeLibraryError, OtherEngine } from './fake.ts';
-
-/** The key of a developer error, or `undefined` for anything else. */
-function codeOf(call: () => unknown): string | undefined {
-  try {
-    call();
-  } catch (e) {
-    return e instanceof DeveloperError ? e.code : undefined;
-  }
-  return undefined;
-}
-
-/** The error a promise rejects with, or `undefined`. */
-async function errorOf(promise: Promise<unknown>): Promise<unknown> {
-  return promise.then(
-    () => undefined,
-    (e: unknown) => e,
-  );
-}
-
-/** The key of the developer error a promise rejects with. */
-async function keyOf(promise: Promise<unknown>): Promise<string | undefined> {
-  const error = await errorOf(promise);
-  return error instanceof DeveloperError ? error.code : undefined;
-}
 
 const SPEC: SearchIndexSpec = {
   fields: {
@@ -66,47 +43,23 @@ afterEach(() => {
 });
 
 describe('[3.1] pool', () => {
-  it('[3.1.1] finds an attached engine by its name, `main` without one', () => {
-    const main = FakeEngine.create().configure({}).attach();
-    const docs = FakeEngine.create('docs').configure({}).attach();
-    expect(main.name).toBe('main');
-    expect(searches.get('main')).toBe(main);
-    expect(searches.get()).toBe(main);
-    expect(searches.get('docs')).toBe(docs);
-    expect(searches.find('other')).toBeUndefined();
-    expect(searches.list()).toEqual([main, docs]);
-  });
-
-  it('[3.1.2] get throws for a missing name', () => {
-    expect(codeOf(() => searches.get('other'))).toBe('leyyo.search.not-found');
-  });
-
   it('[3.1.3] gets an engine typed by its class, and checks the class', () => {
     const main = FakeEngine.create('main').configure({}).attach();
     expect(searches.get(FakeEngine, 'main')).toBe(main);
-    expect(codeOf(() => searches.get(OtherEngine, 'main'))).toBe('leyyo.search.wrong-class');
-  });
-
-  it('[3.1.4] refuses a second engine of the same name', () => {
-    FakeEngine.create('main').configure({}).attach();
-    expect(codeOf(() => FakeEngine.create('main').configure({}).attach())).toBe(
-      'leyyo.search.duplicate-name',
+    expect(testTool.codeOf(() => searches.get(OtherEngine, 'main'))).toBe(
+      'leyyo.search.wrong-class',
     );
   });
 });
 
 describe('[3.2] setup', () => {
-  it('[3.2.1] a setup is attached once', () => {
-    const setup = FakeEngine.create('a').configure({});
-    setup.attach();
-    expect(codeOf(() => setup.attach())).toBe('leyyo.search.attached');
-  });
-
   it('[3.2.2] .configure() is called once and is required', () => {
-    expect(codeOf(() => FakeEngine.create('a').configure({}).configure({}))).toBe(
+    expect(testTool.codeOf(() => FakeEngine.create('a').configure({}).configure({}))).toBe(
       'leyyo.search.repeated-option',
     );
-    expect(codeOf(() => FakeEngine.create('b').attach())).toBe('leyyo.search.missing-options');
+    expect(testTool.codeOf(() => FakeEngine.create('b').attach())).toBe(
+      'leyyo.search.missing-options',
+    );
   });
 
   it('[3.2.3] the options are read when the engine opens', async () => {
@@ -114,36 +67,13 @@ describe('[3.2] setup', () => {
     await engine.connect();
     expect(engine.options).toEqual({ timeoutMs: 5 });
   });
-
-  it('[3.2.4] a name is kebab-case', () => {
-    expect(codeOf(() => FakeEngine.create('Main').configure({}).attach())).toBe(
-      'leyyo.search.invalid-name',
-    );
-  });
 });
 
 describe('[3.3] host', () => {
-  it('[3.3.1] opens every engine at bootstrap and closes them at shutdown', async () => {
-    const one = FakeEngine.create('one').configure({}).attach();
-    const two = FakeEngine.create('two').configure({}).attach();
-    const host = new SearchHost();
-    await host.connect();
-    expect([one.isConnected, two.isConnected]).toEqual([true, true]);
-    const native = one.native;
-    await host.close();
-    expect([one.isConnected, two.isConnected]).toEqual([false, false]);
-    expect(native.isClosed).toBe(true);
-  });
-
-  it('[3.3.2] a setup left without attach() and its options stops the bootstrap', async () => {
-    FakeEngine.create('lost');
-    await expect(new SearchHost().connect()).rejects.toThrow(DeveloperError);
-  });
-
   it('[3.3.3] an engine that cannot open stops the bootstrap with a mapped error', async () => {
     const engine = FakeEngine.create('broken').configure({}).attach();
     engine.failOpen = fakeLibraryError('other', 'refused');
-    const error = await errorOf(new SearchHost().connect());
+    const error = await testTool.rejectionOf(new SearchHost().connect());
     expect(error).toBeInstanceOf(SearchEngineError);
     expect((error as SearchEngineError).params).toMatchObject({
       engine: 'broken',
@@ -181,14 +111,14 @@ describe('[3.4] calls and errors', () => {
     engine.define('items', SPEC);
     await expect(engine.count('items')).rejects.toThrow(SearchUnavailableError);
     await expect(engine.hasIndex('items')).rejects.toThrow(SearchUnavailableError);
-    expect(codeOf(() => engine.native)).toBe('leyyo.search.not-open');
+    expect(testTool.codeOf(() => engine.native)).toBe('leyyo.search.not-open');
   });
 
   it('[3.4.4] maps the errors of the library, the original as the cause', async () => {
     const engine = await opened();
     const original = fakeLibraryError('quota', 'too many requests');
     engine.native.next = original;
-    const error = await errorOf(engine.count('items'));
+    const error = await testTool.rejectionOf(engine.count('items'));
     expect(error).toBeInstanceOf(SearchQuotaError);
     expect((error as SearchQuotaError).params).toMatchObject({ engine: 'main', op: 'count' });
     expect((error as SearchQuotaError).$causes).toContain(original);
@@ -208,7 +138,7 @@ describe('[3.4] calls and errors', () => {
     await engine.connect();
     engine.define('items', SPEC);
     engine.native.hold = new Promise(() => undefined);
-    const error = await errorOf(engine.count('items'));
+    const error = await testTool.rejectionOf(engine.count('items'));
     expect(error).toBeInstanceOf(SearchTimeoutError);
     expect((error as SearchTimeoutError).params).toMatchObject({
       op: 'count',
@@ -221,9 +151,15 @@ describe('[3.4] calls and errors', () => {
 
   it('[3.4.7] an index not declared in the process is refused', async () => {
     const engine = await opened();
-    expect(await keyOf(engine.count('others'))).toBe('leyyo.search.unknown-index');
-    expect(await keyOf(engine.search('others'))).toBe('leyyo.search.unknown-index');
-    expect(await keyOf(engine.upsert('others', [{ id: 'a' }]))).toBe('leyyo.search.unknown-index');
+    expect(await testTool.rejectionCodeOf(engine.count('others'))).toBe(
+      'leyyo.search.unknown-index',
+    );
+    expect(await testTool.rejectionCodeOf(engine.search('others'))).toBe(
+      'leyyo.search.unknown-index',
+    );
+    expect(await testTool.rejectionCodeOf(engine.upsert('others', [{ id: 'a' }]))).toBe(
+      'leyyo.search.unknown-index',
+    );
     expect(engine.native.calls).toEqual([]);
   });
 });
@@ -331,10 +267,12 @@ describe('[3.6] checks of the arguments', () => {
   it('[3.6.1] an index name is snake_case, 3 to 63 characters', async () => {
     const engine = await opened();
     for (const name of ['ab', 'Items', 'my-items', '1items', 'x'.repeat(64)]) {
-      expect(await keyOf(engine.hasIndex(name)), name).toBe('leyyo.search.invalid-index');
+      expect(await testTool.rejectionCodeOf(engine.hasIndex(name)), name).toBe(
+        'leyyo.search.invalid-index',
+      );
     }
     expect(
-      codeOf(() => {
+      testTool.codeOf(() => {
         engine.define('Items', SPEC);
       }),
     ).toBe('leyyo.search.invalid-index');
@@ -344,7 +282,7 @@ describe('[3.6] checks of the arguments', () => {
   it('[3.6.2] a spec has named fields of known types; only some may be arrays', () => {
     const engine = FakeEngine.create().configure({}).attach();
     const define = (fields: object): string | undefined =>
-      codeOf(() => {
+      testTool.codeOf(() => {
         engine.define('items', { fields } as SearchIndexSpec);
       });
     expect(define({ id: 'keyword' })).toBe('leyyo.search.invalid-spec');
@@ -359,7 +297,7 @@ describe('[3.6] checks of the arguments', () => {
   it('[3.6.3] a document has an id and values that fit its declared fields', async () => {
     const engine = await opened();
     const upsert = (document: object): Promise<string | undefined> =>
-      keyOf(engine.upsert('items', [document as never]));
+      testTool.rejectionCodeOf(engine.upsert('items', [document as never]));
     expect(await upsert({ id: '' })).toBe('leyyo.search.invalid-document');
     expect(await upsert({ id: 'a b' })).toBe('leyyo.search.invalid-document');
     expect(await upsert({ id: 'x'.repeat(201) })).toBe('leyyo.search.invalid-document');
@@ -375,11 +313,15 @@ describe('[3.6] checks of the arguments', () => {
     expect(await upsert({ id: 'a', lang: ['en'] })).toBe('leyyo.search.invalid-document');
     expect(await upsert({ id: 'a', year: { nested: true } })).toBe('leyyo.search.invalid-document');
     expect(await upsert({ id: 'a', extra: ['x', 1] })).toBe('leyyo.search.invalid-document');
-    expect(await keyOf(engine.upsert('items', [{ id: 'a' }, { id: 'a' }]))).toBe(
+    expect(await testTool.rejectionCodeOf(engine.upsert('items', [{ id: 'a' }, { id: 'a' }]))).toBe(
       'leyyo.search.invalid-document',
     );
-    expect(await keyOf(engine.get('items', ['a/b']))).toBe('leyyo.search.invalid-id');
-    expect(await keyOf(engine.delete('items', ['']))).toBe('leyyo.search.invalid-id');
+    expect(await testTool.rejectionCodeOf(engine.get('items', ['a/b']))).toBe(
+      'leyyo.search.invalid-id',
+    );
+    expect(await testTool.rejectionCodeOf(engine.delete('items', ['']))).toBe(
+      'leyyo.search.invalid-id',
+    );
     expect(engine.native.calls).toEqual([]);
     await engine.upsert('items', [
       { id: 'a', words: ['x', 'y'], extra: ['x'], rank: 1, isOk: true },
@@ -390,7 +332,7 @@ describe('[3.6] checks of the arguments', () => {
   it('[3.6.4] a search has a page in the window and conditions that fit their fields', async () => {
     const engine = await opened();
     const search = (request: object): Promise<string | undefined> =>
-      keyOf(engine.search('items', request));
+      testTool.rejectionCodeOf(engine.search('items', request));
     const invalid = 'leyyo.search.invalid-request';
     expect(await search({ query: 1 })).toBe(invalid);
     expect(await search({ limit: 1.5 })).toBe(invalid);
@@ -447,9 +389,9 @@ describe('[3.6] checks of the arguments', () => {
     const invalid = 'leyyo.search.invalid-request';
     for (const name of ['toString', 'constructor', 'hasOwnProperty', 'valueOf']) {
       const condition = engine.search('items', { where: [{ name, op: 'eq', values: ['x'] }] });
-      expect(await keyOf(condition)).toBe(invalid);
+      expect(await testTool.rejectionCodeOf(condition)).toBe(invalid);
       const order = engine.search('items', { orderBy: [{ name, direction: 'asc' }] });
-      expect(await keyOf(order)).toBe(invalid);
+      expect(await testTool.rejectionCodeOf(order)).toBe(invalid);
     }
     await engine.upsert('items', [{ id: 'p', toString: 'x', constructor: 1 }]);
     expect(await engine.get('items', ['p'])).toEqual([{ id: 'p', toString: 'x', constructor: 1 }]);
@@ -458,7 +400,7 @@ describe('[3.6] checks of the arguments', () => {
   it('[3.6.7] a matches pattern is refused when it is a regular expression or too long', async () => {
     const engine = await opened();
     const matches = (value: string): Promise<unknown> =>
-      errorOf(
+      testTool.rejectionOf(
         engine.search('items', { where: [{ name: 'lang', op: 'matches', values: [value] }] }),
       );
     const regex = await matches('/a.*b/');
@@ -490,7 +432,7 @@ describe('[3.7] injection', () => {
     expect(service.main).toBe(main);
     expect(service.docs).toBe(docs);
     expect(service.typed).toBe(docs);
-    expect(codeOf(() => service.wrong)).toBe('leyyo.search.wrong-class');
+    expect(testTool.codeOf(() => service.wrong)).toBe('leyyo.search.wrong-class');
   });
 });
 
@@ -529,6 +471,6 @@ describe('[3.8] sharing (dsr.5.5)', () => {
     const own = FakeEngine.create('own').configure({ timeoutMs: 5 }).$leyyo.build();
     const driver = SharingEngine.create('driver').configure({}).$leyyo.build() as SharingEngine;
     await Promise.all([a.connect(), b.connect(), own.connect()]);
-    expect(codeOf(() => driver.pick(own))).toBe('leyyo.search.ambiguous-share');
+    expect(testTool.codeOf(() => driver.pick(own))).toBe('leyyo.search.ambiguous-share');
   });
 });

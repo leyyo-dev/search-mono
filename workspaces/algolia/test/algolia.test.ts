@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { config, ConfigLoadError, envSource, registry, Sealed } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import {
   SearchAuthenticationError,
   SearchQueryError,
@@ -17,8 +18,9 @@ import {
 
 // Runs against Algolia when SEARCH_ALGOLIA_APP_ID and SEARCH_ALGOLIA_API_KEY are set; skipped
 // otherwise. Algolia has no local server.
-const appId = process.env['SEARCH_ALGOLIA_APP_ID'];
-const apiKey = process.env['SEARCH_ALGOLIA_API_KEY'];
+const env = testTool.envOf('SEARCH_ALGOLIA');
+const appId = env['appId'];
+const apiKey = env['apiKey'];
 
 describe.skipIf(appId === undefined || apiKey === undefined)(
   '[2] the shared suite on Algolia',

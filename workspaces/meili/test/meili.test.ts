@@ -8,6 +8,7 @@ import {
   sourceHookTool,
   type SourceOpened,
 } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import {
   SearchAuthenticationError,
   SearchQueryError,
@@ -19,8 +20,9 @@ import { SEARCH_MEILI_CONFIG, SearchMeili, SearchMeiliConfig } from '@leyyo/sear
 
 // Runs against a server when SEARCH_MEILI_URL is set (with SEARCH_MEILI_API_KEY for a server with
 // a master key); skipped otherwise.
-const url = process.env['SEARCH_MEILI_URL'];
-const apiKey = process.env['SEARCH_MEILI_API_KEY'];
+const env = testTool.envOf('SEARCH_MEILI');
+const url = env['url'];
+const apiKey = env['apiKey'];
 const server = { url: url ?? '', ...(apiKey === undefined ? {} : { apiKey }) };
 
 /** An attached engine on the server of the tests. */

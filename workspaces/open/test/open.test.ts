@@ -1,14 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { config, ConfigLoadError, envSource, registry, Sealed } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { SearchQueryError, SearchUnavailableError, searches } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
 import { SEARCH_OPEN_CONFIG, SearchOpen, SearchOpenConfig } from '@leyyo/search-open';
 
 // Runs against a server when SEARCH_OPEN_NODES is set (`;` between the nodes, with
 // SEARCH_OPEN_USERNAME and SEARCH_OPEN_PASSWORD for a server with security); skipped otherwise.
-const url = process.env['SEARCH_OPEN_NODES'];
-const username = process.env['SEARCH_OPEN_USERNAME'];
-const password = process.env['SEARCH_OPEN_PASSWORD'];
+const env = testTool.envOf('SEARCH_OPEN');
+const url = env['nodes'];
+const username = env['username'];
+const password = env['password'];
 const server = {
   nodes: (url ?? '').split(';'),
   ...(username === undefined ? {} : { username }),

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { testTool } from '@leyyo/core/testing';
 import { SearchMemory, SearchQueryError, searches, searchMatcher } from '@leyyo/search';
 describe('[6.8] memory engine', () => {
   afterEach(() => {
@@ -109,32 +110,35 @@ describe('[6.11] nested fields', () => {
   it('[6.11.1] refuses names with __, too deep a nesting and arrays of objects', async () => {
     const engine = SearchMemory.create('deep').configure({}).attach();
     await engine.connect();
-    const codeOf = (e: unknown): unknown => (e as { code?: unknown }).code;
-    const spec = await engine
-      .ensureIndex('bad_spec', { fields: { a__b: 'keyword' } })
-      .catch((e: unknown) => e);
-    expect(codeOf(spec)).toBe('leyyo.search.invalid-spec');
-    const tooDeep = await engine
-      .ensureIndex('bad_spec', { fields: { 'a.b.c.d.e': 'keyword' } })
-      .catch((e: unknown) => e);
-    expect(codeOf(tooDeep)).toBe('leyyo.search.invalid-spec');
+    expect(
+      await testTool.rejectionCodeOf(
+        engine.ensureIndex('bad_spec', { fields: { a__b: 'keyword' } }),
+      ),
+    ).toBe('leyyo.search.invalid-spec');
+    expect(
+      await testTool.rejectionCodeOf(
+        engine.ensureIndex('bad_spec', { fields: { 'a.b.c.d.e': 'keyword' } }),
+      ),
+    ).toBe('leyyo.search.invalid-spec');
     await engine.ensureIndex('places', { fields: { 'address.city': 'keyword' } });
-    const nested = await engine
-      .upsert('places', [{ id: 'p', a: { b: { c: { d: { e: 1 } } } } }])
-      .catch((e: unknown) => e);
-    expect(codeOf(nested)).toBe('leyyo.search.invalid-document');
-    const objects = await engine
-      .upsert('places', [{ id: 'p', list: [{ x: 1 }] as unknown as string[] }])
-      .catch((e: unknown) => e);
-    expect(codeOf(objects)).toBe('leyyo.search.invalid-document');
-    const flat = await engine
-      .upsert('places', [{ id: 'p', address: 'Izmir' }])
-      .catch((e: unknown) => e);
-    expect(codeOf(flat)).toBe('leyyo.search.invalid-document');
-    const request = await engine
-      .search('places', { where: [{ name: 'address__city', op: 'eq', values: ['x'] }] })
-      .catch((e: unknown) => e);
-    expect(codeOf(request)).toBe('leyyo.search.invalid-request');
+    expect(
+      await testTool.rejectionCodeOf(
+        engine.upsert('places', [{ id: 'p', a: { b: { c: { d: { e: 1 } } } } }]),
+      ),
+    ).toBe('leyyo.search.invalid-document');
+    expect(
+      await testTool.rejectionCodeOf(
+        engine.upsert('places', [{ id: 'p', list: [{ x: 1 }] as unknown as string[] }]),
+      ),
+    ).toBe('leyyo.search.invalid-document');
+    expect(
+      await testTool.rejectionCodeOf(engine.upsert('places', [{ id: 'p', address: 'Izmir' }])),
+    ).toBe('leyyo.search.invalid-document');
+    expect(
+      await testTool.rejectionCodeOf(
+        engine.search('places', { where: [{ name: 'address__city', op: 'eq', values: ['x'] }] }),
+      ),
+    ).toBe('leyyo.search.invalid-request');
   });
 });
 

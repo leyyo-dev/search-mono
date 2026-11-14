@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/search-algolia",
-  "version": "4.1.20",
+  "version": "4.1.21",
   "description": "The Algolia driver of the Leyyo search base, on algoliasearch",
   "keywords": [
     "leyyo",
@@ -59,7 +59,7 @@
     "@leyyo/search": "^4.1.0"
   },
   "devDependencies": {
-    "@leyyo/core": "^4.1.190",
+    "@leyyo/core": "^4.1.221",
     "@leyyo/search": "*"
   },
   "dependencies": {

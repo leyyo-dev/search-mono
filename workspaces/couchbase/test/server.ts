@@ -1,10 +1,12 @@
+import { testTool } from '@leyyo/core/testing';
 import type { DocumentCouchbaseOptions } from '@leyyo/document-couchbase';
 
 /** A key of the tests: `SEARCH_COUCHBASE_*`, else `DOCUMENT_COUCHBASE_*`, as the config falls back. */
-const key = (field: string): string | undefined =>
-  process.env[`SEARCH_COUCHBASE_${field}`] ?? process.env[`DOCUMENT_COUCHBASE_${field}`];
+const own = testTool.envOf('SEARCH_COUCHBASE');
+const shared = testTool.envOf('DOCUMENT_COUCHBASE');
+const key = (field: string): string | undefined => own[field] ?? shared[field];
 
-const url = key('URL');
+const url = key('url');
 
 /**
  * The server of the tests, from `SEARCH_COUCHBASE_*` (`dsr.7.1`) with the fallback of the config to
@@ -16,8 +18,8 @@ export const server: DocumentCouchbaseOptions | undefined =
     ? undefined
     : {
         url,
-        username: key('USERNAME') ?? 'Administrator',
-        password: process.env['SEARCH_COUCHBASE_PASSWORD'],
-        bucket: key('BUCKET') ?? 'leyyo_test',
-        scope: key('SCOPE'),
+        username: key('username') ?? 'Administrator',
+        password: own['password'],
+        bucket: key('bucket') ?? 'leyyo_test',
+        scope: key('scope'),
       };
