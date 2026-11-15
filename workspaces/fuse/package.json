@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/search-fuse",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "The Fuse.js driver of the Leyyo search base, in process, on fuse.js",
   "keywords": [
     "leyyo",

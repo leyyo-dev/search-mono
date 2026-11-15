@@ -402,3 +402,42 @@ describe.skipIf(url === undefined)('[3.4] a client that opens after the timeout'
     await engine.close();
   });
 });
+
+describe.skipIf(url === undefined)(
+  '[3.5] a shared cache connection that replaces its client',
+  () => {
+    afterEach(() => {
+      searches.$testReset();
+      cache.$testReset();
+    });
+
+    test('[3.5.1] calls and the ping use the new client, never the closed one', async () => {
+      const root = CacheRedis.create('app')
+        .configure({ url: url ?? '' })
+        .attach();
+      await root.connect();
+      const engine = attach('replaced');
+      await engine.connect();
+      try {
+        assert.equal(engine.connection, root);
+        const before = root.native;
+        // What a cache command that ran out of its time does: a new client, the old one closed.
+        (root as unknown as { commandTimedOut(op: string): void }).commandTimedOut('get');
+        await vi.waitFor(
+          () => {
+            assert.notEqual(root.native, before);
+            assert.equal(before.isOpen, false);
+          },
+          { timeout: 5000 },
+        );
+        assert.equal(engine.native, root.native);
+        assert.equal(engine.connection, root);
+        await engine.ping();
+        assert.equal(await engine.hasIndex('leyyo_replaced'), false);
+      } finally {
+        await engine.close();
+        await root.close();
+      }
+    });
+  },
+);

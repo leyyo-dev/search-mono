@@ -34,6 +34,6 @@ export class SearchManticoreConfig implements SearchManticoreOptions {
   @Field('text | undefined') @Secret() @Sealed() password: string | undefined;
   /** `SEARCH_MANTICORE_TOKEN`: the bearer token; missing without auth. */
   @Field('text | undefined') @Secret() @Sealed() token: string | undefined;
-  /** `SEARCH_MANTICORE_TIMEOUT_MS`: how long a call may take; no limit when missing. */
+  /** `SEARCH_MANTICORE_TIMEOUT_MS`: how long a call may take; 5 minutes when missing, `0` for no limit. */
   @Field('integer | undefined') timeoutMs: number | undefined;
 }

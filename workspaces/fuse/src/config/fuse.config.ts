@@ -46,6 +46,6 @@ export class SearchFuseConfig implements SearchFuseOptions {
   @Field('boolean | undefined') ignoreDiacritics: boolean | undefined;
   /** `SEARCH_FUSE_MIN_MATCH_CHAR_LENGTH`: the fewest letters a match has. */
   @Field('integer | undefined') minMatchCharLength: number | undefined;
-  /** `SEARCH_FUSE_TIMEOUT_MS`: how long a call may take; no limit when missing. */
+  /** `SEARCH_FUSE_TIMEOUT_MS`: how long a call may take; 5 minutes when missing, `0` for no limit. */
   @Field('integer | undefined') timeoutMs: number | undefined;
 }

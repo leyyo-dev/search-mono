@@ -111,6 +111,10 @@ const { items, total } = await catalog.search('products', {
   most 1000 (the default window of Meilisearch and Algolia). Deeper reads go through `native`.
 - **Writes** wait until the engine shows them to searches (Meilisearch and Algolia tasks,
   Elasticsearch's refresh), so a read after a write sees it.
+- **Timeout.** `timeoutMs` limits every call (`SearchTimeoutError`, the connection stays up) and
+  the open (`SearchUnavailableError`); 5 minutes by default (`dsr.10.3`), `0` for none. The Redis
+  driver reads the current node-redis client of its `CacheRedis` on every call (`clientOf`), since
+  `@leyyo/cache-redis` replaces the client of a connection whose command ran out of time.
 
 ## 5. Errors
 

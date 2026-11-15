@@ -26,6 +26,6 @@ export class SearchTypesenseConfig implements SearchTypesenseOptions {
   @Field('List<text>') @Sealed() nodes!: string[];
   /** `SEARCH_TYPESENSE_API_KEY`: the API key. */
   @Field('text') @Secret() @Sealed() apiKey!: string;
-  /** `SEARCH_TYPESENSE_TIMEOUT_MS`: how long a call may take; no limit when missing. */
+  /** `SEARCH_TYPESENSE_TIMEOUT_MS`: how long a call may take; 5 minutes when missing, `0` for no limit. */
   @Field('integer | undefined') timeoutMs: number | undefined;
 }

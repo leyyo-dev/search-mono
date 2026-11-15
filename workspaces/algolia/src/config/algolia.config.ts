@@ -26,6 +26,6 @@ export class SearchAlgoliaConfig implements SearchAlgoliaOptions {
   @Field('text') @Sealed() appId!: string;
   /** `SEARCH_ALGOLIA_API_KEY`: the API key. */
   @Field('text') @Secret() @Sealed() apiKey!: string;
-  /** `SEARCH_ALGOLIA_TIMEOUT_MS`: how long a call may take; no limit when missing. */
+  /** `SEARCH_ALGOLIA_TIMEOUT_MS`: how long a call may take; 5 minutes when missing, `0` for no limit. */
   @Field('integer | undefined') timeoutMs: number | undefined;
 }

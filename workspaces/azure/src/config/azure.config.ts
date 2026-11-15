@@ -40,6 +40,6 @@ export class SearchAzureConfig implements SearchAzureConf {
   @Field('text') @Sealed() endpoint!: string;
   /** `SEARCH_AZURE_API_KEY`: an admin key of the service. */
   @Field('text') @Secret() @Sealed() apiKey!: string;
-  /** `SEARCH_AZURE_TIMEOUT_MS`: how long a call may take; no limit when missing. */
+  /** `SEARCH_AZURE_TIMEOUT_MS`: how long a call may take; 5 minutes when missing, `0` for no limit. */
   @Field('integer | undefined') timeoutMs: number | undefined;
 }

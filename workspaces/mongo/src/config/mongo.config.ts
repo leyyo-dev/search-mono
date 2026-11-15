@@ -31,6 +31,6 @@ export interface SearchMongoOptions extends DocumentMongodbOptions, SearchOption
 export class SearchMongoConfig extends DocumentMongodbConfig implements SearchMongoOptions {
   /** `SEARCH_MONGO_INDEX_WAIT_MS`: how long the engine waits for Atlas Search; 60 s when missing. */
   @Field('integer | undefined') indexWaitMs: number | undefined;
-  /** `SEARCH_MONGO_TIMEOUT_MS`: how long a call may take; no limit when missing. */
+  /** `SEARCH_MONGO_TIMEOUT_MS`: how long a call may take; 5 minutes when missing, `0` for no limit. */
   @Field('integer | undefined') timeoutMs: number | undefined;
 }

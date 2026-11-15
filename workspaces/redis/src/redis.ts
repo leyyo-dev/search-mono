@@ -1,4 +1,4 @@
-import type { HookSet } from '@leyyo/core';
+import { DeveloperError, type HookSet } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
 import {
   CacheRedis,
@@ -178,7 +178,16 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
 
   /** The connection of `@leyyo/cache-redis` it works on, its own or a shared one, once it is open. */
   get connection(): CacheRedis | undefined {
-    return this.isConnected ? this._opened.get(this.native)?.connection : undefined;
+    if (!this.isConnected) {
+      return undefined;
+    }
+    const live = this.native;
+    for (const [opened, entry] of this._opened) {
+      if (this.clientOf(opened) === live) {
+        return entry.connection;
+      }
+    }
+    return undefined;
   }
 
   /**
@@ -224,8 +233,8 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
   }
 
   protected async shut(native: RedisSearchClient): Promise<void> {
-    // A late client of a shared connection is the live one's client too: it stays open.
-    if (this.isConnected && this.native === native) {
+    // A late client of a shared connection is the live one's connection too: it stays open.
+    if (this.isConnected && this._opened.get(native)?.connection === this.connection) {
       return;
     }
     const opened = this._opened.get(native);
@@ -235,6 +244,29 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
     }
     if (opened?.isOwned === true) {
       await opened.connection.close();
+    }
+  }
+
+  /**
+   * The current client of the connection behind `native`: `@leyyo/cache-redis` replaces the client
+   * of a connection whose command ran out of time and closes the old one, so the client `open`
+   * gave is never kept; every call reads it from the connection. The one `open` gave once the
+   * connection is closed.
+   */
+  protected override clientOf(native: RedisSearchClient): RedisSearchClient {
+    const connection = this._opened.get(native)?.connection;
+    if (connection === undefined) {
+      return native;
+    }
+    try {
+      // Opened as a single server (checked in open), so its client is a single one.
+      return connection.native as RedisClient;
+    } catch (e) {
+      // `leyyo.cache.not-open`: the connection was closed; its old client answers with its error.
+      if (e instanceof DeveloperError) {
+        return native;
+      }
+      throw e;
     }
   }
 

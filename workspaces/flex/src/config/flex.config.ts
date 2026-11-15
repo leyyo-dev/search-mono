@@ -36,6 +36,6 @@ export class SearchFlexConfig implements SearchFlexOptions {
   @Field('integer | undefined') @Sealed() resolution: number | undefined;
   /** `SEARCH_FLEX_RTL`: whether the texts are written right to left. */
   @Field('boolean | undefined') @Sealed() rtl: boolean | undefined;
-  /** `SEARCH_FLEX_TIMEOUT_MS`: how long a call may take; no limit when missing. */
+  /** `SEARCH_FLEX_TIMEOUT_MS`: how long a call may take; 5 minutes when missing, `0` for no limit. */
   @Field('integer | undefined') timeoutMs: number | undefined;
 }

@@ -339,7 +339,8 @@ export interface SearchPage {
 export interface SearchOptions {
   /**
    * How long a call may take; it fails with `SearchTimeoutError` after that (opening the connection
-   * with `SearchUnavailableError`), while the engine may still finish it.
+   * with `SearchUnavailableError`), while the engine may still finish it. 5 minutes by default
+   * (`dsr.10.3`); `0` turns the limit off.
    */
   readonly timeoutMs?: number | undefined;
 }
@@ -398,6 +399,8 @@ const plain = (value: unknown): unknown => {
 
 /** The documents of one write request when the options give no size. */
 const DEFAULT_BATCH = 500;
+/** The limit of a call without `timeoutMs`: a ceiling that only stops a call that never ends. */
+const DEFAULT_TIMEOUT_MS = 300_000;
 /** The largest write request. */
 const MAX_BATCH = 10_000;
 const NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
@@ -632,7 +635,7 @@ export abstract class SearchBase<
         },
       );
     }
-    return this._native;
+    return this.clientOf(this._native);
   }
 
   /** Whether the connection is open. */
@@ -1003,6 +1006,14 @@ export abstract class SearchBase<
     return e instanceof BaseError ? e : SearchEngineError.from(e, { engine: this.name, op });
   }
 
+  /**
+   * The client a call runs on, given the one `open` gave: itself by default. A driver whose client
+   * can be replaced underneath it (a shared connection of another repo) gives the current one.
+   */
+  protected clientOf(native: N): N {
+    return native;
+  }
+
   /** Creates the client of the library and checks that the engine answers. */
   protected abstract open(): Promise<N>;
   /** Closes the client of the library. */
@@ -1093,7 +1104,7 @@ export abstract class SearchBase<
     }
     const startedAt = performance.now();
     try {
-      const value = await this._withTimeout(op, () => call(native));
+      const value = await this._withTimeout(op, () => call(this.clientOf(native)));
       searchMetrics.measured(this.name, op, 'ok', (performance.now() - startedAt) / 1000);
       connection?.report();
       return value;
@@ -1116,8 +1127,8 @@ export abstract class SearchBase<
     call: () => Promise<T>,
     late?: (value: T) => Promise<void>,
   ): Promise<T> {
-    const timeoutMs = this.resolved().timeoutMs;
-    if (timeoutMs === undefined) {
+    const timeoutMs = this.resolved().timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    if (!(timeoutMs > 0)) {
       return call();
     }
     let timer: NodeJS.Timeout | undefined;

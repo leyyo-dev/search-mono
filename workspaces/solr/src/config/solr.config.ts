@@ -34,6 +34,6 @@ export class SearchSolrConfig implements SearchSolrOptions {
   @Field('text | undefined') @Secret() @Sealed() password: string | undefined;
   /** `SEARCH_SOLR_TOKEN`: the bearer token; missing without auth. */
   @Field('text | undefined') @Secret() @Sealed() token: string | undefined;
-  /** `SEARCH_SOLR_TIMEOUT_MS`: how long a call (and each request) may take; no limit when missing. */
+  /** `SEARCH_SOLR_TIMEOUT_MS`: how long a call (and each request) may take; 5 minutes when missing, `0` for no limit. */
   @Field('integer | undefined') timeoutMs: number | undefined;
 }

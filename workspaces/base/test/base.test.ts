@@ -1,4 +1,4 @@
-import { afterEach, describe, test } from 'vitest';
+import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { DeveloperError, Injectable, logger } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
@@ -226,6 +226,37 @@ describe('[3.4] calls and errors', () => {
       'leyyo.search.unknown-index',
     );
     testMatch.same(engine.native.calls, []);
+  });
+
+  test('[3.4.8] without timeoutMs a call has a 5-minute limit (dsr.10.3); 0 turns it off', async () => {
+    vi.useFakeTimers();
+    try {
+      /** A count that never answers: its error once it ends, `done` if it answers. */
+      const hung = async (engine: FakeEngine): Promise<{ outcome: Promise<unknown> }> => {
+        await engine.connect();
+        engine.define('items', SPEC);
+        engine.native.hold = new Promise(() => undefined);
+        const outcome = engine.count('items').then(
+          () => 'done',
+          (e: unknown) => e,
+        );
+        return { outcome };
+      };
+      /** How `outcome` stands after `ms` more: its result, or `pending`. */
+      const after = async (call: { outcome: Promise<unknown> }, ms: number): Promise<unknown> => {
+        await vi.advanceTimersByTimeAsync(ms);
+        return Promise.race([call.outcome, Promise.resolve('pending')]);
+      };
+      const plain = await hung(FakeEngine.create('ceiling').configure({}).attach());
+      assert.equal(await after(plain, 299_000), 'pending');
+      const late = await after(plain, 1000);
+      assert.ok(late instanceof SearchTimeoutError);
+      testMatch.like(late.params, { op: 'count', timeoutMs: 300_000 });
+      const off = await hung(FakeEngine.create('no-ceiling').configure({ timeoutMs: 0 }).attach());
+      assert.equal(await after(off, 3_600_000), 'pending');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

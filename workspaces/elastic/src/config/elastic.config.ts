@@ -34,6 +34,6 @@ export class SearchElasticConfig implements SearchElasticOptions {
   @Field('text | undefined') @Sealed() username: string | undefined;
   /** `SEARCH_ELASTIC_PASSWORD`: the password of the user. */
   @Field('text | undefined') @Secret() @Sealed() password: string | undefined;
-  /** `SEARCH_ELASTIC_TIMEOUT_MS`: how long a call may take; no limit when missing. */
+  /** `SEARCH_ELASTIC_TIMEOUT_MS`: how long a call may take; 5 minutes when missing, `0` for no limit. */
   @Field('integer | undefined') timeoutMs: number | undefined;
 }

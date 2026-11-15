@@ -28,6 +28,6 @@ export interface SearchRedisOptions extends CacheRedisOptions, SearchOptions {
 export class SearchRedisConfig extends CacheRedisConfig implements SearchRedisOptions {
   /** `SEARCH_REDIS_KEY_PREFIX`: the start of every key and index; `search:` when missing. */
   @Field('text | undefined') @Sealed() keyPrefix: string | undefined;
-  /** `SEARCH_REDIS_TIMEOUT_MS`: how long a call may take; no limit when missing. */
+  /** `SEARCH_REDIS_TIMEOUT_MS`: how long a call may take; 5 minutes when missing, `0` for no limit. */
   @Field('integer | undefined') timeoutMs: number | undefined;
 }

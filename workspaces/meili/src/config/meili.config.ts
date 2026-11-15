@@ -26,6 +26,6 @@ export class SearchMeiliConfig implements SearchMeiliOptions {
   @Field('text') @Sealed() url!: string;
   /** `SEARCH_MEILI_API_KEY`: the API key; missing for a server without one. */
   @Field('text | undefined') @Secret() @Sealed() apiKey: string | undefined;
-  /** `SEARCH_MEILI_TIMEOUT_MS`: how long a call may take; no limit when missing. */
+  /** `SEARCH_MEILI_TIMEOUT_MS`: how long a call may take; 5 minutes when missing, `0` for no limit. */
   @Field('integer | undefined') timeoutMs: number | undefined;
 }
