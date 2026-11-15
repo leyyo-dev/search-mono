@@ -89,7 +89,7 @@ searched too. The query is split into words like the memory engine (runs of lett
 lowercase) and becomes `(to_tsquery(<configuration>, 'word1') || ...) && ... && (to_tsquery(<configuration>, 'last:*') || ...)`,
 each word passed as a parameter: every word must be a lexeme of the document in one of the
 configurations of the index, the last one only its start. A query without a word (`'!!!'`)
-matches every document. Without a sort, the matches are ranked by `ts_rank` and then by `id`.
+finds nothing; the base answers it without asking the database. Without a sort, the matches are ranked by `ts_rank` and then by `id`.
 
 The `simple` configuration lowercases and has no stemming, stop words or typo tolerance. Its parser
 differs from the word split of the query in a few cases: it keeps numbers such as `3.14`, e-mail

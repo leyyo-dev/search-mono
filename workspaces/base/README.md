@@ -102,6 +102,11 @@ class ProductSearch {
 
 - `text` fields are searched by the query: a document matches when it has every word of the query,
   the last one also as a prefix; how words are matched (typos, stems, languages) is the engine's.
+  A query with no letter or digit (`"!!!"`) has no word and finds nothing, without asking the
+  engine; an empty query finds every document.
+- The request may come straight from a user (the `pag` rule): a condition, sort or facet that does
+  not fit the index (an undeclared field, an unknown operator or one of another type, wrong
+  values) is a `SearchRequestError` (422) with the `reason`, never a developer error.
   The other types are filtered and sorted; `date` values are ISO 8601 times.
 - `where` joins its conditions with AND; a group joins its own with OR or AND, as deep as five
   levels: `where: [{ name: 'lang', op: 'in', values: ['en', 'de'] }, { or: [{ name: 'isDraft',
@@ -147,14 +152,16 @@ op: 'eq', values: [true] }, { name: 'year', op: 'gt', values: [2021] }] }]`. `nu
 - Without a sort a search with a query gives the best matches first; one without a query is sorted
   by `id`. `limit` is 1 to 250 (20 by default), `offset + limit` at most 1000; a value outside is
   corrected to the nearest allowed one and the search goes on (the `pag` rule), and the result
-  gives the `limit` and `offset` it used.
+  gives the `limit` and `offset` it used. A fraction is rounded to the nearest integer; a value
+  that is no finite number is the default.
 - Writes are visible to searches when `upsert` and `delete` return. A bulk load that need not
   read its writes at once passes `{ isWaiting: false }`: Elasticsearch and OpenSearch skip the
   refresh, Meilisearch and Algolia their task, Solr commits within a second; the writes show
   after the engine's own refresh. A large write goes in requests of `batchSize` documents (500 by
   default, up to 10 000), one after another: `upsert(index, documents, { batchSize: 1000 })`.
 
-The memory implementation is `SearchMemory`: it reads every document, matches each word of
+The memory implementation is `SearchMemory`, exported from `@leyyo/search` and, like the memory
+implementations of the other leyyo data sources, from `@leyyo/search/testing`: it reads every document, matches each word of
 the query as the start of a word, and has no typo tolerance or stemming. `searchMatcher` filters,
 sorts and pages documents in the process for the drivers that keep them there.
 `searchQueryDsl` turns a search into the query DSL that Elasticsearch and OpenSearch share (the
@@ -247,6 +254,7 @@ The error classes the package defines.
 | `SearchQueryError`          | `BaseError`                 | Search engine {{engine}} could not run the call ({{op}})                |
 | `SearchQuotaError`          | `TooManyRequestsError`      | Search engine {{engine}} refused the call: a limit was reached ({{op}}) |
 | `SearchRegexRefusedError`   | `UnprocessableContentError` | The pattern of {{field}} may not be a regular expression                |
+| `SearchRequestError`        | `UnprocessableContentError` | The search on {{index}} is invalid: {{reason}}                          |
 | `SearchTimeoutError`        | `GatewayTimeoutError`       | Search engine {{engine}} did not finish the call in time ({{op}})       |
 | `SearchUnavailableError`    | `ServiceUnavailableError`   | Search engine {{engine}} is unavailable ({{op}})                        |
 
@@ -263,7 +271,6 @@ The codes of the `DeveloperError`s the package throws: a mistake in the code or 
 | `leyyo.search.invalid-id`         | An id is 1 to 200 letters, digits, - or _                                   |
 | `leyyo.search.invalid-index`      | An index name is snake_case, 3 to 63 characters                             |
 | `leyyo.search.invalid-name`       | A search engine name is kebab-case                                          |
-| `leyyo.search.invalid-request`    | Invalid search: ${reason}                                                   |
 | `leyyo.search.invalid-spec`       | Invalid index spec: ${reason}                                               |
 | `leyyo.search.invalid-write`      | A batch size is a whole number from 1 to 10000                              |
 | `leyyo.search.missing-options`    | A search setup needs .configure(...) before .attach()                       |

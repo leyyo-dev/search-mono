@@ -1,9 +1,9 @@
 import type { HookSet } from '@leyyo/core';
-import { SearchQueryError } from './search-query.error.ts';
-import type { SearchErrorClass } from './base.ts';
-import type { SearchHook } from './hooks.ts';
-import { searchMatcher } from './matcher.ts';
-import { SearchSetup } from './setup.ts';
+import { SearchQueryError } from '../search-query.error.ts';
+import type { SearchErrorClass } from '../base.ts';
+import type { SearchHook } from '../hooks.ts';
+import { searchMatcher } from '../matcher.ts';
+import { SearchSetup } from '../setup.ts';
 import {
   SearchBase,
   type SearchOptions,
@@ -12,7 +12,7 @@ import {
   type SearchIndexShape,
   type SearchPage,
   type SearchQuery,
-} from './base.ts';
+} from '../base.ts';
 
 /** An index of the memory engine: its shape and its documents by id. */
 export interface MemorySearchIndex {

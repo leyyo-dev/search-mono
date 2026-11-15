@@ -1,7 +1,13 @@
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { SearchMemory, SearchQueryError, searches, searchMatcher } from '@leyyo/search';
+import {
+  SearchMemory,
+  SearchQueryError,
+  SearchRequestError,
+  searches,
+  searchMatcher,
+} from '@leyyo/search';
 describe('[6.8] memory engine', () => {
   afterEach(() => {
     searches.$testReset();
@@ -140,11 +146,10 @@ describe('[6.11] nested fields', () => {
       await testTool.rejectionCodeOf(engine.upsert('places', [{ id: 'p', address: 'Izmir' }])),
       'leyyo.search.invalid-document',
     );
-    assert.equal(
-      await testTool.rejectionCodeOf(
+    assert.ok(
+      (await testTool.rejectionOf(
         engine.search('places', { where: [{ name: 'address__city', op: 'eq', values: ['x'] }] }),
-      ),
-      'leyyo.search.invalid-request',
+      )) instanceof SearchRequestError,
     );
   });
 });

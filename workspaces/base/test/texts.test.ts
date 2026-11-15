@@ -11,6 +11,7 @@ import {
   SearchQueryError,
   SearchQuotaError,
   SearchRegexRefusedError,
+  SearchRequestError,
   SearchTimeoutError,
   SearchUnavailableError,
 } from '@leyyo/search';
@@ -33,6 +34,7 @@ describe('[2.1] en texts', () => {
       SearchQueryError,
       SearchQuotaError,
       SearchRegexRefusedError,
+      SearchRequestError,
       SearchTimeoutError,
       SearchUnavailableError,
     ];

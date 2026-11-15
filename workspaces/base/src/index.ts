@@ -42,6 +42,7 @@ export { SearchPatternLengthError } from './search-pattern-length.error.ts';
 export { SearchQueryError } from './search-query.error.ts';
 export { SearchQuotaError } from './search-quota.error.ts';
 export { SearchRegexRefusedError } from './search-regex-refused.error.ts';
+export { SearchRequestError } from './search-request.error.ts';
 export { SearchTimeoutError } from './search-timeout.error.ts';
 export { SearchUnavailableError } from './search-unavailable.error.ts';
 export type { SearchErrorClass } from './base.ts';
@@ -60,7 +61,7 @@ export {
   SearchMemorySetup,
   type MemorySearchData,
   type MemorySearchIndex,
-} from './memory.ts';
+} from './testing/memory.ts';
 export { searches, type SearchBaseClass, type SearchPool } from './pool.ts';
 export { searchQueryDsl, type SearchDslObject, type SearchQueryDsl } from './query-dsl.ts';
 export { SearchDirectionItems, type SearchDirection } from './search-direction.ts';

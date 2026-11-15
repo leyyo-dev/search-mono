@@ -48,6 +48,7 @@
     "SearchEngineError": "Search engine {{engine}} failed ({{op}})",
     "SearchPatternLengthError": "The pattern of {{field}} is longer than {{limit}} characters",
     "SearchRegexRefusedError": "The pattern of {{field}} may not be a regular expression",
+    "SearchRequestError": "The search on {{index}} is invalid: {{reason}}",
     "SearchTimeoutError": "Search engine {{engine}} did not finish the call in time ({{op}})"
   }
 }

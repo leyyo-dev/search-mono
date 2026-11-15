@@ -1,6 +1,6 @@
 import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { DeveloperError, Injectable, logger } from '@leyyo/core';
+import { DeveloperError, Injectable, logger, UnprocessableContentError } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   InjectSearch,
@@ -14,6 +14,7 @@ import {
   SearchQueryError,
   SearchQuotaError,
   SearchRegexRefusedError,
+  SearchRequestError,
   SearchTimeoutError,
   SearchUnavailableError,
 } from '@leyyo/search';
@@ -99,7 +100,7 @@ describe('[3.3] host', () => {
       logger.$testReset();
     }
     assert.equal(client.isClosed, true);
-    const failed = lines.filter((l) => l.level === 'error');
+    const failed = lines.filter((l) => l.level === 'warn');
     assert.equal(failed.length, 1);
     testMatch.like(failed[0], {
       message: 'a search engine failed to close',
@@ -138,6 +139,42 @@ describe('[3.3] host', () => {
     assert.equal(engine.opened.filter((c) => c.isClosed).length, 1);
     assert.equal(engine.native, live);
     assert.equal(live.isClosed, false);
+  });
+
+  test('[3.3.7] a second connect shares the open in flight; close waits for it and closes its client', async () => {
+    const engine = FakeEngine.create('slow').configure({}).attach();
+    let release = (): void => undefined;
+    engine.openGate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const connecting = engine.connect();
+    const second = engine.connect();
+    const closing = engine.close();
+    release();
+    await Promise.all([connecting, second, closing]);
+    assert.equal(engine.opened.length, 1);
+    assert.equal(engine.opened[0]?.isClosed, true);
+    assert.equal(engine.isConnected, false);
+  });
+
+  test('[3.3.8] a late client that fails to close is logged as a warning', async () => {
+    const engine = FakeEngine.create('late-broken').configure({ timeoutMs: 10 }).attach();
+    let release = (): void => undefined;
+    engine.openGate = new Promise((resolve) => {
+      release = resolve;
+    });
+    await assert.rejects(engine.connect(), SearchUnavailableError);
+    engine.failClose = fakeLibraryError('other', 'disk full');
+    const lines = logger.$testCapture();
+    try {
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    } finally {
+      logger.$testReset();
+    }
+    const failed = lines.filter((l) => l.message.includes('opened after the timeout'));
+    assert.equal(failed.length, 1);
+    testMatch.like(failed[0], { level: 'warn', fields: { engine: 'late-broken', op: 'connect' } });
   });
 });
 
@@ -360,6 +397,20 @@ describe('[3.5] documents and searches', () => {
       { name: 'id', op: 'in', values: ['x'], type: 'keyword', isArray: false },
     ]);
   });
+
+  test('[3.5.7] a query of no letter or digit finds nothing without asking the engine', async () => {
+    const engine = await opened();
+    await engine.upsert('items', [{ id: 'a', title: 'quiet harbor' }]);
+    testMatch.same(await engine.search('items', { query: '!!! ?' }), {
+      items: [],
+      limit: 20,
+      offset: 0,
+      total: 0,
+    });
+    testMatch.same(engine.native.queries, []);
+    await engine.search('items', { query: 'harbor!' });
+    assert.equal(engine.native.queries.length, 1);
+  });
 });
 
 describe('[3.6] checks of the arguments', () => {
@@ -443,12 +494,12 @@ describe('[3.6] checks of the arguments', () => {
 
   test('[3.6.4] a search has a page in the window and conditions that fit their fields', async () => {
     const engine = await opened();
-    const search = (request: object): Promise<string | undefined> =>
-      testTool.rejectionCodeOf(engine.search('items', request));
-    const invalid = 'leyyo.search.invalid-request';
+    const search = async (request: object): Promise<string | undefined> => {
+      const e = await testTool.rejectionOf(engine.search('items', request));
+      return e instanceof SearchRequestError ? 'invalid' : String(e);
+    };
+    const invalid = 'invalid';
     assert.equal(await search({ query: 1 }), invalid);
-    assert.equal(await search({ limit: 1.5 }), invalid);
-    assert.equal(await search({ offset: 0.5 }), invalid);
     const condition = (c: object): Promise<string | undefined> => search({ where: [c] });
     assert.equal(await condition({ name: 'missing', op: 'eq', values: ['x'] }), invalid);
     assert.equal(await condition({ name: 'title', op: 'eq', values: ['x'] }), invalid);
@@ -502,12 +553,11 @@ describe('[3.6] checks of the arguments', () => {
 
   test('[3.6.6] names of the object prototype are no declared fields', async () => {
     const engine = await opened();
-    const invalid = 'leyyo.search.invalid-request';
     for (const name of ['toString', 'constructor', 'hasOwnProperty', 'valueOf']) {
       const condition = engine.search('items', { where: [{ name, op: 'eq', values: ['x'] }] });
-      assert.equal(await testTool.rejectionCodeOf(condition), invalid);
+      assert.ok((await testTool.rejectionOf(condition)) instanceof SearchRequestError);
       const order = engine.search('items', { orderBy: [{ name, direction: 'asc' }] });
-      assert.equal(await testTool.rejectionCodeOf(order), invalid);
+      assert.ok((await testTool.rejectionOf(order)) instanceof SearchRequestError);
     }
     await engine.upsert('items', [{ id: 'p', toString: 'x', constructor: 1 }]);
     testMatch.same(await engine.get('items', ['p']), [{ id: 'p', toString: 'x', constructor: 1 }]);
@@ -530,6 +580,23 @@ describe('[3.6] checks of the arguments', () => {
     assert.equal(await matches('a'.repeat(SEARCH_PATTERN_MAX_LENGTH)), undefined);
     assert.equal(await matches('/'), undefined);
     assert.equal(engine.native.queries.length, 2);
+  });
+
+  test('[3.6.8] a user mistake is a SearchRequestError (422) with its reason; a fraction is rounded', async () => {
+    const engine = await opened();
+    const error = await testTool.rejectionOf(
+      engine.search('items', { where: [{ name: 'missing', op: 'eq', values: ['x'] }] }),
+    );
+    assert.ok(error instanceof SearchRequestError);
+    assert.ok(error instanceof UnprocessableContentError);
+    testMatch.like(error.params, { index: 'items', reason: 'missing is not a declared field' });
+    const window = async (request: object): Promise<[number, number]> => {
+      const result = await engine.search('items', request);
+      return [result.limit, result.offset];
+    };
+    testMatch.same(await window({ limit: 1.5, offset: 0.4 }), [2, 0]);
+    testMatch.same(await window({ limit: Number.NaN, offset: Infinity }), [20, 0]);
+    testMatch.same(await window({ limit: '5', offset: '3' }), [20, 0]);
   });
 });
 

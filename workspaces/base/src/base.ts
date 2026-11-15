@@ -15,6 +15,7 @@ import { SearchPatternLengthError } from './search-pattern-length.error.ts';
 import { SearchQueryError } from './search-query.error.ts';
 import { SearchQuotaError } from './search-quota.error.ts';
 import { SearchRegexRefusedError } from './search-regex-refused.error.ts';
+import { SearchRequestError } from './search-request.error.ts';
 import { SearchTimeoutError } from './search-timeout.error.ts';
 import { SearchUnavailableError } from './search-unavailable.error.ts';
 import { searchHooks, type SearchHook } from './hooks.ts';
@@ -407,6 +408,8 @@ const NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 const INDEX = /^[a-z][a-z0-9_]{2,62}$/;
 const FIELD = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 const ID = /^[A-Za-z0-9_-]{1,200}$/;
+/** A letter or a digit of any script: a query without one has no word to match. */
+const WORDY = /[\p{L}\p{N}]/u;
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/;
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 250;
@@ -504,6 +507,8 @@ export abstract class SearchBase<
   /** The driver, e.g. `meili`. */
   readonly tech: string;
   private _native: N | undefined;
+  /** The open in flight, so a second `connect` shares it and `close` waits for it. */
+  private _connecting: Promise<void> | undefined;
   private readonly _searchSettings: SearchSettings<O, C>;
   private readonly _searchLibrary: unknown;
   /** The connection's own hooks, from `.hook(...)` of its setup. */
@@ -645,15 +650,32 @@ export abstract class SearchBase<
 
   /**
    * Opens the connection; the lifecycle calls it at bootstrap, after the config is loaded. Does
-   * nothing when it is open.
+   * nothing when it is open; a call while an open is in flight waits for that one, so two clients
+   * are never opened at once.
    * @throws {SearchUnavailableError} and the other error classes, mapped from the library's error.
    */
   async connect(): Promise<void> {
     if (this._native !== undefined) {
       return;
     }
+    if (this._connecting !== undefined) {
+      return this._connecting;
+    }
     // A missing or wrong config is the config's error, never one of the engine.
     this.resolved();
+    const connecting = this._open();
+    this._connecting = connecting;
+    try {
+      await connecting;
+    } finally {
+      if (this._connecting === connecting) {
+        this._connecting = undefined;
+      }
+    }
+  }
+
+  /** Opens the client, then reports it to the hooks; `connect` keeps it in flight. */
+  private async _open(): Promise<void> {
     try {
       // A client that opens after the timeout is closed when it arrives, never left open.
       this._native = await this._withTimeout(
@@ -679,10 +701,15 @@ export abstract class SearchBase<
   }
 
   /**
-   * Closes the connection; the lifecycle calls it at shutdown. Does nothing when it is closed.
+   * Closes the connection; the lifecycle calls it at shutdown. Does nothing when it is closed. An
+   * open still in flight is waited for and its client closed, so none is left behind.
    * @throws {SearchEngineError} and the other error classes, mapped from the library's error.
    */
   async close(): Promise<void> {
+    if (this._connecting !== undefined) {
+      // Its failure belongs to the caller of `connect`; there is nothing to close then.
+      await this._connecting.catch(() => undefined);
+    }
     const native = this._native;
     if (native === undefined) {
       return;
@@ -873,7 +900,10 @@ export abstract class SearchBase<
 
   /**
    * Searches the index: the free text in its `text` fields, the conditions, the sort and the page.
-   * @throws {DeveloperError} `leyyo.search.unknown-index`, `leyyo.search.invalid-request`.
+   * A query that holds no letter or digit (`"!!!"`) has no word to match, so it finds nothing,
+   * without asking the engine; an empty query finds every document.
+   * @throws {DeveloperError} `leyyo.search.unknown-index`, `leyyo.search.unsupported-filter`.
+   * @throws {SearchRequestError} for a request that does not fit the index (a user's mistake).
    * @throws {SearchPatternLengthError} for a `matches` value over `SEARCH_PATTERN_MAX_LENGTH` characters.
    * @throws {SearchRegexRefusedError} for a `matches` value written as a regular expression.
    * @throws {SearchQueryError} when the index does not exist in the engine.
@@ -881,6 +911,15 @@ export abstract class SearchBase<
   async search(index: string, request: SearchRequest = {}): Promise<SearchResult> {
     const shape = this._knownShape(index);
     const query = this._queryOf(index, shape, request);
+    if (query.query !== '' && !WORDY.test(query.query)) {
+      return {
+        items: [],
+        limit: query.limit,
+        offset: query.offset,
+        total: 0,
+        ...(query.facets.length === 0 ? {} : { facets: this._trimmedFacets(query.facets, {}) }),
+      };
+    }
     const page = await this._call('search', (n) => this.searchDocuments(n, index, query));
     const flat = page.items.slice(0, query.limit);
     const highlight = request.highlight;
@@ -1149,7 +1188,7 @@ export abstract class SearchBase<
         pending.then(
           (value) =>
             late(value).catch((f: unknown) => {
-              log.error('a client that opened after the timeout failed to close', f, {
+              log.warn('a client that opened after the timeout failed to close', f, {
                 engine: this.name,
                 op,
               });
@@ -1476,6 +1515,14 @@ export abstract class SearchBase<
     return key.split(JOIN).join('.');
   }
 
+  /**
+   * A limit or an offset as an integer: a finite number rounded to the nearest one, anything else
+   * (missing, not a number, `NaN`, infinite) the default. The range is corrected by the caller.
+   */
+  private _integerOf(value: unknown, fallback: number): number {
+    return typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : fallback;
+  }
+
   /** @throws {DeveloperError} `leyyo.search.invalid-id`. */
   private _assertIds(index: string, ids: readonly string[]): void {
     const wrong = ids.find((i) => typeof i !== 'string' || !ID.test(i));
@@ -1494,23 +1541,22 @@ export abstract class SearchBase<
     }
   }
 
-  /** @throws {DeveloperError} `leyyo.search.invalid-request`. */
+  /**
+   * The request as drivers receive it. Everything in it may come from a user, so a mistake is a
+   * `SearchRequestError` (422), and a limit or an offset out of range is corrected (`g:pag.2.7`).
+   * @throws {SearchRequestError} for a request that does not fit the index.
+   */
   private _queryOf(index: string, shape: SearchIndexShape, request: SearchRequest): SearchQuery {
-    const invalid = (reason: string): DeveloperError =>
-      new DeveloperError('leyyo.search.invalid-request', `Invalid search: ${reason}`, {
-        engine: this.name,
-        index,
-        hint: 'A search is checked against the fields of the index and the limits of the leyyo list filters before any engine sees it.',
-        fix: "Use declared fields with an operator of their type and the right number of values, sort only by keyword, number, date fields or id, integers as limit and offset (corrected into 1 to 250 and offset + limit at most 1000): search('products', { query, where: [{ name: 'price', op: 'between', values: [10, 50] }], orderBy: [{ name: 'createdAt', direction: 'desc' }], limit: 20, offset: 0 }).",
-      });
+    const invalid = (reason: string): SearchRequestError =>
+      new SearchRequestError({ engine: this.name, index, reason });
     const query = request.query ?? '';
     if (typeof query !== 'string') {
       throw invalid('the query is a text');
     }
-    const asked = { limit: request.limit ?? DEFAULT_LIMIT, offset: request.offset ?? 0 };
-    if (!Number.isInteger(asked.limit) || !Number.isInteger(asked.offset)) {
-      throw invalid('the limit and the offset are integers');
-    }
+    const asked = {
+      limit: this._integerOf(request.limit, DEFAULT_LIMIT),
+      offset: this._integerOf(request.offset, 0),
+    };
     // Out of range is corrected, never refused (pag.2.7): the result says what was used.
     const limit = Math.min(Math.max(asked.limit, 1), MAX_LIMIT);
     const offset = Math.min(Math.max(asked.offset, 0), MAX_WINDOW - limit);
@@ -1595,7 +1641,7 @@ export abstract class SearchBase<
   private _whereItemOf(
     shape: SearchIndexShape,
     item: SearchWhere,
-    invalid: (reason: string) => DeveloperError,
+    invalid: (reason: string) => SearchRequestError,
     depth: number,
   ): SearchFilter {
     // A caller without types may give anything.
@@ -1645,7 +1691,7 @@ export abstract class SearchBase<
   private _clauseOf(
     shape: SearchIndexShape,
     condition: SearchCondition,
-    invalid: (reason: string) => DeveloperError,
+    invalid: (reason: string) => SearchRequestError,
   ): SearchClause {
     const { name, op, values } = condition;
     const key = this._fieldKeyOf(name);

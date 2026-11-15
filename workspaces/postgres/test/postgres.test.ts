@@ -178,7 +178,7 @@ describe('[3.1] PostgreSQL', { timeout: 60_000 }, () => {
           offset: 5,
           total: 2,
         });
-        assert.equal((await engine.search(index, { query: '!!!' })).total, 2);
+        assert.equal((await engine.search(index, { query: '!!!' })).total, 0);
       } finally {
         await engine.dropIndex(index);
       }
