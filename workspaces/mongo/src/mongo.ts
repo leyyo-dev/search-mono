@@ -33,6 +33,7 @@ import {
   type SearchValue,
 } from '@leyyo/search';
 import { SearchMongoConfig, type SearchMongoOptions } from './config/mongo.config.ts';
+import { mongoWildcard } from './wildcard.ts';
 
 /** The library's own options of `.native(...)`: those of the MongoDB client. */
 export type SearchMongoNative = Parameters<DocumentMongodbSetup['native']>[0];
@@ -150,8 +151,14 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
   /** The collections known to have the search index. */
   private readonly _known = new Set<string>();
   private _stamps = 0;
-  private _store: DocumentMongodb | undefined;
-  private _isOwned = false;
+  /**
+   * The store of `@leyyo/document-mongodb` behind each client it opened, its own or a shared one. A client that opened after
+   * the timeout of connect stays here until `shut` closes it, so it never takes the live one's place.
+   */
+  private readonly _opened = new Map<
+    mongodb.Db,
+    { readonly store: DocumentMongodb; readonly isOwned: boolean }
+  >();
 
   /** The setup of a MongoDB search engine. */
   static create(name?: string): SearchMongoSetup {
@@ -179,7 +186,7 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
 
   /** The store of `@leyyo/document-mongodb` it works on, its own or a shared one, once it is open. */
   get store(): DocumentMongodb | undefined {
-    return this._store;
+    return this.isConnected ? this._opened.get(this.native)?.store : undefined;
   }
 
   /**
@@ -206,19 +213,23 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
         e instanceof DocumentUnavailableError ? SearchUnavailableError : SearchEngineError;
       throw cls.from(e, { engine: this.name, op: 'connect' });
     }
-    this._store = store;
-    this._isOwned = shared === undefined;
-    return store.connected.db;
+    const db = store.connected.db;
+    this._opened.set(db, { store, isOwned: shared === undefined });
+    return db;
   }
 
-  protected async shut(): Promise<void> {
-    const store = this._store;
-    const isOwned = this._isOwned;
-    this._store = undefined;
-    this._isOwned = false;
-    this._known.clear();
-    if (isOwned) {
-      await store?.close();
+  protected async shut(native: mongodb.Db): Promise<void> {
+    // A late client of a shared connection is the live one's client too: it stays open.
+    if (this.isConnected && this.native === native) {
+      return;
+    }
+    const opened = this._opened.get(native);
+    this._opened.delete(native);
+    if (!this.isConnected) {
+      this._known.clear();
+    }
+    if (opened?.isOwned === true) {
+      await opened.store.close();
     }
   }
 
@@ -763,21 +774,8 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
       case 'contains':
         return { [path]: { $regex: escaped } };
       case 'matches':
-        return {
-          [path]: {
-            $regex: `^${String(first)
-              .split(/([*?])/)
-              .map((part) =>
-                part === '*'
-                  ? '.*'
-                  : part === '?'
-                    ? '.'
-                    : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
-              )
-              .join('')}$`,
-            $options: 's',
-          },
-        };
+        // Atomic groups, never `.*`: PCRE would backtrack (wildcard.ts).
+        return { [path]: { $regex: mongoWildcard.regexOf(String(first)) } };
       // A document never keeps a null: the field is missing.
       case 'null':
         return { [path]: { $exists: false } };

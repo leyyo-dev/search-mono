@@ -48,6 +48,30 @@ export class SearchRedisSetup extends SearchSetup<
   RedisClientOptions
 > {}
 
+/** The classes of node-redis for a reply of an error; a pipeline's is MultiErrorReply. */
+const REPLY_ERRORS: ReadonlySet<string> = new Set([
+  'ErrorReply',
+  'SimpleError',
+  'BlobError',
+  'MultiErrorReply',
+]);
+
+/**
+ * Error codes of Node.js sockets and name lookups for a connection that broke or could not be
+ * made. Any other code (`ERR_INVALID_ARG_TYPE`, ...) is a mistake, never a broken connection.
+ */
+const NETWORK_CODES: ReadonlySet<string> = new Set([
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ECONNABORTED',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'ETIMEDOUT',
+  'EPIPE',
+]);
+
 /** A reply of FT.SEARCH and FT.AGGREGATE (RESP3). */
 interface SearchReply {
   readonly total_results: number;
@@ -119,8 +143,14 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
   override readonly hasTypoSettings: boolean = true;
   private readonly _library: RedisClientOptions | undefined;
   private readonly _known = new Set<string>();
-  private _connection: CacheRedis | undefined;
-  private _isOwned = false;
+  /**
+   * The connection of `@leyyo/cache-redis` behind each client it opened, its own or a shared one. A client that opened after
+   * the timeout of connect stays here until `shut` closes it, so it never takes the live one's place.
+   */
+  private readonly _opened = new Map<
+    RedisSearchClient,
+    { readonly connection: CacheRedis; readonly isOwned: boolean }
+  >();
 
   /** The setup of a Redis search engine. */
   static create(name?: string): SearchRedisSetup {
@@ -148,7 +178,7 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
 
   /** The connection of `@leyyo/cache-redis` it works on, its own or a shared one, once it is open. */
   get connection(): CacheRedis | undefined {
-    return this._connection;
+    return this.isConnected ? this._opened.get(this.native)?.connection : undefined;
   }
 
   /**
@@ -186,20 +216,25 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
         throw e;
       }
     }
-    this._connection = shared ?? own;
-    this._isOwned = shared === undefined;
+    const connection = shared ?? own;
     // Both checks above guarantee a single server, so the client is a single one.
-    return this._connection.native as RedisClient;
+    const native = connection.native as RedisClient;
+    this._opened.set(native, { connection, isOwned: shared === undefined });
+    return native;
   }
 
-  protected async shut(): Promise<void> {
-    const connection = this._connection;
-    const isOwned = this._isOwned;
-    this._connection = undefined;
-    this._isOwned = false;
-    this._known.clear();
-    if (isOwned) {
-      await connection?.close();
+  protected async shut(native: RedisSearchClient): Promise<void> {
+    // A late client of a shared connection is the live one's client too: it stays open.
+    if (this.isConnected && this.native === native) {
+      return;
+    }
+    const opened = this._opened.get(native);
+    this._opened.delete(native);
+    if (!this.isConnected) {
+      this._known.clear();
+    }
+    if (opened?.isOwned === true) {
+      await opened.connection.close();
     }
   }
 
@@ -490,15 +525,20 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
     if (!(e instanceof Error)) {
       return undefined;
     }
-    if (/^(WRONGPASS|NOAUTH|NOPERM)/.test(e.message)) {
+    // A pipeline (`multi().exec()`) fails with a MultiErrorReply; its first failed reply says why.
+    const replies = 'replies' in e && Array.isArray(e.replies) ? (e.replies as unknown[]) : [];
+    const failed = replies.find((r) => r instanceof Error);
+    const reply = failed instanceof Error ? failed : e;
+    if (/^(WRONGPASS|NOAUTH|NOPERM)/.test(reply.message)) {
       return SearchAuthenticationError;
     }
-    if (e.message.startsWith('OOM')) {
+    if (reply.message.startsWith('OOM')) {
       return SearchQuotaError;
     }
-    // node-redis gives the replies of errors as SimpleError and BlobError.
+    // node-redis gives the replies of errors as SimpleError and BlobError, a pipeline's as
+    // MultiErrorReply.
     const kind = e.constructor.name;
-    if (kind === 'SimpleError' || kind === 'BlobError' || kind === 'ErrorReply') {
+    if (REPLY_ERRORS.has(reply.constructor.name) || REPLY_ERRORS.has(kind)) {
       return SearchQueryError;
     }
     // node-redis's own errors keep the name `Error`; their class tells them apart. A command that
@@ -514,7 +554,7 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
         n === 'ClientClosedError' ||
         n === 'ClientOfflineError',
     ) ||
-      (typeof code === 'string' && code.startsWith('E'))
+      (typeof code === 'string' && NETWORK_CODES.has(code))
       ? SearchUnavailableError
       : undefined;
   }

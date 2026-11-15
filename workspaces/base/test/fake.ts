@@ -56,6 +56,12 @@ export class FakeSetup extends SearchSetup<FakeEngine, SearchOptions> {}
 export class FakeEngine extends SearchBase<FakeClient> {
   /** When set, `open` fails with it. */
   failOpen: Error | undefined;
+  /** When set, `shut` fails with it. */
+  failClose: Error | undefined;
+  /** When set, `open` waits for it before it gives the client. */
+  openGate: Promise<void> | undefined;
+  /** Every client `open` gave. */
+  readonly opened: FakeClient[] = [];
   static create(name?: string): FakeSetup {
     return new FakeSetup(
       name,
@@ -77,20 +83,26 @@ export class FakeEngine extends SearchBase<FakeClient> {
     return this.resolved();
   }
 
-  protected open(): Promise<FakeClient> {
+  protected async open(): Promise<FakeClient> {
+    await this.openGate;
     if (this.failOpen !== undefined) {
-      return Promise.reject(this.failOpen);
+      throw this.failOpen;
     }
-    return Promise.resolve({
+    const client: FakeClient = {
       calls: [],
       documents: new Map(),
       shapes: new Map(),
       queries: [],
       isClosed: false,
-    });
+    };
+    this.opened.push(client);
+    return client;
   }
 
   protected shut(native: FakeClient): Promise<void> {
+    if (this.failClose !== undefined) {
+      return Promise.reject(this.failClose);
+    }
     native.isClosed = true;
     return Promise.resolve();
   }

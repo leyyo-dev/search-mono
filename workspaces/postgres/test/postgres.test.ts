@@ -89,9 +89,10 @@ describe('[3.1] PostgreSQL', { timeout: 60_000 }, () => {
     // Before connect the connection is not known: everything but the limits is SearchEngineError.
     expect(engine.mapError(pgError('42P01'))).toBeInstanceOf(SearchEngineError);
     expect(engine.mapError(pgError('53300'))).toBeInstanceOf(SearchQuotaError);
-    (engine as unknown as { _database: SqlPostgres })._database = SqlPostgres.create('pg')
-      .configure(NOWHERE)
-      .$leyyo.build();
+    // Once open, the connection of @leyyo/sql-postgres maps the errors.
+    vi.spyOn(engine, 'database', 'get').mockReturnValue(
+      SqlPostgres.create('pg').configure(NOWHERE).$leyyo.build(),
+    );
     expect(engine.mapError(pgError('42P01'))).toBeInstanceOf(SearchQueryError);
     expect(engine.mapError(pgError('28P01'))).toBeInstanceOf(SearchAuthenticationError);
     expect(engine.mapError(pgError('54000'))).toBeInstanceOf(SearchQuotaError);
@@ -211,16 +212,19 @@ describe('[3.1] PostgreSQL', { timeout: 60_000 }, () => {
   it('[3.1.8] shares an attached connection with the same parameters, else opens its own', async () => {
     const root = SqlPostgres.create('app').configure(NOWHERE).attach();
     const opened = vi.spyOn(root, 'connect').mockResolvedValue();
+    // The stub leaves the root closed; its pool is a stand-in, so the shared one opens on it.
+    vi.spyOn(root, 'native', 'get').mockReturnValue({} as never);
     const shared = SearchPostgres.create('shared').configure(NOWHERE).attach();
-    // Shared: the root is opened (the stub leaves it closed, so its pool is not there yet).
-    await expect(shared.connect()).rejects.toMatchObject({ code: 'leyyo.sql.not-open' });
+    // Shared: the root is opened, and its pool is the one of the shared connection.
+    await shared.connect();
     expect(opened).toHaveBeenCalledOnce();
     expect(shared.database).toBe(root);
     // The schema and the timeout are the engine's own fields: they don't keep it from sharing.
     const schema = SearchPostgres.create('schema')
       .configure({ ...NOWHERE, schema: 'search', timeoutMs: 5000 })
       .attach();
-    await expect(schema.connect()).rejects.toMatchObject({ code: 'leyyo.sql.not-open' });
+    await schema.connect();
+    expect(schema.database).toBe(root);
     expect(opened).toHaveBeenCalledTimes(2);
     // Another database, or other options of pg: a connection of its own.
     const own = vi.spyOn(SqlPostgres.prototype, 'connect');
@@ -285,9 +289,10 @@ describe('[3.1] PostgreSQL', { timeout: 60_000 }, () => {
 
   it('[3.1.11] a duplicate key and a failed integrity rule are SearchQueryError', () => {
     const engine = SearchPostgres.create().configure(NOWHERE).attach();
-    (engine as unknown as { _database: SqlPostgres })._database = SqlPostgres.create('pg')
-      .configure(NOWHERE)
-      .$leyyo.build();
+    // Once open, the connection of @leyyo/sql-postgres maps the errors.
+    vi.spyOn(engine, 'database', 'get').mockReturnValue(
+      SqlPostgres.create('pg').configure(NOWHERE).$leyyo.build(),
+    );
     // unique_violation, not_null_violation, foreign_key_violation, check_violation
     for (const code of ['23505', '23502', '23503', '23514']) {
       expect(engine.mapError(pgError(code))).toBeInstanceOf(SearchQueryError);

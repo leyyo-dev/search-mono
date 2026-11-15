@@ -1,5 +1,6 @@
 import type { HookSet } from '@leyyo/core';
-import { SearchQueryError, type SearchErrorClass } from './errors.ts';
+import { SearchQueryError } from './search-query.error.ts';
+import type { SearchErrorClass } from './base.ts';
 import type { SearchHook } from './hooks.ts';
 import { searchMatcher } from './matcher.ts';
 import { SearchSetup } from './setup.ts';

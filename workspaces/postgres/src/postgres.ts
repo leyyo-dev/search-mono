@@ -152,8 +152,14 @@ export class SearchPostgres extends SearchBase<PgPool, SearchPostgresOptions> {
   override readonly hasFieldWeights: boolean = true;
   override readonly hasSynonyms: boolean = true;
   private readonly _library: SearchPostgresNative | undefined;
-  private _database: SqlPostgres | undefined;
-  private _isOwned = false;
+  /**
+   * The connection of `@leyyo/sql-postgres` behind each client it opened, its own or a shared one. A client that opened after
+   * the timeout of connect stays here until `shut` closes it, so it never takes the live one's place.
+   */
+  private readonly _opened = new Map<
+    PgPool,
+    { readonly database: SqlPostgres; readonly isOwned: boolean }
+  >();
 
   /** The setup of a PostgreSQL search engine. */
   static create(name?: string): SearchPostgresSetup {
@@ -181,7 +187,7 @@ export class SearchPostgres extends SearchBase<PgPool, SearchPostgresOptions> {
 
   /** The connection of `@leyyo/sql-postgres` it works on, its own or a shared one, once it is open. */
   get database(): SqlPostgres | undefined {
-    return this._database;
+    return this.isConnected ? this._opened.get(this.native)?.database : undefined;
   }
 
   /**
@@ -202,18 +208,19 @@ export class SearchPostgres extends SearchBase<PgPool, SearchPostgresOptions> {
     } catch (e) {
       throw this._fromSql(e, 'connect');
     }
-    this._database = database;
-    this._isOwned = shared === undefined;
+    this._opened.set(database.native, { database, isOwned: shared === undefined });
     return database.native;
   }
 
-  protected async shut(): Promise<void> {
-    const database = this._database;
-    const isOwned = this._isOwned;
-    this._database = undefined;
-    this._isOwned = false;
-    if (isOwned) {
-      await database?.close();
+  protected async shut(native: PgPool): Promise<void> {
+    // A late client of a shared connection is the live one's client too: it stays open.
+    if (this.isConnected && this.native === native) {
+      return;
+    }
+    const opened = this._opened.get(native);
+    this._opened.delete(native);
+    if (opened?.isOwned === true) {
+      await opened.database.close();
     }
   }
 
@@ -222,11 +229,11 @@ export class SearchPostgres extends SearchBase<PgPool, SearchPostgresOptions> {
   }
 
   protected async existsIndex(native: PgPool, index: string): Promise<boolean> {
-    const result = await native.query<{ found: boolean }>(
-      'SELECT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = $1 AND tablename = $2) AS found',
+    const result = await native.query<{ isFound: boolean }>(
+      'SELECT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = $1 AND tablename = $2) AS "isFound"',
       [this._schema(), index],
     );
-    return result.rows[0]?.found === true;
+    return result.rows[0]?.isFound === true;
   }
 
   protected async makeIndex(native: PgPool, index: string, shape: SearchIndexShape): Promise<void> {
@@ -425,7 +432,7 @@ export class SearchPostgres extends SearchBase<PgPool, SearchPostgresOptions> {
     if (code !== undefined && TIMEOUT_STATES.has(code)) {
       return SearchTimeoutError;
     }
-    const mapped = this._database?.mapError(e);
+    const mapped = this.database?.mapError(e);
     return SQL_CLASSES.find(([sql]) => mapped instanceof (sql as typeof SqlQueryError))?.[1];
   }
 

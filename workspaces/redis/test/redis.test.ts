@@ -2,10 +2,12 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { config, envSource, registry, Sealed } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { cache } from '@leyyo/cache';
-import { CacheRedis, SocketClosedUnexpectedlyError } from '@leyyo/cache-redis';
+import { CacheRedis, ErrorReply, SocketClosedUnexpectedlyError } from '@leyyo/cache-redis';
 import {
   SearchAuthenticationError,
+  SearchEngineError,
   SearchQueryError,
+  SearchQuotaError,
   SearchTimeoutError,
   SearchUnavailableError,
   searches,
@@ -329,5 +331,58 @@ describe('[3.3] errors of node-redis', () => {
     expect(engine.mapError(new Error('WRONGPASS invalid username-password pair'))).toBeInstanceOf(
       SearchAuthenticationError,
     );
+  });
+
+  it('[3.3.2] only a network code is SearchUnavailableError; a Node.js ERR_* code is a mistake', () => {
+    const engine = SearchRedis.create('codes').configure({ url: NOWHERE }).attach();
+    const withCode = (code: string): Error => Object.assign(new Error(code), { code });
+    for (const code of ['ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'EAI_AGAIN', 'EPIPE']) {
+      expect(engine.mapError(withCode(code))).toBeInstanceOf(SearchUnavailableError);
+    }
+    for (const code of ['ERR_INVALID_ARG_TYPE', 'ERR_OUT_OF_RANGE', 'ENOENT']) {
+      const mapped = engine.mapError(withCode(code));
+      expect(mapped).toBeInstanceOf(SearchEngineError);
+      expect(mapped).not.toBeInstanceOf(SearchUnavailableError);
+    }
+  });
+
+  it('[3.3.3] a failed pipeline is classified by its first failed reply', () => {
+    const engine = SearchRedis.create('pipeline').configure({ url: NOWHERE }).attach();
+    const pipeline = (...replies: unknown[]): Error =>
+      Object.assign(ofClass('MultiErrorReply'), { replies });
+    expect(
+      engine.mapError(pipeline('OK', new ErrorReply('OOM command not allowed'))),
+    ).toBeInstanceOf(SearchQuotaError);
+    expect(engine.mapError(pipeline(new ErrorReply('NOPERM no rights')))).toBeInstanceOf(
+      SearchAuthenticationError,
+    );
+    expect(engine.mapError(pipeline(new ErrorReply('ERR unknown index')))).toBeInstanceOf(
+      SearchQueryError,
+    );
+  });
+});
+
+describe.skipIf(url === undefined)('[3.4] a client that opens after the timeout', () => {
+  afterEach(() => {
+    searches.$testReset();
+    cache.$testReset();
+  });
+
+  it('[3.4.1] shut closes the client it is given, never the live connection', async () => {
+    const engine = attach('late');
+    await engine.connect();
+    const live = engine.connection;
+    // What a connect that timed out does when its open arrives: the base passes the late client.
+    const driver = engine as unknown as {
+      open(): Promise<{ readonly isOpen: boolean }>;
+      shut(native: unknown): Promise<void>;
+    };
+    const late = await driver.open();
+    await driver.shut(late);
+    expect(late.isOpen).toBe(false);
+    expect(engine.connection).toBe(live);
+    expect(engine.native.isOpen).toBe(true);
+    expect(await engine.hasIndex('leyyo_late')).toBe(false);
+    await engine.close();
   });
 });

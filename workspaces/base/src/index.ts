@@ -36,17 +36,15 @@ export {
   type SearchScalar,
   type SearchValue,
 } from './base.ts';
-export {
-  SearchAuthenticationError,
-  SearchEngineError,
-  SearchPatternLengthError,
-  SearchQueryError,
-  SearchQuotaError,
-  SearchRegexRefusedError,
-  SearchTimeoutError,
-  SearchUnavailableError,
-  type SearchErrorClass,
-} from './errors.ts';
+export { SearchAuthenticationError } from './search-authentication.error.ts';
+export { SearchEngineError } from './search-engine.error.ts';
+export { SearchPatternLengthError } from './search-pattern-length.error.ts';
+export { SearchQueryError } from './search-query.error.ts';
+export { SearchQuotaError } from './search-quota.error.ts';
+export { SearchRegexRefusedError } from './search-regex-refused.error.ts';
+export { SearchTimeoutError } from './search-timeout.error.ts';
+export { SearchUnavailableError } from './search-unavailable.error.ts';
+export type { SearchErrorClass } from './base.ts';
 export { SearchHost } from './host.ts';
 export type { SearchHook } from './hooks.ts';
 export { InjectSearch } from './inject.ts';

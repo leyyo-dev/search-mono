@@ -154,8 +154,14 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
   override readonly hasTypoSettings: boolean = true;
   private readonly _library: SearchCouchbaseNative | undefined;
   private readonly _known = new Set<string>();
-  private _store: DocumentCouchbase | undefined;
-  private _isOwned = false;
+  /**
+   * The store of `@leyyo/document-couchbase` behind each client it opened, its own or a shared one. A client that opened after
+   * the timeout of connect stays here until `shut` closes it, so it never takes the live one's place.
+   */
+  private readonly _opened = new Map<
+    couchbase.Scope,
+    { readonly store: DocumentCouchbase; readonly isOwned: boolean }
+  >();
 
   /** The setup of a Couchbase search engine. */
   static create(name?: string): SearchCouchbaseSetup {
@@ -183,7 +189,7 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
 
   /** The store of `@leyyo/document-couchbase` it works on, its own or a shared one, once it is open. */
   get store(): DocumentCouchbase | undefined {
-    return this._store;
+    return this.isConnected ? this._opened.get(this.native)?.store : undefined;
   }
 
   /**
@@ -220,19 +226,22 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
       }
       throw e;
     }
-    this._store = store;
-    this._isOwned = shared === undefined;
+    this._opened.set(scope, { store, isOwned: shared === undefined });
     return scope;
   }
 
-  protected async shut(): Promise<void> {
-    const store = this._store;
-    const isOwned = this._isOwned;
-    this._store = undefined;
-    this._isOwned = false;
-    this._known.clear();
-    if (isOwned) {
-      await store?.close();
+  protected async shut(native: couchbase.Scope): Promise<void> {
+    // A late client of a shared connection is the live one's client too: it stays open.
+    if (this.isConnected && this.native === native) {
+      return;
+    }
+    const opened = this._opened.get(native);
+    this._opened.delete(native);
+    if (!this.isConnected) {
+      this._known.clear();
+    }
+    if (opened?.isOwned === true) {
+      await opened.store.close();
     }
   }
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { DeveloperError, Injectable } from '@leyyo/core';
+import { DeveloperError, Injectable, logger } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import {
   InjectSearch,
@@ -79,6 +79,61 @@ describe('[3.3] host', () => {
       engine: 'broken',
       op: 'connect',
     });
+  });
+
+  it('[3.3.4] a connection that fails to close is logged with its name; the others still close', async () => {
+    const broken = FakeEngine.create('broken').configure({}).attach();
+    const other = FakeEngine.create('other').configure({}).attach();
+    await broken.connect();
+    await other.connect();
+    const client = other.native;
+    broken.failClose = fakeLibraryError('other', 'disk full');
+    const lines = logger.$testCapture();
+    try {
+      await new SearchHost().close();
+    } finally {
+      logger.$testReset();
+    }
+    expect(client.isClosed).toBe(true);
+    const failed = lines.filter((l) => l.level === 'error');
+    expect(failed).toHaveLength(1);
+    expect(failed[0]).toMatchObject({
+      message: 'a search engine failed to close',
+      fields: { engine: 'broken' },
+    });
+    expect(failed[0]?.error).toBeDefined();
+  });
+
+  it('[3.3.5] a client that opens after the timeout of connect is closed when it arrives', async () => {
+    const engine = FakeEngine.create('late').configure({ timeoutMs: 10 }).attach();
+    let release = (): void => undefined;
+    engine.openGate = new Promise((resolve) => {
+      release = resolve;
+    });
+    await expect(engine.connect()).rejects.toThrow(SearchUnavailableError);
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(engine.opened).toHaveLength(1);
+    expect(engine.opened[0]?.isClosed).toBe(true);
+    expect(engine.isConnected).toBe(false);
+  });
+
+  it('[3.3.6] a late client is closed without touching the connection opened since', async () => {
+    const engine = FakeEngine.create('retry').configure({ timeoutMs: 10 }).attach();
+    let release = (): void => undefined;
+    engine.openGate = new Promise((resolve) => {
+      release = resolve;
+    });
+    await expect(engine.connect()).rejects.toThrow(SearchUnavailableError);
+    engine.openGate = undefined;
+    await engine.connect();
+    const live = engine.native;
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(engine.opened).toHaveLength(2);
+    expect(engine.opened.filter((c) => c.isClosed)).toHaveLength(1);
+    expect(engine.native).toBe(live);
+    expect(live.isClosed).toBe(false);
   });
 });
 

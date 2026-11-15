@@ -1,14 +1,17 @@
 import {
   connections,
+  logger,
   Injectable,
   type Connection,
   OnBootstrap,
   OnShutdown,
   packageGuard,
 } from '@leyyo/core';
-import { SearchUnavailableError } from './errors.ts';
+import { SearchUnavailableError } from './search-unavailable.error.ts';
 import { searchMetrics } from './metrics.ts';
 import { searches, type SearchPoolImpl } from './pool.ts';
+
+const log = logger.named('leyyo.search');
 
 // The pool with the methods the package uses itself.
 const enginePool = searches as SearchPoolImpl;
@@ -42,11 +45,21 @@ export class SearchHost {
     await this._attachInfra();
   }
 
-  /** Closes every connection; one that fails to close does not keep the others open. */
+  /**
+   * Closes every connection; one that fails to close does not keep the others open, and its error
+   * is logged.
+   */
   @OnShutdown()
   async close(): Promise<void> {
     connections.stop('search');
-    await Promise.allSettled(enginePool.list().map((d) => d.close()));
+    const list = enginePool.list();
+    const results = await Promise.allSettled(list.map((d) => d.close()));
+    // A failed close may lose data (a store that writes on close); it is never silent.
+    results.forEach((r, index) => {
+      if (r.status === 'rejected') {
+        log.error('a search engine failed to close', r.reason, { engine: list[index]?.name });
+      }
+    });
   }
 
   /**

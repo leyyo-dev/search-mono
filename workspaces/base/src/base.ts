@@ -9,17 +9,14 @@ import {
   type HookSet,
   type SourceSettings,
 } from '@leyyo/core';
-import {
-  SearchAuthenticationError,
-  SearchEngineError,
-  SearchPatternLengthError,
-  SearchQueryError,
-  SearchQuotaError,
-  SearchRegexRefusedError,
-  SearchTimeoutError,
-  SearchUnavailableError,
-  type SearchErrorClass,
-} from './errors.ts';
+import { SearchAuthenticationError } from './search-authentication.error.ts';
+import { SearchEngineError } from './search-engine.error.ts';
+import { SearchPatternLengthError } from './search-pattern-length.error.ts';
+import { SearchQueryError } from './search-query.error.ts';
+import { SearchQuotaError } from './search-quota.error.ts';
+import { SearchRegexRefusedError } from './search-regex-refused.error.ts';
+import { SearchTimeoutError } from './search-timeout.error.ts';
+import { SearchUnavailableError } from './search-unavailable.error.ts';
 import { searchHooks, type SearchHook } from './hooks.ts';
 import { searchMetrics } from './metrics.ts';
 import { searchHighlighter } from './highlighter.ts';
@@ -27,6 +24,15 @@ import { SearchDirectionItems, type SearchDirection } from './search-direction.t
 import { SearchFieldTypeItems, type SearchFieldType } from './search-field-type.ts';
 import { SearchFilterOpItems, type SearchFilterOp } from './search-filter-op.ts';
 import { SearchLanguageItems, type SearchLanguage } from './search-language.ts';
+
+/** One of the error classes of the package; a driver maps the errors of its library to them. */
+export type SearchErrorClass =
+  | typeof SearchUnavailableError
+  | typeof SearchAuthenticationError
+  | typeof SearchTimeoutError
+  | typeof SearchQuotaError
+  | typeof SearchQueryError
+  | typeof SearchEngineError;
 
 /** A single value of a field. */
 export type SearchScalar = string | number | boolean;
@@ -644,7 +650,12 @@ export abstract class SearchBase<
     // A missing or wrong config is the config's error, never one of the engine.
     this.resolved();
     try {
-      this._native = await this._withTimeout('connect', () => this.open());
+      // A client that opens after the timeout is closed when it arrives, never left open.
+      this._native = await this._withTimeout(
+        'connect',
+        () => this.open(),
+        (late) => this.shut(late),
+      );
     } catch (e) {
       throw this.mapError(e, 'connect');
     }
@@ -1095,22 +1106,45 @@ export abstract class SearchBase<
   /**
    * Runs a call, failing when it takes longer than the timeout: opening the connection with
    * `SearchUnavailableError` (there is no connection yet), any other call with `SearchTimeoutError`,
-   * which leaves the connection up.
+   * which leaves the connection up. A value the call still gives after the timeout goes to `late`
+   * (a client to close), if given; a failure there is logged.
    */
-  private async _withTimeout<T>(op: string, call: () => Promise<T>): Promise<T> {
+  private async _withTimeout<T>(
+    op: string,
+    call: () => Promise<T>,
+    late?: (value: T) => Promise<void>,
+  ): Promise<T> {
     const timeoutMs = this.resolved().timeoutMs;
     if (timeoutMs === undefined) {
       return call();
     }
     let timer: NodeJS.Timeout | undefined;
+    const state = { isExpired: false };
     const expired = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
+        state.isExpired = true;
         const cls = op === 'connect' ? SearchUnavailableError : SearchTimeoutError;
         reject(new cls({ engine: this.name, op, timeoutMs }));
       }, timeoutMs);
     });
+    const pending = call();
     try {
-      return await Promise.race([call(), expired]);
+      return await Promise.race([pending, expired]);
+    } catch (e) {
+      if (state.isExpired && late !== undefined) {
+        // A call that fails late opened nothing; a client that fails to close is logged.
+        pending.then(
+          (value) =>
+            late(value).catch((f: unknown) => {
+              log.error('a client that opened after the timeout failed to close', f, {
+                engine: this.name,
+                op,
+              });
+            }),
+          () => undefined,
+        );
+      }
+      throw e;
     } finally {
       clearTimeout(timer);
     }
