@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
 import {
   config,
   ConfigLoadError,
@@ -8,7 +9,7 @@ import {
   sourceHookTool,
   type SourceOpened,
 } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   SearchAuthenticationError,
   SearchQueryError,
@@ -38,41 +39,39 @@ describe('[3.1] Meilisearch', { timeout: 60_000 }, () => {
     searches.$testReset();
   });
 
-  it('[3.1.1] a server that cannot be reached stops connect', async () => {
+  test('[3.1.1] a server that cannot be reached stops connect', async () => {
     const engine = SearchMeili.create('missing')
       .configure({ url: 'http://127.0.0.1:1' })
       .native({ timeout: 1000 })
       .attach();
-    await expect(engine.connect()).rejects.toThrow(SearchUnavailableError);
-    expect(engine.isConnected).toBe(false);
+    await assert.rejects(engine.connect(), SearchUnavailableError);
+    assert.equal(engine.isConnected, false);
   });
 
-  it.skipIf(url === undefined)('[3.1.2] a wrong API key stops connect', async () => {
+  test.skipIf(url === undefined)('[3.1.2] a wrong API key stops connect', async () => {
     const engine = SearchMeili.create('wrong-key')
       .configure({ url: url ?? '', apiKey: 'wrong-key' })
       .attach();
-    await expect(engine.connect()).rejects.toThrow(SearchAuthenticationError);
-    expect(engine.isConnected).toBe(false);
+    await assert.rejects(engine.connect(), SearchAuthenticationError);
+    assert.equal(engine.isConnected, false);
   });
 
-  it.skipIf(url === undefined)(
+  test.skipIf(url === undefined)(
     '[3.1.3] a write to a missing index fails instead of making it',
     async () => {
       const engine = attach('no-auto-index');
       await engine.connect();
       const index = `leyyo_auto_${String(process.pid)}`;
       engine.define(index, { fields: { title: 'text' } });
-      await expect(engine.upsert(index, [{ id: 'a', title: 'x' }])).rejects.toThrow(
-        SearchQueryError,
-      );
-      await expect(engine.delete(index, ['a'])).rejects.toThrow(SearchQueryError);
-      await expect(engine.get(index, ['a'])).rejects.toThrow(SearchQueryError);
-      expect(await engine.hasIndex(index)).toBe(false);
+      await assert.rejects(engine.upsert(index, [{ id: 'a', title: 'x' }]), SearchQueryError);
+      await assert.rejects(engine.delete(index, ['a']), SearchQueryError);
+      await assert.rejects(engine.get(index, ['a']), SearchQueryError);
+      assert.equal(await engine.hasIndex(index), false);
       await engine.close();
     },
   );
 
-  it.skipIf(url === undefined)(
+  test.skipIf(url === undefined)(
     '[3.1.4] quotes texts in filters, and sorts before relevance',
     async () => {
       const engine = attach('quoting');
@@ -88,12 +87,18 @@ describe('[3.1] Meilisearch', { timeout: 60_000 }, () => {
       const found = await engine.search(index, {
         where: [{ name: 'code', op: 'eq', values: ['say "hi" \\ there'] }],
       });
-      expect(found.items.map((d) => d.id)).toEqual(['a']);
+      testMatch.same(
+        found.items.map((d) => d.id),
+        ['a'],
+      );
       const sorted = await engine.search(index, {
         query: 'harbor',
         orderBy: [{ name: 'rank', direction: 'desc' }],
       });
-      expect(sorted.items.map((d) => d.id)).toEqual(['b', 'a']);
+      testMatch.same(
+        sorted.items.map((d) => d.id),
+        ['b', 'a'],
+      );
       await engine.dropIndex(index);
       await engine.close();
     },
@@ -107,7 +112,7 @@ describe('[3.2] config', () => {
     vi.unstubAllEnvs();
   });
 
-  it('[3.2.1] reads SEARCH_MEILI_*, and SEARCH_MEILI_<NAME>_* for a named engine', () => {
+  test('[3.2.1] reads SEARCH_MEILI_*, and SEARCH_MEILI_<NAME>_* for a named engine', () => {
     vi.stubEnv('SEARCH_MEILI_URL', 'http://meili:7700');
     vi.stubEnv('SEARCH_MEILI_API_KEY', 'secret');
     vi.stubEnv('SEARCH_MEILI_TIMEOUT_MS', '5000');
@@ -115,28 +120,28 @@ describe('[3.2] config', () => {
     const main = SearchMeili.create().configure(SEARCH_MEILI_CONFIG).attach();
     const docs = SearchMeili.create('docs').configure(SEARCH_MEILI_CONFIG).attach();
     config.load({ sources: [envSource()] });
-    expect(main.$leyyo.options()).toMatchObject({
+    testMatch.like(main.$leyyo.options(), {
       url: 'http://meili:7700',
       apiKey: 'secret',
       timeoutMs: 5000,
     });
-    expect(docs.$leyyo.options()).toMatchObject({ url: 'http://docs:7700' });
+    testMatch.like(docs.$leyyo.options(), { url: 'http://docs:7700' });
   });
 
-  it('[3.2.2] a missing config stops connect with the config error', async () => {
+  test('[3.2.2] a missing config stops connect with the config error', async () => {
     vi.stubEnv('SEARCH_MEILI_URL', undefined);
     const engine = SearchMeili.create().configure(SEARCH_MEILI_CONFIG).attach();
     config.load({ sources: [envSource()] });
-    await expect(engine.connect()).rejects.toBeInstanceOf(ConfigLoadError);
+    await assert.rejects(engine.connect(), ConfigLoadError);
   });
 
-  it('[3.2.3] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
+  test('[3.2.3] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
     const sealed = registry.get(Sealed);
     const fields: (keyof SearchMeiliConfig)[] = ['url', 'apiKey', 'timeoutMs'];
-    expect(fields.filter((f) => registry.has(SearchMeiliConfig, sealed, f))).toEqual([
-      'url',
-      'apiKey',
-    ]);
+    testMatch.same(
+      fields.filter((f) => registry.has(SearchMeiliConfig, sealed, f)),
+      ['url', 'apiKey'],
+    );
   });
 });
 
@@ -146,7 +151,7 @@ describe('[3.3] hooks', () => {
     vi.restoreAllMocks();
   });
 
-  it('[3.3.1] a @Secret field given in options goes out as a digest, never in clear', async () => {
+  test('[3.3.1] a @Secret field given in options goes out as a digest, never in clear', async () => {
     // No server: the client is not created, only the base's open and close run.
     const proto = SearchMeili.prototype as unknown as {
       open(): Promise<unknown>;
@@ -163,13 +168,13 @@ describe('[3.3] hooks', () => {
     await engine.connect();
     await engine.close();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(opened[0]).toMatchObject({
+    testMatch.like(opened[0], {
       area: 'search',
       tech: 'meili',
       given: 'options',
       fields: { url: 'http://meili:7700' },
     });
-    expect(opened[0]?.fields['apiKey']).toEqual(sourceHookTool.digest('Fener77!!', key));
-    expect(JSON.stringify(opened)).not.toContain('Fener77');
+    testMatch.same(opened[0]?.fields['apiKey'], sourceHookTool.digest('Fener77!!', key));
+    assert.ok(!JSON.stringify(opened).includes('Fener77'));
   });
 });

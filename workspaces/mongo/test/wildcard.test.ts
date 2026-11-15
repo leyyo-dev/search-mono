@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { searchMatcher, type SearchClause } from '@leyyo/search';
 import { mongoWildcard } from '../src/wildcard.ts';
 
@@ -46,7 +47,7 @@ function jsOf(source: string): RegExp {
 }
 
 describe('[4.1] matches patterns for MongoDB', () => {
-  it('[4.1.1] the regular expression matches what the matcher matches', () => {
+  test('[4.1.1] the regular expression matches what the matcher matches', () => {
     const cases: [string, string][] = [
       ['a*c', 'abbc'],
       ['a*c', 'ab\nc'],
@@ -71,22 +72,23 @@ describe('[4.1] matches patterns for MongoDB', () => {
       ['*X', 'aX'],
     ];
     for (const [pattern, text] of cases) {
-      expect(
+      assert.equal(
         jsOf(mongoWildcard.regexOf(pattern)).test(text),
+        searchMatcher.matches({ id: 'd', s: text }, [clause(pattern)]),
         `${JSON.stringify(pattern)} ~ ${JSON.stringify(text)}`,
-      ).toBe(searchMatcher.matches({ id: 'd', s: text }, [clause(pattern)]));
+      );
     }
   });
 
-  it('[4.1.2] a pattern that keeps a backtracking engine busy ends at once', () => {
+  test('[4.1.2] a pattern that keeps a backtracking engine busy ends at once', () => {
     const source = mongoWildcard.regexOf('*a*a*a*a*a*a*a*a*b');
-    expect(source).not.toMatch(/\.\*/);
+    assert.doesNotMatch(source, /\.\*/);
     const regex = jsOf(source);
     const text = `${'a'.repeat(5000)}bX`;
     const started = performance.now();
-    expect(regex.test(text)).toBe(false);
-    expect(performance.now() - started).toBeLessThan(500);
-    expect(regex.test(`${'a'.repeat(5000)}b`)).toBe(true);
-    expect(mongoWildcard.regexOf('a***b')).toBe(mongoWildcard.regexOf('a*b'));
+    assert.equal(regex.test(text), false);
+    assert.ok(performance.now() - started < 500);
+    assert.equal(regex.test(`${'a'.repeat(5000)}b`), true);
+    assert.equal(mongoWildcard.regexOf('a***b'), mongoWildcard.regexOf('a*b'));
   });
 });

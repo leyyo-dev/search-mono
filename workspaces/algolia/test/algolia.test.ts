@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { config, ConfigLoadError, envSource, registry, Sealed } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   SearchAuthenticationError,
   SearchQueryError,
@@ -114,7 +115,7 @@ describe('[3.1] Algolia', () => {
     searches.$testReset();
   });
 
-  it('[3.1.1] a host that cannot be reached stops connect', async () => {
+  test('[3.1.1] a host that cannot be reached stops connect', async () => {
     const engine = SearchAlgolia.create('missing')
       .configure({ appId: 'TESTAPP', apiKey: 'key' })
       .native({
@@ -122,24 +123,24 @@ describe('[3.1] Algolia', () => {
         timeouts: { connect: 1000, read: 1000, write: 1000 },
       })
       .attach();
-    await expect(engine.connect()).rejects.toThrow(SearchUnavailableError);
-    expect(engine.isConnected).toBe(false);
+    await assert.rejects(engine.connect(), SearchUnavailableError);
+    assert.equal(engine.isConnected, false);
   });
 
-  it('[3.1.2] refused credentials stop connect', async () => {
+  test('[3.1.2] refused credentials stop connect', async () => {
     const { options } = fake(() => [403, { message: 'Invalid Application-ID or API key' }]);
     const engine = attach('refused', options);
-    await expect(engine.connect()).rejects.toThrow(SearchAuthenticationError);
+    await assert.rejects(engine.connect(), SearchAuthenticationError);
   });
 
-  it('[3.1.3] makes an index with its settings and waits for the task', async () => {
+  test('[3.1.3] makes an index with its settings and waits for the task', async () => {
     const { options, received } = fake(() => undefined);
     const engine = attach('settings', options);
     await engine.connect();
     await engine.ensureIndex('docs', SPEC);
     const settings = received.find((r) => r.method === 'PUT' && r.path.endsWith('/settings'));
-    expect(settings?.path).toBe('/1/indexes/docs/settings');
-    expect(settings?.body).toEqual({
+    assert.equal(settings?.path, '/1/indexes/docs/settings');
+    testMatch.same(settings.body, {
       searchableAttributes: ['title'],
       attributesForFaceting: [
         'filterOnly(id)',
@@ -156,7 +157,7 @@ describe('[3.1] Algolia', () => {
       removeStopWords: false,
       typoTolerance: true,
     });
-    expect(received.map((r) => r.path).slice(-3)).toEqual([
+    testMatch.same(received.map((r) => r.path).slice(-3), [
       '/1/indexes/docs/task/7',
       '/1/indexes/docs/synonyms/batch',
       '/1/indexes/docs/task/8',
@@ -164,7 +165,7 @@ describe('[3.1] Algolia', () => {
     await engine.close();
   });
 
-  it('[3.1.4] writes records with the id as objectID and waits for the task', async () => {
+  test('[3.1.4] writes records with the id as objectID and waits for the task', async () => {
     const { options, received } = fake(() => undefined);
     const engine = attach('write', options);
     await engine.connect();
@@ -173,7 +174,7 @@ describe('[3.1] Algolia', () => {
       { id: 'a', title: 'Harbor', publishedAt: '2020-03-01T10:00:00.000Z' },
     ]);
     const batch = received.find((r) => r.path === '/1/indexes/docs/batch');
-    expect(batch?.body).toEqual({
+    testMatch.same(batch?.body, {
       requests: [
         {
           action: 'addObject',
@@ -181,11 +182,11 @@ describe('[3.1] Algolia', () => {
         },
       ],
     });
-    expect(received.at(-1)?.path).toBe('/1/indexes/docs/task/8');
+    assert.equal(received.at(-1)?.path, '/1/indexes/docs/task/8');
     await engine.close();
   });
 
-  it('[3.1.5] filters in Algolia syntax and pages relevance on the server', async () => {
+  test('[3.1.5] filters in Algolia syntax and pages relevance on the server', async () => {
     const hit = {
       objectID: 'a',
       id: 'a',
@@ -216,14 +217,14 @@ describe('[3.1] Algolia', () => {
       limit: 10,
       offset: 20,
     });
-    expect(result).toEqual({
+    testMatch.same(result, {
       items: [{ id: 'a', title: 'Harbor', publishedAt: '2020-03-01T10:00:00.000Z' }],
       limit: 10,
       offset: 20,
       total: 41,
     });
     const query = received.find((r) => r.path === '/1/indexes/docs/query');
-    expect(query?.body).toMatchObject({
+    testMatch.like(query?.body, {
       query: 'harbor',
       queryType: 'prefixLast',
       removeWordsIfNoResults: 'none',
@@ -237,7 +238,7 @@ describe('[3.1] Algolia', () => {
     await engine.close();
   });
 
-  it('[3.1.6] sorts the matches of the 1000-hit window in the process', async () => {
+  test('[3.1.6] sorts the matches of the 1000-hit window in the process', async () => {
     const hits = [
       { objectID: 'a', id: 'a', year: 2020 },
       { objectID: 'b', id: 'b', year: 2022 },
@@ -254,7 +255,7 @@ describe('[3.1] Algolia', () => {
       limit: 2,
       offset: 1,
     });
-    expect(result).toEqual({
+    testMatch.same(result, {
       items: [
         { id: 'c', year: 2021 },
         { id: 'a', year: 2020 },
@@ -263,7 +264,7 @@ describe('[3.1] Algolia', () => {
       offset: 1,
       total: 3,
     });
-    expect(received.find((r) => r.path.endsWith('/query'))?.body).toMatchObject({
+    testMatch.like(received.find((r) => r.path.endsWith('/query'))?.body, {
       query: '',
       page: 0,
       hitsPerPage: 1000,
@@ -271,26 +272,26 @@ describe('[3.1] Algolia', () => {
     await engine.close();
   });
 
-  it('[3.1.7] maps the statuses of Algolia to the error classes', async () => {
+  test('[3.1.7] maps the statuses of Algolia to the error classes', async () => {
     const { options } = fake(({ path }) =>
       path.endsWith('/query') ? [404, { message: 'Index does not exist', status: 404 }] : undefined,
     );
     const engine = attach('statuses', options);
     await engine.connect();
     engine.define('docs', SPEC);
-    expect(await engine.hasIndex('docs')).toBe(false);
-    await expect(engine.search('docs', { query: 'x' })).rejects.toThrow(SearchQueryError);
-    await expect(engine.count('docs')).rejects.toThrow(SearchQueryError);
+    assert.equal(await engine.hasIndex('docs'), false);
+    await assert.rejects(engine.search('docs', { query: 'x' }), SearchQueryError);
+    await assert.rejects(engine.count('docs'), SearchQueryError);
     const status = (code: number): Error =>
       Object.assign(new Error('failed'), { name: 'ApiError', status: code });
-    expect(engine.mapError(status(401))).toBeInstanceOf(SearchAuthenticationError);
-    expect(engine.mapError(status(429))).toBeInstanceOf(SearchQuotaError);
-    expect(engine.mapError(status(400))).toBeInstanceOf(SearchQueryError);
-    expect(engine.mapError(status(503))).toBeInstanceOf(SearchUnavailableError);
+    assert.ok(engine.mapError(status(401)) instanceof SearchAuthenticationError);
+    assert.ok(engine.mapError(status(429)) instanceof SearchQuotaError);
+    assert.ok(engine.mapError(status(400)) instanceof SearchQueryError);
+    assert.ok(engine.mapError(status(503)) instanceof SearchUnavailableError);
     await engine.close();
   });
 
-  it('[3.1.8] sets the language, the weights, the typos and the synonyms of an index', async () => {
+  test('[3.1.8] sets the language, the weights, the typos and the synonyms of an index', async () => {
     const { options, received } = fake(() => undefined);
     const engine = attach('index-settings', options);
     await engine.connect();
@@ -309,7 +310,7 @@ describe('[3.1] Algolia', () => {
       typos: false,
     });
     const settings = received.find((r) => r.method === 'PUT' && r.path.endsWith('/settings'));
-    expect(settings?.body).toMatchObject({
+    testMatch.like(settings?.body, {
       searchableAttributes: ['summary', 'title,name', 'body'],
       indexLanguages: ['tr'],
       queryLanguages: ['tr'],
@@ -318,15 +319,16 @@ describe('[3.1] Algolia', () => {
       typoTolerance: false,
     });
     const synonyms = received.find((r) => r.path === '/1/indexes/docs/synonyms/batch');
-    expect(synonyms?.body).toEqual([
+    testMatch.same(synonyms?.body, [
       { objectID: 'leyyo-0', type: 'synonym', synonyms: ['sofa', 'couch'] },
       { objectID: 'leyyo-1', type: 'synonym', synonyms: ['tv', 'television'] },
     ]);
-    await expect(
+    await assert.rejects(
       engine.ensureIndex('mixed', {
         fields: { title: { type: 'text', language: 'en' }, body: { type: 'text', language: 'de' } },
       }),
-    ).rejects.toMatchObject({ code: 'leyyo.search.unsupported-setting' });
+      testMatch.error({ code: 'leyyo.search.unsupported-setting' }),
+    );
     await engine.close();
   });
 });
@@ -338,53 +340,53 @@ describe('[3.2] config', () => {
     vi.unstubAllEnvs();
   });
 
-  it('[3.2.1] reads SEARCH_ALGOLIA_*', () => {
+  test('[3.2.1] reads SEARCH_ALGOLIA_*', () => {
     vi.stubEnv('SEARCH_ALGOLIA_APP_ID', 'APP1');
     vi.stubEnv('SEARCH_ALGOLIA_API_KEY', 'secret');
     vi.stubEnv('SEARCH_ALGOLIA_TIMEOUT_MS', '5000');
     const engine = SearchAlgolia.create().configure(SEARCH_ALGOLIA_CONFIG).attach();
     config.load({ sources: [envSource()] });
-    expect(engine.$leyyo.options()).toMatchObject({
+    testMatch.like(engine.$leyyo.options(), {
       appId: 'APP1',
       apiKey: 'secret',
       timeoutMs: 5000,
     });
   });
 
-  it('[3.2.2] a missing API key stops connect with the config error', async () => {
+  test('[3.2.2] a missing API key stops connect with the config error', async () => {
     vi.stubEnv('SEARCH_ALGOLIA_APP_ID', 'APP1');
     vi.stubEnv('SEARCH_ALGOLIA_API_KEY', undefined);
     const engine = SearchAlgolia.create().configure(SEARCH_ALGOLIA_CONFIG).attach();
     config.load({ sources: [envSource()] });
-    await expect(engine.connect()).rejects.toBeInstanceOf(ConfigLoadError);
+    await assert.rejects(engine.connect(), ConfigLoadError);
   });
 
-  it('[3.2.3] a named engine reads SEARCH_ALGOLIA_<NAME>_*', () => {
+  test('[3.2.3] a named engine reads SEARCH_ALGOLIA_<NAME>_*', () => {
     vi.stubEnv('SEARCH_ALGOLIA_DOCS_APP_ID', 'APP2');
     vi.stubEnv('SEARCH_ALGOLIA_DOCS_API_KEY', 'docs-secret');
     const engine = SearchAlgolia.create('docs').configure(SEARCH_ALGOLIA_CONFIG).attach();
     config.load({ sources: [envSource()] });
-    expect(engine.$leyyo.options()).toMatchObject({ appId: 'APP2', apiKey: 'docs-secret' });
+    testMatch.like(engine.$leyyo.options(), { appId: 'APP2', apiKey: 'docs-secret' });
   });
 
-  it('[3.2.4] the options of the client come from .native(...)', async () => {
+  test('[3.2.4] the options of the client come from .native(...)', async () => {
     const { options, received } = fake(() => undefined);
     const engine = SearchAlgolia.create('native')
       .configure({ appId: 'TESTAPP', apiKey: 'key' })
       .native(options)
       .attach();
     await engine.connect();
-    expect(received[0]?.path).toBe('/1/indexes');
-    expect(engine.$leyyo.library).toBe(options);
+    assert.equal(received[0]?.path, '/1/indexes');
+    assert.equal(engine.$leyyo.library, options);
     await engine.close();
   });
 
-  it('[3.2.5] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
+  test('[3.2.5] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
     const sealed = registry.get(Sealed);
     const fields: (keyof SearchAlgoliaConfig)[] = ['appId', 'apiKey', 'timeoutMs'];
-    expect(fields.filter((f) => registry.has(SearchAlgoliaConfig, sealed, f))).toEqual([
-      'appId',
-      'apiKey',
-    ]);
+    testMatch.same(
+      fields.filter((f) => registry.has(SearchAlgoliaConfig, sealed, f)),
+      ['appId', 'apiKey'],
+    );
   });
 });

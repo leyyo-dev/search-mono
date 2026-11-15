@@ -1,6 +1,7 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { config, envSource, registry, Sealed } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { cache } from '@leyyo/cache';
 import { CacheRedis, ErrorReply, SocketClosedUnexpectedlyError } from '@leyyo/cache-redis';
 import {
@@ -51,34 +52,32 @@ describe('[3.1] Redis', { timeout: 60_000 }, () => {
     cache.$testReset();
   });
 
-  it('[3.1.1] a server that cannot be reached stops connect', async () => {
+  test('[3.1.1] a server that cannot be reached stops connect', async () => {
     const engine = SearchRedis.create('missing')
       .configure({ url: NOWHERE })
       .native({ socket: { reconnectStrategy: false } })
       .attach();
-    await expect(engine.connect()).rejects.toThrow(SearchUnavailableError);
-    expect(engine.isConnected).toBe(false);
-    expect(engine.connection).toBeUndefined();
+    await assert.rejects(engine.connect(), SearchUnavailableError);
+    assert.equal(engine.isConnected, false);
+    assert.equal(engine.connection, undefined);
   });
 
-  it.skipIf(url === undefined)(
+  test.skipIf(url === undefined)(
     '[3.1.2] a write to a missing index fails instead of writing keys',
     async () => {
       const engine = attach('no-index');
       await engine.connect();
       const index = `leyyo_none_${String(process.pid)}`;
       engine.define(index, { fields: { title: 'text' } });
-      await expect(engine.upsert(index, [{ id: 'a', title: 'x' }])).rejects.toThrow(
-        SearchQueryError,
-      );
-      await expect(engine.get(index, ['a'])).rejects.toThrow(SearchQueryError);
-      await expect(engine.delete(index, ['a'])).rejects.toThrow(SearchQueryError);
-      expect(await engine.native.keys(`st${String(process.pid)}:${index}:*`)).toEqual([]);
+      await assert.rejects(engine.upsert(index, [{ id: 'a', title: 'x' }]), SearchQueryError);
+      await assert.rejects(engine.get(index, ['a']), SearchQueryError);
+      await assert.rejects(engine.delete(index, ['a']), SearchQueryError);
+      testMatch.same(await engine.native.keys(`st${String(process.pid)}:${index}:*`), []);
       await engine.close();
     },
   );
 
-  it.skipIf(url === undefined)(
+  test.skipIf(url === undefined)(
     '[3.1.3] keeps keywords whole and case-sensitive, escapes them, and filters arrays of numbers and texts',
     async () => {
       const engine = attach('tags');
@@ -99,16 +98,20 @@ describe('[3.1] Redis', { timeout: 60_000 }, () => {
         const byCode = await engine.search(index, {
           where: [{ name: 'code', op: 'eq', values: ['a, b-c {x}|y'] }],
         });
-        expect(byCode.items.map((d) => d.id)).toEqual(['a']);
+        testMatch.same(
+          byCode.items.map((d) => d.id),
+          ['a'],
+        );
         const byScores = await engine.search(index, {
           where: [{ name: 'scores', op: 'includes', values: [1, 5] }],
         });
-        expect(byScores.items).toEqual([
+        testMatch.same(byScores.items, [
           { id: 'a', title: ['harbor', 'night sky'], code: 'a, b-c {x}|y', scores: [1, 5] },
         ]);
-        expect((await engine.search(index, { query: 'sky' })).items.map((d) => d.id)).toEqual([
-          'a',
-        ]);
+        testMatch.same(
+          (await engine.search(index, { query: 'sky' })).items.map((d) => d.id),
+          ['a'],
+        );
       } finally {
         await engine.dropIndex(index);
         await engine.close();
@@ -116,7 +119,7 @@ describe('[3.1] Redis', { timeout: 60_000 }, () => {
     },
   );
 
-  it.skipIf(url === undefined)(
+  test.skipIf(url === undefined)(
     '[3.1.4] adds new fields to an index, and refuses a field of another type',
     async () => {
       const engine = attach('alter');
@@ -134,10 +137,14 @@ describe('[3.1] Redis', { timeout: 60_000 }, () => {
         const found = await engine.search(index, {
           where: [{ name: 'lang', op: 'eq', values: ['en'] }],
         });
-        expect(found.items.map((d) => d.id)).toEqual(['a']);
-        await expect(
+        testMatch.same(
+          found.items.map((d) => d.id),
+          ['a'],
+        );
+        await assert.rejects(
           engine.ensureIndex(index, { fields: { title: 'text', rank: 'keyword' } }),
-        ).rejects.toThrow(SearchQueryError);
+          SearchQueryError,
+        );
       } finally {
         await engine.dropIndex(index);
         await engine.close();
@@ -145,7 +152,7 @@ describe('[3.1] Redis', { timeout: 60_000 }, () => {
     },
   );
 
-  it.skipIf(url === undefined)(
+  test.skipIf(url === undefined)(
     '[3.1.5] a one-letter last word matches as a whole word',
     async () => {
       const engine = attach('short');
@@ -157,12 +164,14 @@ describe('[3.1] Redis', { timeout: 60_000 }, () => {
           { id: 'a', title: 'plan b' },
           { id: 'b', title: 'plan backup' },
         ]);
-        expect((await engine.search(index, { query: 'plan b' })).items.map((d) => d.id)).toEqual([
-          'a',
-        ]);
-        expect((await engine.search(index, { query: 'plan ba' })).items.map((d) => d.id)).toEqual([
-          'b',
-        ]);
+        testMatch.same(
+          (await engine.search(index, { query: 'plan b' })).items.map((d) => d.id),
+          ['a'],
+        );
+        testMatch.same(
+          (await engine.search(index, { query: 'plan ba' })).items.map((d) => d.id),
+          ['b'],
+        );
       } finally {
         await engine.dropIndex(index);
         await engine.close();
@@ -170,7 +179,7 @@ describe('[3.1] Redis', { timeout: 60_000 }, () => {
     },
   );
 
-  it('[3.1.6] shares an attached cache connection with the same url, prefix and options', async () => {
+  test('[3.1.6] shares an attached cache connection with the same url, prefix and options', async () => {
     const root = CacheRedis.create('app').configure({ url: NOWHERE }).attach();
     const opened = vi.spyOn(root, 'connect').mockResolvedValue();
     // The key prefix and the timeout are the engine's own fields: they don't keep it from sharing.
@@ -178,34 +187,37 @@ describe('[3.1] Redis', { timeout: 60_000 }, () => {
       .configure({ url: NOWHERE, keyPrefix: 'docs:', timeoutMs: 5000 })
       .attach();
     // Shared: the root is opened (the stub leaves it closed, so its client is not there yet).
-    await expect(shared.connect()).rejects.toMatchObject({ code: 'leyyo.cache.not-open' });
-    expect(opened).toHaveBeenCalledOnce();
-    expect(root.isConnected).toBe(false);
+    await assert.rejects(shared.connect(), testMatch.error({ code: 'leyyo.cache.not-open' }));
+    assert.equal(opened.mock.calls.length, 1);
+    assert.equal(root.isConnected, false);
     // Another prefix of the cache, or other options of node-redis: a connection of its own, whose
     // server its probe asks first (the stub stops it there).
     const own = vi.spyOn(CacheRedis.prototype, 'connect').mockResolvedValue();
     const other = SearchRedis.create('other').configure({ url: NOWHERE, prefix: 'other' }).attach();
-    await expect(other.connect()).rejects.toMatchObject({ code: 'leyyo.cache.not-open' });
+    await assert.rejects(other.connect(), testMatch.error({ code: 'leyyo.cache.not-open' }));
     const native = SearchRedis.create('native')
       .configure({ url: NOWHERE })
       .native({ name: 'search' })
       .attach();
-    await expect(native.connect()).rejects.toMatchObject({ code: 'leyyo.cache.not-open' });
-    expect(own).toHaveBeenCalledTimes(2);
+    await assert.rejects(native.connect(), testMatch.error({ code: 'leyyo.cache.not-open' }));
+    assert.equal(own.mock.calls.length, 2);
     const connections = own.mock.contexts as CacheRedis[];
-    expect(connections).not.toContain(root);
-    expect(connections[1]?.$leyyo.library).toMatchObject({ name: 'search' });
-    expect(opened).toHaveBeenCalledOnce();
+    assert.ok(!connections.includes(root));
+    testMatch.like(connections[1]?.$leyyo.library, { name: 'search' });
+    assert.equal(opened.mock.calls.length, 1);
   });
 
-  it('[3.1.7] several matching cache connections stop connect with a developer error', async () => {
+  test('[3.1.7] several matching cache connections stop connect with a developer error', async () => {
     CacheRedis.create('one').configure({ url: NOWHERE }).attach();
     CacheRedis.create('two').configure({ url: NOWHERE }).attach();
     const engine = SearchRedis.create().configure({ url: NOWHERE }).attach();
-    await expect(engine.connect()).rejects.toMatchObject({ code: 'leyyo.search.ambiguous-share' });
+    await assert.rejects(
+      engine.connect(),
+      testMatch.error({ code: 'leyyo.search.ambiguous-share' }),
+    );
   });
 
-  it.skipIf(url === undefined)(
+  test.skipIf(url === undefined)(
     '[3.1.8] synonyms of a second ensureIndex apply in place; the last word stays a prefix',
     async () => {
       const engine = attach('same');
@@ -219,14 +231,14 @@ describe('[3.1] Redis', { timeout: 60_000 }, () => {
           { id: 's1', name: 'Red sofa' },
           { id: 's2', name: 'Blue couch' },
         ]);
-        expect(await found('couch')).toEqual(['s2']);
+        testMatch.same(await found('couch'), ['s2']);
         await engine.ensureIndex(index, {
           fields: { name: 'text' },
           synonyms: [['sofa', 'couch']],
         });
-        expect(await found('couch')).toEqual(['s1', 's2']);
-        expect(await found('red couch')).toEqual(['s1']);
-        expect(await found('blue cou')).toEqual(['s2']);
+        testMatch.same(await found('couch'), ['s1', 's2']);
+        testMatch.same(await found('red couch'), ['s1']);
+        testMatch.same(await found('blue cou'), ['s2']);
       } finally {
         await engine.dropIndex(index);
         await engine.close();
@@ -251,7 +263,7 @@ describe('[3.2] config', () => {
     vi.unstubAllEnvs();
   });
 
-  it('[3.2.1] the main name reads SEARCH_REDIS_*', () => {
+  test('[3.2.1] the main name reads SEARCH_REDIS_*', () => {
     searchKeys.runWith(
       {
         SEARCH_REDIS_URL: 'redis://search:6379',
@@ -262,7 +274,7 @@ describe('[3.2] config', () => {
       () => {
         const engine = SearchRedis.create().configure(SEARCH_REDIS_CONFIG).attach();
         config.load({ sources: [envSource()] });
-        expect(engine.$leyyo.options()).toMatchObject({
+        testMatch.like(engine.$leyyo.options(), {
           url: 'redis://search:6379',
           prefix: 'svc',
           keyPrefix: 'docs:',
@@ -272,7 +284,7 @@ describe('[3.2] config', () => {
     );
   });
 
-  it('[3.2.2] falls back to CACHE_REDIS_*, except the secret URL', () => {
+  test('[3.2.2] falls back to CACHE_REDIS_*, except the secret URL', () => {
     searchKeys.runWith(
       {
         CACHE_REDIS_URL: 'redis://not-read:6379',
@@ -282,7 +294,7 @@ describe('[3.2] config', () => {
       () => {
         const engine = SearchRedis.create().configure(SEARCH_REDIS_CONFIG).attach();
         config.load({ sources: [envSource()] });
-        expect(engine.$leyyo.options()).toMatchObject({
+        testMatch.like(engine.$leyyo.options(), {
           url: 'redis://search:6379',
           prefix: 'svc',
         });
@@ -290,7 +302,7 @@ describe('[3.2] config', () => {
     );
   });
 
-  it('[3.2.3] another name reads SEARCH_REDIS_<NAME>_*, without the fallback', () => {
+  test('[3.2.3] another name reads SEARCH_REDIS_<NAME>_*, without the fallback', () => {
     searchKeys.runWith(
       {
         SEARCH_REDIS_REPORTS_URL: 'redis://reports:6379',
@@ -301,16 +313,19 @@ describe('[3.2] config', () => {
         const engine = SearchRedis.create('reports').configure(SEARCH_REDIS_CONFIG).attach();
         config.load({ sources: [envSource()] });
         const options = engine.$leyyo.options();
-        expect(options).toMatchObject({ url: 'redis://reports:6379', keyPrefix: 'reports:' });
-        expect(options.prefix).toBeUndefined();
+        testMatch.like(options, { url: 'redis://reports:6379', keyPrefix: 'reports:' });
+        assert.equal(options.prefix, undefined);
       },
     );
   });
 
-  it('[3.2.4] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
+  test('[3.2.4] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
     const sealed = registry.get(Sealed);
     const fields: (keyof SearchRedisConfig)[] = ['keyPrefix', 'timeoutMs'];
-    expect(fields.filter((f) => registry.has(SearchRedisConfig, sealed, f))).toEqual(['keyPrefix']);
+    testMatch.same(
+      fields.filter((f) => registry.has(SearchRedisConfig, sealed, f)),
+      ['keyPrefix'],
+    );
   });
 });
 
@@ -319,45 +334,46 @@ describe('[3.3] errors of node-redis', () => {
   const ofClass = (kind: string): Error =>
     Object.defineProperty(new Error(kind), 'constructor', { value: { name: kind } });
 
-  it('[3.3.1] a command timeout is SearchTimeoutError, a broken socket SearchUnavailableError, refused credentials SearchAuthenticationError', () => {
+  test('[3.3.1] a command timeout is SearchTimeoutError, a broken socket SearchUnavailableError, refused credentials SearchAuthenticationError', () => {
     const engine = SearchRedis.create('errors').configure({ url: 'redis://127.0.0.1:1' }).attach();
-    expect(engine.mapError(ofClass('TimeoutError'))).toBeInstanceOf(SearchTimeoutError);
-    expect(engine.mapError(new SocketClosedUnexpectedlyError())).toBeInstanceOf(
-      SearchUnavailableError,
+    assert.ok(engine.mapError(ofClass('TimeoutError')) instanceof SearchTimeoutError);
+    assert.ok(
+      engine.mapError(new SocketClosedUnexpectedlyError()) instanceof SearchUnavailableError,
     );
-    expect(engine.mapError(ofClass('ConnectionTimeoutError'))).toBeInstanceOf(
-      SearchUnavailableError,
-    );
-    expect(engine.mapError(new Error('WRONGPASS invalid username-password pair'))).toBeInstanceOf(
-      SearchAuthenticationError,
+    assert.ok(engine.mapError(ofClass('ConnectionTimeoutError')) instanceof SearchUnavailableError);
+    assert.ok(
+      engine.mapError(new Error('WRONGPASS invalid username-password pair')) instanceof
+        SearchAuthenticationError,
     );
   });
 
-  it('[3.3.2] only a network code is SearchUnavailableError; a Node.js ERR_* code is a mistake', () => {
+  test('[3.3.2] only a network code is SearchUnavailableError; a Node.js ERR_* code is a mistake', () => {
     const engine = SearchRedis.create('codes').configure({ url: NOWHERE }).attach();
     const withCode = (code: string): Error => Object.assign(new Error(code), { code });
     for (const code of ['ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'EAI_AGAIN', 'EPIPE']) {
-      expect(engine.mapError(withCode(code))).toBeInstanceOf(SearchUnavailableError);
+      assert.ok(engine.mapError(withCode(code)) instanceof SearchUnavailableError);
     }
     for (const code of ['ERR_INVALID_ARG_TYPE', 'ERR_OUT_OF_RANGE', 'ENOENT']) {
       const mapped = engine.mapError(withCode(code));
-      expect(mapped).toBeInstanceOf(SearchEngineError);
-      expect(mapped).not.toBeInstanceOf(SearchUnavailableError);
+      assert.ok(mapped instanceof SearchEngineError);
+      assert.ok(!(mapped instanceof SearchUnavailableError));
     }
   });
 
-  it('[3.3.3] a failed pipeline is classified by its first failed reply', () => {
+  test('[3.3.3] a failed pipeline is classified by its first failed reply', () => {
     const engine = SearchRedis.create('pipeline').configure({ url: NOWHERE }).attach();
     const pipeline = (...replies: unknown[]): Error =>
       Object.assign(ofClass('MultiErrorReply'), { replies });
-    expect(
-      engine.mapError(pipeline('OK', new ErrorReply('OOM command not allowed'))),
-    ).toBeInstanceOf(SearchQuotaError);
-    expect(engine.mapError(pipeline(new ErrorReply('NOPERM no rights')))).toBeInstanceOf(
-      SearchAuthenticationError,
+    assert.ok(
+      engine.mapError(pipeline('OK', new ErrorReply('OOM command not allowed'))) instanceof
+        SearchQuotaError,
     );
-    expect(engine.mapError(pipeline(new ErrorReply('ERR unknown index')))).toBeInstanceOf(
-      SearchQueryError,
+    assert.ok(
+      engine.mapError(pipeline(new ErrorReply('NOPERM no rights'))) instanceof
+        SearchAuthenticationError,
+    );
+    assert.ok(
+      engine.mapError(pipeline(new ErrorReply('ERR unknown index'))) instanceof SearchQueryError,
     );
   });
 });
@@ -368,7 +384,7 @@ describe.skipIf(url === undefined)('[3.4] a client that opens after the timeout'
     cache.$testReset();
   });
 
-  it('[3.4.1] shut closes the client it is given, never the live connection', async () => {
+  test('[3.4.1] shut closes the client it is given, never the live connection', async () => {
     const engine = attach('late');
     await engine.connect();
     const live = engine.connection;
@@ -379,10 +395,10 @@ describe.skipIf(url === undefined)('[3.4] a client that opens after the timeout'
     };
     const late = await driver.open();
     await driver.shut(late);
-    expect(late.isOpen).toBe(false);
-    expect(engine.connection).toBe(live);
-    expect(engine.native.isOpen).toBe(true);
-    expect(await engine.hasIndex('leyyo_late')).toBe(false);
+    assert.equal(late.isOpen, false);
+    assert.equal(engine.connection, live);
+    assert.equal(engine.native.isOpen, true);
+    assert.equal(await engine.hasIndex('leyyo_late'), false);
     await engine.close();
   });
 });

@@ -1,6 +1,7 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { config, envSource } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { documents } from '@leyyo/document';
 import { DocumentMongodb, type DocumentMongodbOptions } from '@leyyo/document-mongodb';
 import {
@@ -80,52 +81,50 @@ describe('[3.1] MongoDB Atlas Search', { timeout: 60_000 }, () => {
     const store = DocumentMongodb.create('mongo').configure(server).attach();
     const engine = SearchMongo.create('mongo-search').configure(server).attach();
     await engine.connect();
-    expect(engine.store).toBe(store);
+    assert.equal(engine.store, store);
     return { store, engine };
   };
 
-  it('[3.1.1] a server that cannot be reached stops connect', async () => {
+  test('[3.1.1] a server that cannot be reached stops connect', async () => {
     const engine = SearchMongo.create()
       .configure(NOWHERE)
       .native({ serverSelectionTimeoutMS: 500 })
       .attach();
-    await expect(engine.connect()).rejects.toThrow(SearchUnavailableError);
-    expect(engine.isConnected).toBe(false);
-    expect(engine.store).toBeUndefined();
+    await assert.rejects(engine.connect(), SearchUnavailableError);
+    assert.equal(engine.isConnected, false);
+    assert.equal(engine.store, undefined);
   });
 
-  it('[3.1.3] maps the errors of the driver', () => {
+  test('[3.1.3] maps the errors of the driver', () => {
     const engine = SearchMongo.create().configure(NOWHERE).attach();
-    expect(engine.mapError(mongoError('MongoNetworkTimeoutError'))).toBeInstanceOf(
-      SearchTimeoutError,
+    assert.ok(
+      engine.mapError(mongoError('MongoNetworkTimeoutError')) instanceof SearchTimeoutError,
     );
-    expect(engine.mapError(mongoError('MongoNetworkError'))).toBeInstanceOf(SearchUnavailableError);
-    expect(engine.mapError(mongoError('MongoServerError', 50))).toBeInstanceOf(SearchTimeoutError);
-    expect(engine.mapError(mongoError('MongoServerError', 18))).toBeInstanceOf(
-      SearchAuthenticationError,
+    assert.ok(engine.mapError(mongoError('MongoNetworkError')) instanceof SearchUnavailableError);
+    assert.ok(engine.mapError(mongoError('MongoServerError', 50)) instanceof SearchTimeoutError);
+    assert.ok(
+      engine.mapError(mongoError('MongoServerError', 18)) instanceof SearchAuthenticationError,
     );
-    expect(engine.mapError(mongoError('MongoServerError', 146))).toBeInstanceOf(SearchQuotaError);
-    expect(engine.mapError(mongoError('MongoServerError', 2))).toBeInstanceOf(SearchQueryError);
+    assert.ok(engine.mapError(mongoError('MongoServerError', 146)) instanceof SearchQuotaError);
+    assert.ok(engine.mapError(mongoError('MongoServerError', 2)) instanceof SearchQueryError);
   });
 
-  it.skipIf(url === undefined)(
+  test.skipIf(url === undefined)(
     '[3.1.4] a write to a missing index fails instead of making it, and close leaves the store open',
     async () => {
       const { store, engine } = await open();
       const index = `leyyo_auto_${String(process.pid)}`;
       engine.define(index, { fields: { title: 'text' } });
-      await expect(engine.upsert(index, [{ id: 'a', title: 'x' }])).rejects.toThrow(
-        SearchQueryError,
-      );
-      await expect(engine.delete(index, ['a'])).rejects.toThrow(SearchQueryError);
-      await expect(engine.get(index, ['a'])).rejects.toThrow(SearchQueryError);
-      expect(await engine.hasIndex(index)).toBe(false);
+      await assert.rejects(engine.upsert(index, [{ id: 'a', title: 'x' }]), SearchQueryError);
+      await assert.rejects(engine.delete(index, ['a']), SearchQueryError);
+      await assert.rejects(engine.get(index, ['a']), SearchQueryError);
+      assert.equal(await engine.hasIndex(index), false);
       await engine.close();
-      expect(store.isConnected).toBe(true);
+      assert.equal(store.isConnected, true);
     },
   );
 
-  it.skipIf(url === undefined)(
+  test.skipIf(url === undefined)(
     '[3.1.5] a search sees a write when it returns, and keeps no own field in the documents',
     async () => {
       const { engine } = await open();
@@ -140,7 +139,7 @@ describe('[3.1] MongoDB Atlas Search', { timeout: 60_000 }, () => {
           { id: 'c', title: 'omega' },
         ]);
         const found = await engine.search(index, { query: 'alpha delt' });
-        expect(found).toEqual({
+        testMatch.same(found, {
           items: [{ id: 'a', title: 'alpha', notes: ['beta gamma', 'delta'], rank: 1 }],
           total: 1,
         });
@@ -149,26 +148,33 @@ describe('[3.1] MongoDB Atlas Search', { timeout: 60_000 }, () => {
           query: 'a',
           orderBy: [{ name: 'rank', direction: 'desc' }],
         });
-        expect(sorted.items.map((d) => d.id)).toEqual(['b', 'a']);
+        testMatch.same(
+          sorted.items.map((d) => d.id),
+          ['b', 'a'],
+        );
         const plain = await engine.search(index, {
           orderBy: [{ name: 'rank', direction: 'asc' }],
         });
-        expect(plain.items.map((d) => d.id)).toEqual(['a', 'b', 'c']);
-        expect(await engine.search(index, { query: 'alph', offset: 5, limit: 5 })).toEqual({
+        testMatch.same(
+          plain.items.map((d) => d.id),
+          ['a', 'b', 'c'],
+        );
+        testMatch.same(await engine.search(index, { query: 'alph', offset: 5, limit: 5 }), {
           items: [],
           total: 2,
         });
         await engine.delete(index, ['a']);
-        expect((await engine.search(index, { query: 'alpha' })).items.map((d) => d.id)).toEqual([
-          'b',
-        ]);
+        testMatch.same(
+          (await engine.search(index, { query: 'alpha' })).items.map((d) => d.id),
+          ['b'],
+        );
       } finally {
         await engine.dropIndex(index);
       }
     },
   );
 
-  it('[3.1.6] shares an attached store with the same parameters, else opens its own', async () => {
+  test('[3.1.6] shares an attached store with the same parameters, else opens its own', async () => {
     const root = DocumentMongodb.create('app').configure(NOWHERE).attach();
     const opened = vi.spyOn(root, 'connect').mockResolvedValue();
     // The wait and the timeout are the engine's own fields: they don't keep it from sharing.
@@ -176,34 +182,37 @@ describe('[3.1] MongoDB Atlas Search', { timeout: 60_000 }, () => {
       .configure({ ...NOWHERE, indexWaitMs: 1000, timeoutMs: 5000 })
       .attach();
     // Shared: the root is opened (the stub leaves it closed, so its client is not there yet).
-    await expect(shared.connect()).rejects.toMatchObject({ code: 'leyyo.document.not-open' });
-    expect(opened).toHaveBeenCalledOnce();
+    await assert.rejects(shared.connect(), testMatch.error({ code: 'leyyo.document.not-open' }));
+    assert.equal(opened.mock.calls.length, 1);
     // Another database, or other options of the client: a store of its own.
     const own = vi.spyOn(DocumentMongodb.prototype, 'connect').mockResolvedValue();
     const other = SearchMongo.create('other')
       .configure({ ...NOWHERE, database: 'y' })
       .attach();
-    await expect(other.connect()).rejects.toMatchObject({ code: 'leyyo.document.not-open' });
+    await assert.rejects(other.connect(), testMatch.error({ code: 'leyyo.document.not-open' }));
     const native = SearchMongo.create('native')
       .configure(NOWHERE)
       .native({ appName: 'search' })
       .attach();
-    await expect(native.connect()).rejects.toMatchObject({ code: 'leyyo.document.not-open' });
-    expect(own).toHaveBeenCalledTimes(2);
+    await assert.rejects(native.connect(), testMatch.error({ code: 'leyyo.document.not-open' }));
+    assert.equal(own.mock.calls.length, 2);
     const stores = own.mock.contexts as DocumentMongodb[];
-    expect(stores).not.toContain(root);
-    expect(stores[1]?.$leyyo.library).toEqual({ appName: 'search' });
-    expect(opened).toHaveBeenCalledOnce();
+    assert.ok(!stores.includes(root));
+    testMatch.same(stores[1]?.$leyyo.library, { appName: 'search' });
+    assert.equal(opened.mock.calls.length, 1);
   });
 
-  it('[3.1.7] several matching stores stop connect with a developer error', async () => {
+  test('[3.1.7] several matching stores stop connect with a developer error', async () => {
     DocumentMongodb.create('one').configure(NOWHERE).attach();
     DocumentMongodb.create('two').configure(NOWHERE).attach();
     const engine = SearchMongo.create().configure(NOWHERE).attach();
-    await expect(engine.connect()).rejects.toMatchObject({ code: 'leyyo.search.ambiguous-share' });
+    await assert.rejects(
+      engine.connect(),
+      testMatch.error({ code: 'leyyo.search.ambiguous-share' }),
+    );
   });
 
-  it.skipIf(url === undefined)(
+  test.skipIf(url === undefined)(
     '[3.1.8] keeps the analyzer of a language per text field, and changes the index only when it changes',
     async () => {
       const { store, engine } = await open();
@@ -216,21 +225,21 @@ describe('[3.1] MongoDB Atlas Search', { timeout: 60_000 }, () => {
         const [made]: Record<string, unknown>[] = await collection
           .listSearchIndexes('search')
           .toArray();
-        expect(made?.['latestDefinition']).toMatchObject({
+        testMatch.like(made?.['latestDefinition'], {
           mappings: { fields: { title: { type: 'string', analyzer: 'lucene.english' } } },
         });
         await engine.upsert(index, [{ id: 'a', title: 'Harbors closed' }]);
-        expect((await engine.search(index, { query: 'harbor closed' })).total).toBe(1);
+        assert.equal((await engine.search(index, { query: 'harbor closed' })).total, 1);
         const updated = vi.spyOn(Object.getPrototypeOf(collection), 'updateSearchIndex');
         await engine.ensureIndex(index, {
           fields: { title: { type: 'text', language: 'en' }, code: 'keyword' },
         });
-        expect(updated).not.toHaveBeenCalled();
+        assert.equal(updated.mock.calls.length, 0);
         await engine.ensureIndex(index, { fields: { title: 'text', code: 'keyword' } });
-        expect(updated).toHaveBeenCalledOnce();
+        assert.equal(updated.mock.calls.length, 1);
         await engine.upsert(index, [{ id: 'a', title: 'Harbors closed' }]);
         // Without a stem, the whole word is needed again.
-        expect((await engine.search(index, { query: 'harbor closed' })).total).toBe(0);
+        assert.equal((await engine.search(index, { query: 'harbor closed' })).total, 0);
       } finally {
         await engine.dropIndex(index);
       }
@@ -254,7 +263,7 @@ describe('[3.2] config', () => {
     vi.unstubAllEnvs();
   });
 
-  it('[3.2.1] the main name reads SEARCH_MONGO_*', () => {
+  test('[3.2.1] the main name reads SEARCH_MONGO_*', () => {
     searchKeys.runWith(
       {
         SEARCH_MONGO_URL: 'mongodb://search:27017',
@@ -267,7 +276,7 @@ describe('[3.2] config', () => {
       () => {
         const engine = SearchMongo.create().configure(SEARCH_MONGO_CONFIG).attach();
         config.load({ sources: [envSource()] });
-        expect(engine.$leyyo.options()).toMatchObject({
+        testMatch.like(engine.$leyyo.options(), {
           url: 'mongodb://search:27017',
           database: 'docs',
           username: 'reader',
@@ -279,7 +288,7 @@ describe('[3.2] config', () => {
     );
   });
 
-  it('[3.2.2] falls back to DOCUMENT_MONGODB_*, except the secret URL and password', () => {
+  test('[3.2.2] falls back to DOCUMENT_MONGODB_*, except the secret URL and password', () => {
     searchKeys.runWith(
       {
         DOCUMENT_MONGODB_URL: 'mongodb://not-read',
@@ -292,17 +301,17 @@ describe('[3.2] config', () => {
         const engine = SearchMongo.create().configure(SEARCH_MONGO_CONFIG).attach();
         config.load({ sources: [envSource()] });
         const options = engine.$leyyo.options();
-        expect(options).toMatchObject({
+        testMatch.like(options, {
           url: 'mongodb://search:27017',
           database: 'app',
           username: 'app',
         });
-        expect(options.password).toBeUndefined();
+        assert.equal(options.password, undefined);
       },
     );
   });
 
-  it('[3.2.3] another name reads SEARCH_MONGO_<NAME>_*, without the fallback', () => {
+  test('[3.2.3] another name reads SEARCH_MONGO_<NAME>_*, without the fallback', () => {
     searchKeys.runWith(
       {
         SEARCH_MONGO_REPORTS_URL: 'mongodb://reports:27017',
@@ -313,8 +322,8 @@ describe('[3.2] config', () => {
         const engine = SearchMongo.create('reports').configure(SEARCH_MONGO_CONFIG).attach();
         config.load({ sources: [envSource()] });
         const options = engine.$leyyo.options();
-        expect(options).toMatchObject({ url: 'mongodb://reports:27017', database: 'reports' });
-        expect(options.username).toBeUndefined();
+        testMatch.like(options, { url: 'mongodb://reports:27017', database: 'reports' });
+        assert.equal(options.username, undefined);
       },
     );
   });

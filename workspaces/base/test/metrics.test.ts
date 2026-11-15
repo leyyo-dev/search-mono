@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { config } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { MetricsService } from '@leyyo/app-infra';
@@ -12,7 +13,7 @@ afterEach(() => {
 });
 
 describe('[7.1] metrics', () => {
-  it('[7.1.1] operations are counted by how they ended and timed, per connection', async () => {
+  test('[7.1.1] operations are counted by how they ended and timed, per connection', async () => {
     config.load({ sources: [testTool.source()] });
     const service = new MetricsService();
     searchMetrics.attach(service);
@@ -27,22 +28,26 @@ describe('[7.1] metrics', () => {
     await fake.connect();
     fake.define('items', { fields: {} });
     fake.native.next = fakeLibraryError('quota', 'too many');
-    await expect(fake.count('items')).rejects.toThrow();
+    await assert.rejects(fake.count('items'));
     const text = await service.render();
-    expect(text).toContain(
-      'search_operations_total{connection="main",op="ensure-index",result="ok"} 1',
+    assert.ok(
+      text.includes('search_operations_total{connection="main",op="ensure-index",result="ok"} 1'),
     );
-    expect(text).toContain('search_operations_total{connection="main",op="upsert",result="ok"} 1');
-    expect(text).toContain('search_operations_total{connection="main",op="search",result="ok"} 1');
-    expect(text).toContain('search_operations_total{connection="main",op="ping",result="ok"} 1');
-    expect(text).toContain(
-      'search_operations_total{connection="broken",op="count",result="error"} 1',
+    assert.ok(
+      text.includes('search_operations_total{connection="main",op="upsert",result="ok"} 1'),
     );
-    expect(text).toContain(
-      'search_operation_duration_seconds_count{connection="main",op="search"} 1',
+    assert.ok(
+      text.includes('search_operations_total{connection="main",op="search",result="ok"} 1'),
     );
-    expect(text).not.toContain('products');
-    expect(text).not.toContain('p1');
-    expect(text).not.toContain('secret');
+    assert.ok(text.includes('search_operations_total{connection="main",op="ping",result="ok"} 1'));
+    assert.ok(
+      text.includes('search_operations_total{connection="broken",op="count",result="error"} 1'),
+    );
+    assert.ok(
+      text.includes('search_operation_duration_seconds_count{connection="main",op="search"} 1'),
+    );
+    assert.ok(!text.includes('products'));
+    assert.ok(!text.includes('p1'));
+    assert.ok(!text.includes('secret'));
   });
 });

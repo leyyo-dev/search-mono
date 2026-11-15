@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { config, ConfigLoadError, envSource, registry, Sealed } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { SearchQueryError, SearchUnavailableError, searches } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
 import { SEARCH_ELASTIC_CONFIG, SearchElastic, SearchElasticConfig } from '@leyyo/search-elastic';
@@ -29,16 +30,16 @@ describe('[3.1] Elasticsearch', { timeout: 60_000 }, () => {
     searches.$testReset();
   });
 
-  it('[3.1.1] a server that cannot be reached stops connect', async () => {
+  test('[3.1.1] a server that cannot be reached stops connect', async () => {
     const engine = SearchElastic.create('missing')
       .configure({ nodes: ['http://127.0.0.1:1'] })
       .native({ maxRetries: 0, requestTimeout: 1000 })
       .attach();
-    await expect(engine.connect()).rejects.toThrow(SearchUnavailableError);
-    expect(engine.isConnected).toBe(false);
+    await assert.rejects(engine.connect(), SearchUnavailableError);
+    assert.equal(engine.isConnected, false);
   });
 
-  it.skipIf(url === undefined)(
+  test.skipIf(url === undefined)(
     '[3.1.2] maps the declared fields, keeps undeclared ones out of the mapping',
     async () => {
       const engine = SearchElastic.create('mapping').configure(server).attach();
@@ -50,7 +51,7 @@ describe('[3.1] Elasticsearch', { timeout: 60_000 }, () => {
         });
         await engine.upsert(index, [{ id: 'a', title: 'x', at: '2024-01-01T00:00:00.000Z', n: 1 }]);
         const mapping = await engine.native.indices.getMapping({ index });
-        expect(mapping[index]?.mappings).toEqual({
+        testMatch.same(mapping[index]?.mappings, {
           dynamic: 'false',
           properties: {
             id: { type: 'keyword' },
@@ -60,7 +61,7 @@ describe('[3.1] Elasticsearch', { timeout: 60_000 }, () => {
           },
         });
         const stored = await engine.native.get({ index, id: 'a' });
-        expect(stored._source).toEqual({ id: 'a', title: 'x', at: 1704067200000, n: 1 });
+        testMatch.same(stored._source, { id: 'a', title: 'x', at: 1704067200000, n: 1 });
       } finally {
         await engine.dropIndex(index);
         await engine.close();
@@ -68,7 +69,7 @@ describe('[3.1] Elasticsearch', { timeout: 60_000 }, () => {
     },
   );
 
-  it.skipIf(url === undefined)(
+  test.skipIf(url === undefined)(
     '[3.1.3] a write to an index that does not exist is SearchQueryError and makes none',
     async () => {
       const engine = SearchElastic.create('no-index').configure(server).attach();
@@ -76,12 +77,10 @@ describe('[3.1] Elasticsearch', { timeout: 60_000 }, () => {
       const index = `leyyo_missing_${String(process.pid)}`;
       engine.define(index, { fields: { title: 'text' } });
       try {
-        await expect(engine.upsert(index, [{ id: 'a', title: 'x' }])).rejects.toThrow(
-          SearchQueryError,
-        );
-        await expect(engine.get(index, ['a'])).rejects.toThrow(SearchQueryError);
-        await expect(engine.delete(index, ['a'])).rejects.toThrow(SearchQueryError);
-        expect(await engine.hasIndex(index)).toBe(false);
+        await assert.rejects(engine.upsert(index, [{ id: 'a', title: 'x' }]), SearchQueryError);
+        await assert.rejects(engine.get(index, ['a']), SearchQueryError);
+        await assert.rejects(engine.delete(index, ['a']), SearchQueryError);
+        assert.equal(await engine.hasIndex(index), false);
       } finally {
         await engine.dropIndex(index);
         await engine.close();
@@ -89,7 +88,7 @@ describe('[3.1] Elasticsearch', { timeout: 60_000 }, () => {
     },
   );
 
-  it.skipIf(url === undefined)(
+  test.skipIf(url === undefined)(
     '[3.1.4] the words of a query may be spread over several text fields',
     async () => {
       const engine = SearchElastic.create('fields').configure(server).attach();
@@ -106,9 +105,9 @@ describe('[3.1] Elasticsearch', { timeout: 60_000 }, () => {
         ]);
         const ids = async (query: string): Promise<string[]> =>
           (await engine.search(index, { query })).items.map((d) => d.id).sort();
-        expect(await ids('harbor wal')).toEqual(['a']);
-        expect(await ids('HARBOR to')).toEqual(['a', 'b']);
-        expect(await ids('harbor - town')).toEqual(['a', 'b']);
+        testMatch.same(await ids('harbor wal'), ['a']);
+        testMatch.same(await ids('HARBOR to'), ['a', 'b']);
+        testMatch.same(await ids('harbor - town'), ['a', 'b']);
       } finally {
         await engine.dropIndex(index);
         await engine.close();
@@ -116,7 +115,7 @@ describe('[3.1] Elasticsearch', { timeout: 60_000 }, () => {
     },
   );
 
-  it.skipIf(url === undefined)(
+  test.skipIf(url === undefined)(
     '[3.1.5] a text field keeps its analyzer when the spec changes; typos match a single word',
     async () => {
       const engine = SearchElastic.create('settings').configure(server).attach();
@@ -130,13 +129,16 @@ describe('[3.1] Elasticsearch', { timeout: 60_000 }, () => {
           typos: true,
         });
         const mapping = await engine.native.indices.getMapping({ index });
-        expect(mapping[index]?.mappings.properties).toMatchObject({
+        testMatch.like(mapping[index]?.mappings.properties, {
           title: { type: 'text', analyzer: 'english' },
           body: { type: 'text', analyzer: 'french' },
         });
         await engine.upsert(index, [{ id: 'a', title: 'Lighthouse' }]);
         const found = await engine.search(index, { query: 'lighthoose' });
-        expect(found.items.map((i) => i.id)).toEqual(['a']);
+        testMatch.same(
+          found.items.map((i) => i.id),
+          ['a'],
+        );
       } finally {
         await engine.dropIndex(index);
         await engine.close();
@@ -152,7 +154,7 @@ describe('[3.2] config', () => {
     vi.unstubAllEnvs();
   });
 
-  it('[3.2.1] reads SEARCH_ELASTIC_*, and SEARCH_ELASTIC_<NAME>_* for a named engine', () => {
+  test('[3.2.1] reads SEARCH_ELASTIC_*, and SEARCH_ELASTIC_<NAME>_* for a named engine', () => {
     vi.stubEnv('SEARCH_ELASTIC_NODES', 'http://a:9200;http://b:9200');
     vi.stubEnv('SEARCH_ELASTIC_API_KEY', 'key');
     vi.stubEnv('SEARCH_ELASTIC_USERNAME', 'user');
@@ -162,24 +164,24 @@ describe('[3.2] config', () => {
     const main = SearchElastic.create().configure(SEARCH_ELASTIC_CONFIG).attach();
     const docs = SearchElastic.create('docs').configure(SEARCH_ELASTIC_CONFIG).attach();
     config.load({ sources: [envSource()] });
-    expect(main.$leyyo.options()).toMatchObject({
+    testMatch.like(main.$leyyo.options(), {
       nodes: ['http://a:9200', 'http://b:9200'],
       apiKey: 'key',
       username: 'user',
       password: 'secret',
       timeoutMs: 5000,
     });
-    expect(docs.$leyyo.options()).toMatchObject({ nodes: ['http://docs:9200'] });
+    testMatch.like(docs.$leyyo.options(), { nodes: ['http://docs:9200'] });
   });
 
-  it('[3.2.2] a missing config stops connect with the config error', async () => {
+  test('[3.2.2] a missing config stops connect with the config error', async () => {
     vi.stubEnv('SEARCH_ELASTIC_NODES', undefined);
     const engine = SearchElastic.create().configure(SEARCH_ELASTIC_CONFIG).attach();
     config.load({ sources: [envSource()] });
-    await expect(engine.connect()).rejects.toBeInstanceOf(ConfigLoadError);
+    await assert.rejects(engine.connect(), ConfigLoadError);
   });
 
-  it('[3.2.3] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
+  test('[3.2.3] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
     const sealed = registry.get(Sealed);
     const fields: (keyof SearchElasticConfig)[] = [
       'nodes',
@@ -188,11 +190,9 @@ describe('[3.2] config', () => {
       'password',
       'timeoutMs',
     ];
-    expect(fields.filter((f) => registry.has(SearchElasticConfig, sealed, f))).toEqual([
-      'nodes',
-      'apiKey',
-      'username',
-      'password',
-    ]);
+    testMatch.same(
+      fields.filter((f) => registry.has(SearchElasticConfig, sealed, f)),
+      ['nodes', 'apiKey', 'username', 'password'],
+    );
   });
 });

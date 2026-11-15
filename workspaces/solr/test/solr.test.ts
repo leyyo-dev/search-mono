@@ -1,6 +1,7 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { config, ConfigLoadError, envSource, provider, registry, Sealed } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   SearchAuthenticationError,
   SearchQueryError,
@@ -52,15 +53,15 @@ describe('[3.1] Solr', { timeout: 120_000 }, () => {
     searches.$testReset();
   });
 
-  it('[3.1.1] a server that cannot be reached stops connect', async () => {
+  test('[3.1.1] a server that cannot be reached stops connect', async () => {
     const engine = SearchSolr.create('missing')
       .configure({ url: 'http://127.0.0.1:1/solr', timeoutMs: 1000 })
       .attach();
-    await expect(engine.connect()).rejects.toThrow(SearchUnavailableError);
-    expect(engine.isConnected).toBe(false);
+    await assert.rejects(engine.connect(), SearchUnavailableError);
+    assert.equal(engine.isConnected, false);
   });
 
-  it.skipIf(url === undefined)(
+  test.skipIf(url === undefined)(
     '[3.1.2] escapes quotes, backslashes and the syntax of Lucene in queries and filters',
     async () => {
       const engine = attach('quoting');
@@ -76,24 +77,24 @@ describe('[3.1] Solr', { timeout: 120_000 }, () => {
           { id: 'b', title: 'harbor town', code: 'EN', rank: 2 },
           { id: 'c', title: 'inland', code: 'en', rank: 16777217 },
         ]);
-        expect(await engine.get(index, ['a'])).toEqual([
+        testMatch.same(await engine.get(index, ['a']), [
           { id: 'a', title: `harbor it's ${odd}`, code: odd, rank: -0.5, note: odd },
         ]);
         const ids = async (request: SearchRequest): Promise<string[]> =>
           (await engine.search(index, request)).items.map((d) => d.id);
-        expect(await ids({ where: [{ name: 'code', op: 'eq', values: [odd] }] })).toEqual(['a']);
-        expect(await ids({ where: [{ name: 'code', op: 'in', values: ['en', odd] }] })).toEqual([
+        testMatch.same(await ids({ where: [{ name: 'code', op: 'eq', values: [odd] }] }), ['a']);
+        testMatch.same(await ids({ where: [{ name: 'code', op: 'in', values: ['en', odd] }] }), [
           'a',
           'c',
         ]);
-        expect(await ids({ where: [{ name: 'rank', op: 'lt', values: [0] }] })).toEqual(['a']);
-        expect(await ids({ where: [{ name: 'rank', op: 'eq', values: [16777217] }] })).toEqual([
+        testMatch.same(await ids({ where: [{ name: 'rank', op: 'lt', values: [0] }] }), ['a']);
+        testMatch.same(await ids({ where: [{ name: 'rank', op: 'eq', values: [16777217] }] }), [
           'c',
         ]);
-        expect(await ids({ query: "it's HARBOR" })).toEqual(['a']);
-        expect(await ids({ query: 'harbor (a OR' })).toEqual(['a']);
-        expect((await ids({ query: '"harbor" -' })).sort()).toEqual(['a', 'b']);
-        expect(await ids({ query: 'c:d*' })).toEqual(['a']);
+        testMatch.same(await ids({ query: "it's HARBOR" }), ['a']);
+        testMatch.same(await ids({ query: 'harbor (a OR' }), ['a']);
+        testMatch.same((await ids({ query: '"harbor" -' })).sort(), ['a', 'b']);
+        testMatch.same(await ids({ query: 'c:d*' }), ['a']);
       } finally {
         await engine.dropIndex(index);
         await engine.close();
@@ -101,7 +102,7 @@ describe('[3.1] Solr', { timeout: 120_000 }, () => {
     },
   );
 
-  it.skipIf(url === undefined)(
+  test.skipIf(url === undefined)(
     '[3.1.3] a write to a missing collection fails instead of making it',
     async () => {
       const engine = attach('no-index');
@@ -109,18 +110,16 @@ describe('[3.1] Solr', { timeout: 120_000 }, () => {
       const index = `leyyo_absent_${String(process.pid)}`;
       engine.define(index, { fields: { title: 'text' } });
       try {
-        await expect(engine.upsert(index, [{ id: 'a', title: 'x' }])).rejects.toThrow(
-          SearchQueryError,
-        );
-        await expect(engine.get(index, ['a'])).rejects.toThrow(SearchQueryError);
-        await expect(engine.delete(index, ['a'])).rejects.toThrow(SearchQueryError);
-        expect(await engine.hasIndex(index)).toBe(false);
+        await assert.rejects(engine.upsert(index, [{ id: 'a', title: 'x' }]), SearchQueryError);
+        await assert.rejects(engine.get(index, ['a']), SearchQueryError);
+        await assert.rejects(engine.delete(index, ['a']), SearchQueryError);
+        assert.equal(await engine.hasIndex(index), false);
       } finally {
         await engine.close();
       }
     },
   );
-  it.skipIf(url === undefined)(
+  test.skipIf(url === undefined)(
     '[3.1.4] the collection guesses no field: one it does not know is refused',
     async () => {
       const engine = attach('no-guess');
@@ -128,12 +127,13 @@ describe('[3.1] Solr', { timeout: 120_000 }, () => {
       const index = `leyyo_guess_${String(process.pid)}`;
       try {
         await engine.ensureIndex(index, { fields: { title: 'text' } });
-        await expect(
+        await assert.rejects(
           engine.native.post(`${index}/update`, [{ id: 'a', guessed: 'x' }], {
             query: { commit: true },
           }),
-        ).rejects.toMatchObject({ params: { status: 400 } });
-        expect(await engine.count(index)).toBe(0);
+          testMatch.error({ params: { status: 400 } }),
+        );
+        assert.equal(await engine.count(index), 0);
       } finally {
         await engine.dropIndex(index);
         await engine.close();
@@ -141,7 +141,7 @@ describe('[3.1] Solr', { timeout: 120_000 }, () => {
     },
   );
 
-  it.skipIf(url === undefined)(
+  test.skipIf(url === undefined)(
     '[3.1.5] a text field keeps its field type when the spec changes; typos match a single word',
     async () => {
       const engine = attach('settings');
@@ -158,10 +158,13 @@ describe('[3.1] Solr', { timeout: 120_000 }, () => {
           `${index}/schema/fields`,
         );
         const types = Object.fromEntries((response.body.fields ?? []).map((f) => [f.name, f.type]));
-        expect(types).toMatchObject({ title: 'text_en', body: 'text_fr' });
+        testMatch.like(types, { title: 'text_en', body: 'text_fr' });
         await engine.upsert(index, [{ id: 'a', title: 'Lighthouse' }]);
         const found = await engine.search(index, { query: 'lighthoose' });
-        expect(found.items.map((i) => i.id)).toEqual(['a']);
+        testMatch.same(
+          found.items.map((i) => i.id),
+          ['a'],
+        );
       } finally {
         await engine.dropIndex(index);
         await engine.close();
@@ -185,7 +188,7 @@ describe('[3.2] Solr on a fake server', () => {
     searches.$testReset();
   });
 
-  it('[3.2.1] maps the HTTP status of an answer', async () => {
+  test('[3.2.1] maps the HTTP status of an answer', async () => {
     const engine = SearchSolr.create('statuses')
       .configure({ url: 'http://solr:8983/solr' })
       .attach();
@@ -201,40 +204,41 @@ describe('[3.2] Solr on a fake server', () => {
     ];
     for (const [status, cls] of cases) {
       server.next = { status, text: 'error' };
-      await expect(engine.ping(), String(status)).rejects.toThrow(cls);
+      await assert.rejects(engine.ping(), cls, String(status));
     }
   });
 
-  it('[3.2.2] sends no correlation id and asks the collections by the Collections API', async () => {
+  test('[3.2.2] sends no correlation id and asks the collections by the Collections API', async () => {
     const engine = SearchSolr.create('requests')
       .configure({ url: 'http://solr:8983/solr' })
       .attach();
     await engine.connect();
-    expect(await engine.hasIndex('docs')).toBe(false);
+    assert.equal(await engine.hasIndex('docs'), false);
     const last = server.sent.at(-1);
-    expect(last?.url).toBe('http://solr:8983/solr/admin/collections?action=LIST');
-    const headers = Object.keys(last?.headers ?? {}).map((k) => k.toLowerCase());
-    expect(headers).not.toContain('correlation-id');
+    assert.equal(last?.url, 'http://solr:8983/solr/admin/collections?action=LIST');
+    const headers = Object.keys(last.headers).map((k) => k.toLowerCase());
+    assert.ok(!headers.includes('correlation-id'));
   });
 
-  it('[3.2.3] the credentials of the options win over those of .native(...)', async () => {
+  test('[3.2.3] the credentials of the options win over those of .native(...)', async () => {
     const basic = SearchSolr.create('basic')
       .configure({ url: 'http://solr:8983/solr', username: 'user', password: 'secret' })
       .native({ tokenProvider: () => 'native', headers: { 'Request-Source': 'tests' } })
       .attach();
     await basic.connect();
     const sentBasic = server.sent.at(-1)?.headers ?? {};
-    expect(sentBasic['Authorization'] ?? sentBasic['authorization']).toBe(
+    assert.equal(
+      sentBasic['Authorization'] ?? sentBasic['authorization'],
       `Basic ${Buffer.from('user:secret').toString('base64')}`,
     );
-    expect(sentBasic['Request-Source'] ?? sentBasic['request-source']).toBe('tests');
+    assert.equal(sentBasic['Request-Source'] ?? sentBasic['request-source'], 'tests');
     const bearer = SearchSolr.create('bearer')
       .configure({ url: 'http://solr:8983/solr', token: 'token' })
       .native({ basicAuth: { user: 'native', password: 'native' } })
       .attach();
     await bearer.connect();
     const sentBearer = server.sent.at(-1)?.headers ?? {};
-    expect(sentBearer['Authorization'] ?? sentBearer['authorization']).toBe('Bearer token');
+    assert.equal(sentBearer['Authorization'] ?? sentBearer['authorization'], 'Bearer token');
   });
 });
 
@@ -245,7 +249,7 @@ describe('[3.3] config', () => {
     vi.unstubAllEnvs();
   });
 
-  it('[3.3.1] reads SEARCH_SOLR_*, and SEARCH_SOLR_<NAME>_* for a named engine', () => {
+  test('[3.3.1] reads SEARCH_SOLR_*, and SEARCH_SOLR_<NAME>_* for a named engine', () => {
     vi.stubEnv('SEARCH_SOLR_URL', 'http://solr:8983/solr');
     vi.stubEnv('SEARCH_SOLR_USERNAME', 'user');
     vi.stubEnv('SEARCH_SOLR_PASSWORD', 'secret');
@@ -255,24 +259,24 @@ describe('[3.3] config', () => {
     const main = SearchSolr.create().configure(SEARCH_SOLR_CONFIG).attach();
     const docs = SearchSolr.create('docs').configure(SEARCH_SOLR_CONFIG).attach();
     config.load({ sources: [envSource()] });
-    expect(main.$leyyo.options()).toMatchObject({
+    testMatch.like(main.$leyyo.options(), {
       url: 'http://solr:8983/solr',
       username: 'user',
       password: 'secret',
       token: 'token',
       timeoutMs: 5000,
     });
-    expect(docs.$leyyo.options()).toMatchObject({ url: 'http://docs:8983/solr' });
+    testMatch.like(docs.$leyyo.options(), { url: 'http://docs:8983/solr' });
   });
 
-  it('[3.3.2] a missing config stops connect with the config error', async () => {
+  test('[3.3.2] a missing config stops connect with the config error', async () => {
     vi.stubEnv('SEARCH_SOLR_URL', undefined);
     const engine = SearchSolr.create().configure(SEARCH_SOLR_CONFIG).attach();
     config.load({ sources: [envSource()] });
-    await expect(engine.connect()).rejects.toBeInstanceOf(ConfigLoadError);
+    await assert.rejects(engine.connect(), ConfigLoadError);
   });
 
-  it('[3.3.3] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
+  test('[3.3.3] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
     const sealed = registry.get(Sealed);
     const fields: (keyof SearchSolrConfig)[] = [
       'url',
@@ -281,11 +285,9 @@ describe('[3.3] config', () => {
       'token',
       'timeoutMs',
     ];
-    expect(fields.filter((f) => registry.has(SearchSolrConfig, sealed, f))).toEqual([
-      'url',
-      'username',
-      'password',
-      'token',
-    ]);
+    testMatch.same(
+      fields.filter((f) => registry.has(SearchSolrConfig, sealed, f)),
+      ['url', 'username', 'password', 'token'],
+    );
   });
 });

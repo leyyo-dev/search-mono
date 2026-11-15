@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { sourceHooks, type SourceClosed, type SourceOpened } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { SearchMemory, searches } from '@leyyo/search';
 import { FakeEngine, FakeSetup, type FakeClient } from './fake.ts';
 
@@ -34,7 +35,7 @@ afterEach(() => {
 });
 
 describe('[8.1] hooks (docs/hooks.md)', () => {
-  it('[8.1.1] a hook object and a transport get opened and closed', async () => {
+  test('[8.1.1] a hook object and a transport get opened and closed', async () => {
     const opened: SourceOpened[] = [];
     const closed: SourceClosed[] = [];
     const sent: { channel: string; data: object }[] = [];
@@ -43,8 +44,8 @@ describe('[8.1] hooks (docs/hooks.md)', () => {
     const engine = SearchMemory.create('products').configure({ timeoutMs: 500 }).attach();
     await engine.connect();
     await testTool.settle();
-    expect(opened).toHaveLength(1);
-    expect(opened[0]).toMatchObject({
+    assert.equal(opened.length, 1);
+    testMatch.like(opened[0], {
       area: 'search',
       tech: 'memory',
       name: 'products',
@@ -53,18 +54,21 @@ describe('[8.1] hooks (docs/hooks.md)', () => {
       omitted: [],
       hasNative: false,
     });
-    expect(opened[0]?.sharedWith).toBeUndefined();
-    expect(Number.isNaN(Date.parse(opened[0]?.openedAt ?? ''))).toBe(false);
+    assert.equal(opened[0]?.sharedWith, undefined);
+    assert.equal(Number.isNaN(Date.parse(opened[0]?.openedAt ?? '')), false);
     await engine.close();
     await testTool.settle();
-    expect(closed).toHaveLength(1);
-    expect(closed[0]).toMatchObject({ area: 'search', tech: 'memory', name: 'products' });
-    expect(closed[0]?.openMs).toBeGreaterThanOrEqual(0);
-    expect(sent.map((s) => s.channel)).toEqual(['search.opened', 'search.closed']);
-    expect(sent[0]?.data).toEqual(opened[0]);
+    assert.equal(closed.length, 1);
+    testMatch.like(closed[0], { area: 'search', tech: 'memory', name: 'products' });
+    assert.ok((closed[0]?.openMs ?? NaN) >= 0);
+    testMatch.same(
+      sent.map((s) => s.channel),
+      ['search.opened', 'search.closed'],
+    );
+    testMatch.same(sent[0]?.data, opened[0]);
   });
 
-  it('[8.1.4] a driver that shares a connection names it in sharedWith', async () => {
+  test('[8.1.4] a driver that shares a connection names it in sharedWith', async () => {
     const opened: SourceOpened[] = [];
     searches.hook({ opened: (e) => void opened.push(e) });
     FakeEngine.create('store').configure({ timeoutMs: 5 }).attach();
@@ -75,9 +79,12 @@ describe('[8.1] hooks (docs/hooks.md)', () => {
     await driver.close();
     await driver.connect();
     await testTool.settle();
-    expect(opened.map((e) => [e.name, e.sharedWith])).toEqual([
-      ['driver', { area: 'document', name: 'store' }],
-      ['driver', undefined],
-    ]);
+    testMatch.same(
+      opened.map((e) => [e.name, e.sharedWith]),
+      [
+        ['driver', { area: 'document', name: 'store' }],
+        ['driver', undefined],
+      ],
+    );
   });
 });

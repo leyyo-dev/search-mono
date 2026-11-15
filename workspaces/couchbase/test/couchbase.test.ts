@@ -1,4 +1,6 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { testMatch } from '@leyyo/core/testing';
 import { config, envSource } from '@leyyo/core';
 import { documents } from '@leyyo/document';
 import {
@@ -79,17 +81,17 @@ describe('[3.1] Couchbase', { timeout: 120_000 }, () => {
     documents.$testReset();
   });
 
-  it('[3.1.2] a server that cannot be reached stops connect', async () => {
+  test('[3.1.2] a server that cannot be reached stops connect', async () => {
     const engine = SearchCouchbase.create('nowhere')
       .configure(NOWHERE)
       .native({ timeouts: { connectTimeout: 1000, bootstrapTimeout: 1000 } })
       .attach();
-    await expect(engine.connect()).rejects.toThrow(SearchUnavailableError);
-    expect(engine.isConnected).toBe(false);
-    expect(engine.store).toBeUndefined();
+    await assert.rejects(engine.connect(), SearchUnavailableError);
+    assert.equal(engine.isConnected, false);
+    assert.equal(engine.store, undefined);
   });
 
-  it.skipIf(server === undefined)(
+  test.skipIf(server === undefined)(
     '[3.1.3] a write to a missing index fails instead of writing documents',
     async () => {
       const store = storeOf('no-index');
@@ -98,12 +100,10 @@ describe('[3.1] Couchbase', { timeout: 120_000 }, () => {
         await engine.connect();
         const index = `leyyo_none_${String(process.pid)}`;
         engine.define(index, { fields: { title: 'text' } });
-        await expect(engine.upsert(index, [{ id: 'a', title: 'x' }])).rejects.toThrow(
-          SearchQueryError,
-        );
-        await expect(engine.get(index, ['a'])).rejects.toThrow(SearchQueryError);
-        await expect(engine.delete(index, ['a'])).rejects.toThrow(SearchQueryError);
-        expect(await engine.hasIndex(index)).toBe(false);
+        await assert.rejects(engine.upsert(index, [{ id: 'a', title: 'x' }]), SearchQueryError);
+        await assert.rejects(engine.get(index, ['a']), SearchQueryError);
+        await assert.rejects(engine.delete(index, ['a']), SearchQueryError);
+        assert.equal(await engine.hasIndex(index), false);
       } finally {
         await engine.close();
         await store.close();
@@ -111,7 +111,7 @@ describe('[3.1] Couchbase', { timeout: 120_000 }, () => {
     },
   );
 
-  it.skipIf(server === undefined)(
+  test.skipIf(server === undefined)(
     '[3.1.4] matches words like the matcher, keeps keywords whole, sorts missing values last, and refuses a field of another type',
     async () => {
       const store = storeOf('words');
@@ -129,25 +129,30 @@ describe('[3.1] Couchbase', { timeout: 120_000 }, () => {
         ]);
         const ids = async (query: string): Promise<string[]> =>
           (await engine.search(index, { query })).items.map((d) => d.id).sort();
-        expect(await ids("don't")).toEqual(['a']);
-        expect(await ids('SKY')).toEqual(['a']);
-        expect(await ids('d')).toEqual(['a', 'b']);
+        testMatch.same(await ids("don't"), ['a']);
+        testMatch.same(await ids('SKY'), ['a']);
+        testMatch.same(await ids('d'), ['a', 'b']);
         const byCode = await engine.search(index, {
           where: [{ name: 'code', op: 'eq', values: ['A b'] }],
         });
-        expect(byCode.items.map((d) => d.id)).toEqual(['a']);
+        testMatch.same(
+          byCode.items.map((d) => d.id),
+          ['a'],
+        );
         for (const direction of ['asc', 'desc'] as const) {
           const sorted = await engine.search(index, { orderBy: [{ name: 'rank', direction }] });
-          expect(sorted.items.map((d) => d.id)).toEqual(
+          testMatch.same(
+            sorted.items.map((d) => d.id),
             direction === 'asc' ? ['c', 'a', 'b'] : ['a', 'c', 'b'],
           );
         }
-        expect(await engine.get(index, ['c'])).toEqual([
+        testMatch.same(await engine.get(index, ['c']), [
           { id: 'c', title: ['other'], code: 'x', rank: 1, type: 'kept' },
         ]);
-        await expect(
+        await assert.rejects(
           engine.ensureIndex(index, { fields: { title: 'text', code: 'number' } }),
-        ).rejects.toThrow(SearchQueryError);
+          SearchQueryError,
+        );
       } finally {
         if (engine.isConnected) {
           await engine.dropIndex(index);
@@ -158,7 +163,7 @@ describe('[3.1] Couchbase', { timeout: 120_000 }, () => {
     },
   );
 
-  it('[3.1.5] shares an attached store with the same parameters, else opens its own', async () => {
+  test('[3.1.5] shares an attached store with the same parameters, else opens its own', async () => {
     const root = DocumentCouchbase.create('app').configure(NOWHERE).attach();
     const opened = vi.spyOn(root, 'connect').mockResolvedValue();
     // The wait and the timeout are the engine's own fields: they don't keep it from sharing.
@@ -166,38 +171,41 @@ describe('[3.1] Couchbase', { timeout: 120_000 }, () => {
       .configure({ ...NOWHERE, waitMs: 1000, timeoutMs: 5000 })
       .attach();
     // Shared: the root is opened (the stub leaves it closed, so its cluster is not there yet).
-    await expect(shared.connect()).rejects.toMatchObject({ code: 'leyyo.document.not-open' });
-    expect(opened).toHaveBeenCalledOnce();
+    await assert.rejects(shared.connect(), testMatch.error({ code: 'leyyo.document.not-open' }));
+    assert.equal(opened.mock.calls.length, 1);
     // Another bucket: a store of its own, opened with the SDK's options of .native(...).
     const own = vi.spyOn(DocumentCouchbase.prototype, 'connect').mockResolvedValue();
     const other = SearchCouchbase.create('other')
       .configure({ ...NOWHERE, bucket: 'y' })
       .native({ timeouts: { connectTimeout: 500 } })
       .attach();
-    await expect(other.connect()).rejects.toMatchObject({ code: 'leyyo.document.not-open' });
-    expect(own).toHaveBeenCalledOnce();
+    await assert.rejects(other.connect(), testMatch.error({ code: 'leyyo.document.not-open' }));
+    assert.equal(own.mock.calls.length, 1);
     const ownStore = own.mock.contexts[0] as DocumentCouchbase;
-    expect(ownStore).not.toBe(root);
-    expect(ownStore.$leyyo.library).toEqual({ timeouts: { connectTimeout: 500 } });
-    expect(opened).toHaveBeenCalledOnce();
+    assert.notEqual(ownStore, root);
+    testMatch.same(ownStore.$leyyo.library, { timeouts: { connectTimeout: 500 } });
+    assert.equal(opened.mock.calls.length, 1);
     // The same parameters with other options of the SDK: not shared either.
     const native = SearchCouchbase.create('native')
       .configure(NOWHERE)
       .native({ timeouts: { connectTimeout: 500 } })
       .attach();
-    await expect(native.connect()).rejects.toMatchObject({ code: 'leyyo.document.not-open' });
-    expect(own).toHaveBeenCalledTimes(2);
-    expect(own.mock.contexts[1]).not.toBe(root);
+    await assert.rejects(native.connect(), testMatch.error({ code: 'leyyo.document.not-open' }));
+    assert.equal(own.mock.calls.length, 2);
+    assert.notEqual(own.mock.contexts[1], root);
   });
 
-  it('[3.1.6] several matching stores stop connect with a developer error', async () => {
+  test('[3.1.6] several matching stores stop connect with a developer error', async () => {
     DocumentCouchbase.create('one').configure(NOWHERE).attach();
     DocumentCouchbase.create('two').configure(NOWHERE).attach();
     const engine = SearchCouchbase.create().configure(NOWHERE).attach();
-    await expect(engine.connect()).rejects.toMatchObject({ code: 'leyyo.search.ambiguous-share' });
+    await assert.rejects(
+      engine.connect(),
+      testMatch.error({ code: 'leyyo.search.ambiguous-share' }),
+    );
   });
 
-  it.skipIf(server === undefined)(
+  test.skipIf(server === undefined)(
     '[3.1.7] maps every language to its analyzer, and takes a changed language in place',
     async () => {
       const store = storeOf('languages');
@@ -226,15 +234,16 @@ describe('[3.1] Couchbase', { timeout: 120_000 }, () => {
             languages.map((l) => [`body_${l}`, { type: 'text', language: l }]),
           ),
         });
-        expect(await analyzers()).toMatchObject(
+        testMatch.like(
+          await analyzers(),
           Object.fromEntries(languages.map((l) => [`body_${l}`, l])),
         );
         await engine.upsert(index, [{ id: 'a', body_en: 'Harbors closed' }]);
-        expect((await engine.search(index, { query: 'harbor closed' })).total).toBe(1);
+        assert.equal((await engine.search(index, { query: 'harbor closed' })).total, 1);
         await engine.ensureIndex(index, {
           fields: { ...Object.fromEntries(languages.map((l) => [`body_${l}`, 'text'])) },
         });
-        expect(await analyzers()).toMatchObject({ body_en: 'leyyo_words', body_tr: 'leyyo_words' });
+        testMatch.like(await analyzers(), { body_en: 'leyyo_words', body_tr: 'leyyo_words' });
       } finally {
         if (engine.isConnected) {
           await engine.dropIndex(index);
@@ -262,7 +271,7 @@ describe('[3.2] config', () => {
     vi.unstubAllEnvs();
   });
 
-  it('[3.2.1] the main name reads SEARCH_COUCHBASE_*', () => {
+  test('[3.2.1] the main name reads SEARCH_COUCHBASE_*', () => {
     searchKeys.runWith(
       {
         SEARCH_COUCHBASE_URL: 'couchbase://search',
@@ -276,7 +285,7 @@ describe('[3.2] config', () => {
       () => {
         const engine = SearchCouchbase.create().configure(SEARCH_COUCHBASE_CONFIG).attach();
         config.load({ sources: [envSource()] });
-        expect(engine.$leyyo.options()).toMatchObject({
+        testMatch.like(engine.$leyyo.options(), {
           url: 'couchbase://search',
           username: 'reader',
           password: 'secret',
@@ -289,7 +298,7 @@ describe('[3.2] config', () => {
     );
   });
 
-  it('[3.2.2] falls back to DOCUMENT_COUCHBASE_*, except the secret password', () => {
+  test('[3.2.2] falls back to DOCUMENT_COUCHBASE_*, except the secret password', () => {
     searchKeys.runWith(
       {
         DOCUMENT_COUCHBASE_URL: 'couchbase://db',
@@ -302,18 +311,18 @@ describe('[3.2] config', () => {
         const engine = SearchCouchbase.create().configure(SEARCH_COUCHBASE_CONFIG).attach();
         config.load({ sources: [envSource()] });
         const options = engine.$leyyo.options();
-        expect(options).toMatchObject({
+        testMatch.like(options, {
           url: 'couchbase://db',
           username: 'app',
           bucket: 'search',
           scope: '_default',
         });
-        expect(options.password).toBeUndefined();
+        assert.equal(options.password, undefined);
       },
     );
   });
 
-  it('[3.2.3] another name reads SEARCH_COUCHBASE_<NAME>_*, without the fallback', () => {
+  test('[3.2.3] another name reads SEARCH_COUCHBASE_<NAME>_*, without the fallback', () => {
     searchKeys.runWith(
       {
         SEARCH_COUCHBASE_REPORTS_URL: 'couchbase://reports',
@@ -326,7 +335,7 @@ describe('[3.2] config', () => {
           .configure(SEARCH_COUCHBASE_CONFIG)
           .attach();
         config.load({ sources: [envSource()] });
-        expect(engine.$leyyo.options()).toMatchObject({
+        testMatch.like(engine.$leyyo.options(), {
           url: 'couchbase://reports',
           username: 'reports',
           bucket: 'reports',

@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, test } from 'vitest';
+import { testMatch } from '@leyyo/core/testing';
 import {
   SearchAuthenticationError,
   SearchDirectionItems,
@@ -24,7 +25,7 @@ function keysOf(key: string): string[] {
 }
 
 describe('[2.1] en texts', () => {
-  it('[2.1.1] every error class has a text', () => {
+  test('[2.1.1] every error class has a text', () => {
     const classes = [
       SearchAuthenticationError,
       SearchEngineError,
@@ -35,13 +36,13 @@ describe('[2.1] en texts', () => {
       SearchTimeoutError,
       SearchUnavailableError,
     ];
-    expect(keysOf('leyyo.search.error')).toEqual(classes.map((c) => c.name).sort());
+    testMatch.same(keysOf('leyyo.search.error'), classes.map((c) => c.name).sort());
   });
 
-  it('[2.1.2] every value of every literal has a text', () => {
-    expect(keysOf('leyyo.search.SearchFieldType')).toEqual([...SearchFieldTypeItems].sort());
-    expect(keysOf('leyyo.search.SearchLanguage')).toEqual([...SearchLanguageItems].sort());
-    expect(keysOf('leyyo.search.SearchFilterOp')).toEqual([...SearchFilterOpItems].sort());
-    expect(keysOf('leyyo.search.SearchDirection')).toEqual([...SearchDirectionItems].sort());
+  test('[2.1.2] every value of every literal has a text', () => {
+    testMatch.same(keysOf('leyyo.search.SearchFieldType'), [...SearchFieldTypeItems].sort());
+    testMatch.same(keysOf('leyyo.search.SearchLanguage'), [...SearchLanguageItems].sort());
+    testMatch.same(keysOf('leyyo.search.SearchFilterOp'), [...SearchFilterOpItems].sort());
+    testMatch.same(keysOf('leyyo.search.SearchDirection'), [...SearchDirectionItems].sort());
   });
 });

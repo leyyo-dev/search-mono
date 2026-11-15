@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { config, ConfigLoadError, DeveloperError, envSource, registry, Sealed } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   SearchAuthenticationError,
   SearchQueryError,
@@ -170,7 +171,7 @@ describe('[3.1] Azure AI Search', () => {
     searches.$testReset();
   });
 
-  it('[3.1.1] an endpoint that cannot be reached stops connect', async () => {
+  test('[3.1.1] an endpoint that cannot be reached stops connect', async () => {
     const engine = SearchAzure.create('missing')
       .configure({
         endpoint: 'http://127.0.0.1:1',
@@ -181,17 +182,17 @@ describe('[3.1] Azure AI Search', () => {
         allowInsecureConnection: true,
       })
       .attach();
-    await expect(engine.connect()).rejects.toThrow(SearchUnavailableError);
-    expect(engine.isConnected).toBe(false);
+    await assert.rejects(engine.connect(), SearchUnavailableError);
+    assert.equal(engine.isConnected, false);
   });
 
-  it('[3.1.2] refused credentials stop connect', async () => {
+  test('[3.1.2] refused credentials stop connect', async () => {
     const { options } = fake(() => [403, { error: { code: '', message: 'Forbidden' } }]);
     const engine = attach('refused', options);
-    await expect(engine.connect()).rejects.toThrow(SearchAuthenticationError);
+    await assert.rejects(engine.connect(), SearchAuthenticationError);
   });
 
-  it('[3.1.3] makes an index with a dashed name, the key, the fields and the hidden field', async () => {
+  test('[3.1.3] makes an index with a dashed name, the key, the fields and the hidden field', async () => {
     const { options, received } = fake(() => undefined);
     const engine = attach('make', options);
     await engine.connect();
@@ -205,7 +206,7 @@ describe('[3.1] Azure AI Search', () => {
     });
     const filterable = { searchable: false, filterable: true, sortable: true };
     const collection = { searchable: false, filterable: true, sortable: false };
-    expect(made?.body).toMatchObject({
+    testMatch.like(made?.body, {
       name: 'my-docs',
       fields: [
         field('id', 'Edm.String', { key: true, ...filterable }),
@@ -227,7 +228,7 @@ describe('[3.1] Azure AI Search', () => {
     await engine.close();
   });
 
-  it('[3.1.4] an existing index keeps its fields and gets the new ones', async () => {
+  test('[3.1.4] an existing index keeps its fields and gets the new ones', async () => {
     const old = { name: 'legacy', type: 'Edm.String', filterable: true };
     const { options, received } = fake(({ method, path }) =>
       method === 'GET' && path === "/indexes('docs')"
@@ -238,13 +239,13 @@ describe('[3.1] Azure AI Search', () => {
     await engine.connect();
     await engine.ensureIndex('docs', { fields: { title: 'text' } });
     const put = received.find((r) => r.method === 'PUT');
-    expect(put?.path).toBe("/indexes('docs')");
-    const names = (put?.body?.['fields'] as { name: string }[]).map((f) => f.name);
-    expect(names).toEqual(['legacy', 'id', 'title', KEPT]);
+    assert.equal(put?.path, "/indexes('docs')");
+    const names = (put.body?.['fields'] as { name: string }[]).map((f) => f.name);
+    testMatch.same(names, ['legacy', 'id', 'title', KEPT]);
     await engine.close();
   });
 
-  it('[3.1.5] uploads documents whole, undeclared fields and empty arrays in the hidden one', async () => {
+  test('[3.1.5] uploads documents whole, undeclared fields and empty arrays in the hidden one', async () => {
     const { options, received } = fake(() => undefined);
     const engine = attach('write', options);
     await engine.connect();
@@ -254,7 +255,7 @@ describe('[3.1] Azure AI Search', () => {
       { id: 'b', title: 'Cabin' },
     ]);
     const batch = received.find((r) => r.path === "/indexes('docs')/docs/search.index");
-    expect(batch?.body).toEqual({
+    testMatch.same(batch?.body, {
       value: [
         {
           '@search.action': 'upload',
@@ -268,11 +269,11 @@ describe('[3.1] Azure AI Search', () => {
       ],
     });
     await engine.delete('docs', ['a']);
-    expect(received.at(-1)?.body).toEqual({ value: [{ '@search.action': 'delete', id: 'a' }] });
+    testMatch.same(received.at(-1)?.body, { value: [{ '@search.action': 'delete', id: 'a' }] });
     await engine.close();
   });
 
-  it('[3.1.6] searches with every word, OData filters, the sort and the page', async () => {
+  test('[3.1.6] searches with every word, OData filters, the sort and the page', async () => {
     const hit = {
       '@search.score': 2.5,
       id: 'a',
@@ -308,7 +309,7 @@ describe('[3.1] Azure AI Search', () => {
       limit: 10,
       offset: 20,
     });
-    expect(result).toEqual({
+    testMatch.same(result, {
       items: [
         {
           id: 'a',
@@ -323,7 +324,7 @@ describe('[3.1] Azure AI Search', () => {
       total: 41,
     });
     const search = received.find((r) => r.path.endsWith('/docs/search.post.search'));
-    expect(search?.body).toEqual({
+    testMatch.same(search?.body, {
       search: '+quiet +harbor +s +ligh*',
       queryType: 'full',
       searchMode: 'all',
@@ -343,29 +344,29 @@ describe('[3.1] Azure AI Search', () => {
     await engine.close();
   });
 
-  it('[3.1.7] without a query searches every document, relevance without a sort', async () => {
+  test('[3.1.7] without a query searches every document, relevance without a sort', async () => {
     const { options, received } = fake(() => undefined);
     const engine = attach('all', options);
     await engine.connect();
     engine.define('docs', SPEC);
-    expect(await engine.search('docs')).toEqual({ items: [], limit: 20, offset: 0, total: 0 });
-    expect(received.at(-1)?.body).toMatchObject({ search: '*', orderby: 'id asc' });
-    expect(received.at(-1)?.body).not.toHaveProperty('searchFields');
+    testMatch.same(await engine.search('docs'), { items: [], limit: 20, offset: 0, total: 0 });
+    testMatch.like(received.at(-1)?.body, { search: '*', orderby: 'id asc' });
+    assert.ok(!('searchFields' in (received.at(-1)?.body ?? {})));
     await engine.search('docs', { query: 'harbor' });
-    expect(received.at(-1)?.body).not.toHaveProperty('orderby');
+    assert.ok(!('orderby' in (received.at(-1)?.body ?? {})));
     engine.define('codes', { fields: { code: 'keyword' } });
     const before = received.length;
-    expect(await engine.search('codes', { query: 'harbor' })).toEqual({
+    testMatch.same(await engine.search('codes', { query: 'harbor' }), {
       items: [],
       limit: 20,
       offset: 0,
       total: 0,
     });
-    expect(received).toHaveLength(before);
+    assert.equal(received.length, before);
     await engine.close();
   });
 
-  it('[3.1.8] gets documents through a filter on their ids', async () => {
+  test('[3.1.8] gets documents through a filter on their ids', async () => {
     const { options, received } = fake(({ path }) =>
       path.endsWith('/docs/search.post.search')
         ? [200, { value: [{ id: 'c', title: 'Dawn', lang: null }] }]
@@ -374,8 +375,8 @@ describe('[3.1] Azure AI Search', () => {
     const engine = attach('get', options);
     await engine.connect();
     engine.define('docs', SPEC);
-    expect(await engine.get('docs', ['c', 'missing'])).toEqual([{ id: 'c', title: 'Dawn' }]);
-    expect(received.at(-1)?.body).toMatchObject({
+    testMatch.same(await engine.get('docs', ['c', 'missing']), [{ id: 'c', title: 'Dawn' }]);
+    testMatch.like(received.at(-1)?.body, {
       search: '*',
       filter: "search.in(id, 'c,missing', ',')",
       top: 2,
@@ -383,27 +384,27 @@ describe('[3.1] Azure AI Search', () => {
     await engine.close();
   });
 
-  it('[3.1.9] maps the statuses of Azure to the error classes', async () => {
+  test('[3.1.9] maps the statuses of Azure to the error classes', async () => {
     const { options } = fake(({ path }) =>
       path.includes('/docs/') ? [404, { error: { code: '', message: 'No index' } }] : undefined,
     );
     const engine = attach('statuses', options);
     await engine.connect();
     engine.define('docs', SPEC);
-    expect(await engine.hasIndex('docs')).toBe(false);
-    await expect(engine.search('docs', { query: 'x' })).rejects.toThrow(SearchQueryError);
-    await expect(engine.count('docs')).rejects.toThrow(SearchQueryError);
+    assert.equal(await engine.hasIndex('docs'), false);
+    await assert.rejects(engine.search('docs', { query: 'x' }), SearchQueryError);
+    await assert.rejects(engine.count('docs'), SearchQueryError);
     const status = (code: number): Error =>
       Object.assign(new Error('failed'), { name: 'RestError', statusCode: code });
-    expect(engine.mapError(status(401))).toBeInstanceOf(SearchAuthenticationError);
-    expect(engine.mapError(status(429))).toBeInstanceOf(SearchQuotaError);
-    expect(engine.mapError(status(400))).toBeInstanceOf(SearchQueryError);
-    expect(engine.mapError(status(207))).toBeInstanceOf(SearchQueryError);
-    expect(engine.mapError(status(503))).toBeInstanceOf(SearchUnavailableError);
+    assert.ok(engine.mapError(status(401)) instanceof SearchAuthenticationError);
+    assert.ok(engine.mapError(status(429)) instanceof SearchQuotaError);
+    assert.ok(engine.mapError(status(400)) instanceof SearchQueryError);
+    assert.ok(engine.mapError(status(207)) instanceof SearchQueryError);
+    assert.ok(engine.mapError(status(503)) instanceof SearchUnavailableError);
     await engine.close();
   });
 
-  it('[3.1.10] makes an index with analyzers, a weights profile and a synonym map first', async () => {
+  test('[3.1.10] makes an index with analyzers, a weights profile and a synonym map first', async () => {
     const { options, received } = fake(({ method, path, body }) =>
       method === 'PUT' && path.startsWith('/synonymmaps(') ? [201, body] : undefined,
     );
@@ -422,32 +423,38 @@ describe('[3.1] Azure AI Search', () => {
       ],
     });
     const map = received.find((r) => r.path.startsWith('/synonymmaps('));
-    expect(map).toMatchObject({
+    testMatch.like(map, {
       method: 'PUT',
       path: "/synonymmaps('docs-synonyms')",
       body: { name: 'docs-synonyms', format: 'solr', synonyms: 'sofa, couch\ntv, television' },
     });
     const at = received.findIndex((r) => r.method === 'POST' && r.path === '/indexes');
-    expect(at).toBeGreaterThan(received.findIndex((r) => r.path.startsWith('/synonymmaps(')));
+    assert.ok(at > received.findIndex((r) => r.path.startsWith('/synonymmaps(')));
     const made = received[at];
     const fields = made?.body?.['fields'] as Record<string, unknown>[];
-    expect(fields.find((f) => f['name'] === 'title')).toMatchObject({
-      analyzer: 'pt-PT.lucene',
-      synonymMaps: ['docs-synonyms'],
-    });
-    expect(fields.find((f) => f['name'] === 'body')).toMatchObject({
-      analyzer: 'tr.lucene',
-      synonymMaps: ['docs-synonyms'],
-    });
-    expect(fields.find((f) => f['name'] === 'lang')).not.toHaveProperty('analyzer');
-    expect(made?.body).toMatchObject({
+    testMatch.like(
+      fields.find((f) => f['name'] === 'title'),
+      {
+        analyzer: 'pt-PT.lucene',
+        synonymMaps: ['docs-synonyms'],
+      },
+    );
+    testMatch.like(
+      fields.find((f) => f['name'] === 'body'),
+      {
+        analyzer: 'tr.lucene',
+        synonymMaps: ['docs-synonyms'],
+      },
+    );
+    assert.ok(!('analyzer' in (fields.find((f) => f['name'] === 'lang') ?? {})));
+    testMatch.like(made?.body, {
       defaultScoringProfile: 'leyyo-weights',
       scoringProfiles: [{ name: 'leyyo-weights', text: { weights: { title: 5, body: 1 } } }],
     });
     await engine.close();
   });
 
-  it('[3.1.11] an existing index keeps its analyzers, drops the weights and the synonym map', async () => {
+  test('[3.1.11] an existing index keeps its analyzers, drops the weights and the synonym map', async () => {
     const existing = {
       name: 'docs',
       fields: [
@@ -478,37 +485,43 @@ describe('[3.1] Azure AI Search', () => {
     });
     const put = received.find((r) => r.method === 'PUT' && r.path === "/indexes('docs')");
     const fields = put?.body?.['fields'] as Record<string, unknown>[];
-    expect(fields.find((f) => f['name'] === 'title')).toMatchObject({
-      analyzer: 'en.lucene',
-      synonymMaps: [],
-    });
-    expect(fields.find((f) => f['name'] === 'body')).toMatchObject({ analyzer: 'de.lucene' });
-    expect(put?.body?.['scoringProfiles']).toEqual([
+    testMatch.like(
+      fields.find((f) => f['name'] === 'title'),
+      {
+        analyzer: 'en.lucene',
+        synonymMaps: [],
+      },
+    );
+    testMatch.like(
+      fields.find((f) => f['name'] === 'body'),
+      { analyzer: 'de.lucene' },
+    );
+    testMatch.same(put?.body?.['scoringProfiles'], [
       { name: 'own', text: { weights: { title: 2 } } },
     ]);
-    expect(put?.body).not.toHaveProperty('defaultScoringProfile');
-    expect(received.at(-1)).toMatchObject({
+    assert.ok(!('defaultScoringProfile' in (put?.body ?? {})));
+    testMatch.like(received.at(-1), {
       method: 'DELETE',
       path: "/synonymmaps('docs-synonyms')",
     });
     await engine.close();
   });
 
-  it('[3.1.12] with typos on gives the words fuzzy terms; with a language the last word whole', async () => {
+  test('[3.1.12] with typos on gives the words fuzzy terms; with a language the last word whole', async () => {
     const { options, received } = fake(() => undefined);
     const engine = attach('typos', options);
     await engine.connect();
     engine.define('fuzzy', { fields: { name: 'text' }, typos: true });
     await engine.search('fuzzy', { query: 'lighthoose keeper of sea' });
-    expect(received.at(-1)?.body).toMatchObject({
+    testMatch.like(received.at(-1)?.body, {
       search: '+(lighthoose OR lighthoose~2) +(keeper OR keeper~1) +of +sea*',
     });
     engine.define('spoken', { fields: { name: 'text' }, language: 'en' });
     await engine.search('spoken', { query: 'quiet harbors' });
-    expect(received.at(-1)?.body).toMatchObject({ search: '+quiet +(harbors OR harbors*)' });
+    testMatch.like(received.at(-1)?.body, { search: '+quiet +(harbors OR harbors*)' });
     engine.define('plain', { fields: { name: 'text' }, typos: false });
     await engine.search('plain', { query: 'quiet harb' });
-    expect(received.at(-1)?.body).toMatchObject({ search: '+quiet +harb*' });
+    testMatch.like(received.at(-1)?.body, { search: '+quiet +harb*' });
     await engine.close();
   });
 });
@@ -520,45 +533,48 @@ describe('[3.2] config', () => {
     vi.unstubAllEnvs();
   });
 
-  it('[3.2.1] reads SEARCH_AZURE_*', () => {
+  test('[3.2.1] reads SEARCH_AZURE_*', () => {
     vi.stubEnv('SEARCH_AZURE_ENDPOINT', 'https://test.search.windows.net');
     vi.stubEnv('SEARCH_AZURE_API_KEY', 'secret');
     vi.stubEnv('SEARCH_AZURE_TIMEOUT_MS', '5000');
     const engine = SearchAzure.create().configure(SEARCH_AZURE_CONFIG).attach();
     config.load({ sources: [envSource()] });
-    expect(engine.$leyyo.options()).toMatchObject({
+    testMatch.like(engine.$leyyo.options(), {
       endpoint: 'https://test.search.windows.net',
       apiKey: 'secret',
       timeoutMs: 5000,
     });
   });
 
-  it('[3.2.2] a missing API key stops connect with the config error', async () => {
+  test('[3.2.2] a missing API key stops connect with the config error', async () => {
     vi.stubEnv('SEARCH_AZURE_ENDPOINT', 'https://test.search.windows.net');
     vi.stubEnv('SEARCH_AZURE_API_KEY', undefined);
     const engine = SearchAzure.create().configure(SEARCH_AZURE_CONFIG).attach();
     config.load({ sources: [envSource()] });
-    await expect(engine.connect()).rejects.toBeInstanceOf(ConfigLoadError);
+    await assert.rejects(engine.connect(), ConfigLoadError);
   });
 
-  it('[3.2.3] a named engine reads SEARCH_AZURE_<NAME>_*', () => {
+  test('[3.2.3] a named engine reads SEARCH_AZURE_<NAME>_*', () => {
     vi.stubEnv('SEARCH_AZURE_DOCS_ENDPOINT', 'https://docs.search.windows.net');
     vi.stubEnv('SEARCH_AZURE_DOCS_API_KEY', 'docs-secret');
     const engine = SearchAzure.create('docs').configure(SEARCH_AZURE_CONFIG).attach();
     config.load({ sources: [envSource()] });
-    expect(engine.$leyyo.options()).toMatchObject({
+    testMatch.like(engine.$leyyo.options(), {
       endpoint: 'https://docs.search.windows.net',
       apiKey: 'docs-secret',
     });
   });
 
-  it('[3.2.4] options need the API key or a credential, not both', async () => {
+  test('[3.2.4] options need the API key or a credential, not both', async () => {
     const neither = SearchAzure.create('neither')
       .configure({ endpoint: 'https://test.search.windows.net' })
       .attach();
-    await expect(neither.connect()).rejects.toMatchObject({
-      code: 'leyyo.search.azure.missing-credential',
-    });
+    await assert.rejects(
+      neither.connect(),
+      testMatch.error({
+        code: 'leyyo.search.azure.missing-credential',
+      }),
+    );
     const both = SearchAzure.create('both')
       .configure({
         endpoint: 'https://test.search.windows.net',
@@ -566,10 +582,10 @@ describe('[3.2] config', () => {
         credential: new azure.AzureKeyCredential('key'),
       })
       .attach();
-    await expect(both.connect()).rejects.toBeInstanceOf(DeveloperError);
+    await assert.rejects(both.connect(), DeveloperError);
   });
 
-  it('[3.2.5] a credential object of the options signs the calls', async () => {
+  test('[3.2.5] a credential object of the options signs the calls', async () => {
     const { options, received } = fake(() => undefined);
     const engine = SearchAzure.create('credential')
       .configure({
@@ -579,16 +595,16 @@ describe('[3.2] config', () => {
       .native({ retryOptions: { maxRetries: 0 }, ...options })
       .attach();
     await engine.connect();
-    expect(received[0]?.path).toBe('/servicestats');
+    assert.equal(received[0]?.path, '/servicestats');
     await engine.close();
   });
 
-  it('[3.2.6] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
+  test('[3.2.6] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
     const sealed = registry.get(Sealed);
     const fields: (keyof SearchAzureConfig)[] = ['endpoint', 'apiKey', 'timeoutMs'];
-    expect(fields.filter((f) => registry.has(SearchAzureConfig, sealed, f))).toEqual([
-      'endpoint',
-      'apiKey',
-    ]);
+    testMatch.same(
+      fields.filter((f) => registry.has(SearchAzureConfig, sealed, f)),
+      ['endpoint', 'apiKey'],
+    );
   });
 });

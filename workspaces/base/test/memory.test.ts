@@ -1,12 +1,13 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { testTool } from '@leyyo/core/testing';
+import { afterEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { SearchMemory, SearchQueryError, searches, searchMatcher } from '@leyyo/search';
 describe('[6.8] memory engine', () => {
   afterEach(() => {
     searches.$testReset();
   });
 
-  it('[6.8.1] ranks documents with more whole words of the query first', async () => {
+  test('[6.8.1] ranks documents with more whole words of the query first', async () => {
     const engine = SearchMemory.create('rank').configure({}).attach();
     await engine.connect();
     await engine.ensureIndex('docs', {
@@ -19,29 +20,29 @@ describe('[6.8] memory engine', () => {
     ]);
     const ids = async (query: string): Promise<string[]> =>
       (await engine.search('docs', { query })).items.map((d) => d.id);
-    expect(await ids('harbor town')).toEqual(['b', 'a']);
-    expect(await ids('harb')).toEqual(['a', 'b']);
-    expect(await ids('sea')).toEqual(['c']);
+    testMatch.same(await ids('harbor town'), ['b', 'a']);
+    testMatch.same(await ids('harb'), ['a', 'b']);
+    testMatch.same(await ids('sea'), ['c']);
     await engine.close();
   });
 
-  it('[6.8.2] a missing index is SearchQueryError, and documents are gone after close', async () => {
+  test('[6.8.2] a missing index is SearchQueryError, and documents are gone after close', async () => {
     const engine = SearchMemory.create('gone').configure({}).attach();
     await engine.connect();
     await engine.ensureIndex('docs', { fields: { title: 'text' } });
     await engine.upsert('docs', [{ id: 'a', title: 'x' }]);
     await engine.close();
     await engine.connect();
-    expect(await engine.hasIndex('docs')).toBe(false);
-    await expect(engine.upsert('docs', [{ id: 'a' }])).rejects.toThrow(SearchQueryError);
-    await expect(engine.get('docs', ['a'])).rejects.toThrow(SearchQueryError);
-    await expect(engine.delete('docs', ['a'])).rejects.toThrow(SearchQueryError);
+    assert.equal(await engine.hasIndex('docs'), false);
+    await assert.rejects(engine.upsert('docs', [{ id: 'a' }]), SearchQueryError);
+    await assert.rejects(engine.get('docs', ['a']), SearchQueryError);
+    await assert.rejects(engine.delete('docs', ['a']), SearchQueryError);
     await engine.close();
   });
 });
 
 describe('[6.9] matcher', () => {
-  it('[6.9.1] a document without the field meets only the negations, and sorts last', () => {
+  test('[6.9.1] a document without the field meets only the negations, and sorts last', () => {
     const clause = (op: 'eq' | 'not-eq' | 'gt' | 'in' | 'not-in' | 'between') => ({
       name: 'year',
       op,
@@ -50,12 +51,12 @@ describe('[6.9] matcher', () => {
       isArray: false,
     });
     const without = { id: 'a' };
-    expect(searchMatcher.matches(without, [clause('eq')])).toBe(false);
-    expect(searchMatcher.matches(without, [clause('gt')])).toBe(false);
-    expect(searchMatcher.matches(without, [clause('in')])).toBe(false);
-    expect(searchMatcher.matches(without, [clause('between')])).toBe(false);
-    expect(searchMatcher.matches(without, [clause('not-eq')])).toBe(true);
-    expect(searchMatcher.matches(without, [clause('not-in')])).toBe(true);
+    assert.equal(searchMatcher.matches(without, [clause('eq')]), false);
+    assert.equal(searchMatcher.matches(without, [clause('gt')]), false);
+    assert.equal(searchMatcher.matches(without, [clause('in')]), false);
+    assert.equal(searchMatcher.matches(without, [clause('between')]), false);
+    assert.equal(searchMatcher.matches(without, [clause('not-eq')]), true);
+    assert.equal(searchMatcher.matches(without, [clause('not-in')]), true);
     const arrays = (op: 'includes' | 'intersects' | 'not-intersects') => ({
       name: 'tags',
       op,
@@ -63,13 +64,13 @@ describe('[6.9] matcher', () => {
       type: 'keyword' as const,
       isArray: true,
     });
-    expect(searchMatcher.matches(without, [arrays('includes')])).toBe(false);
-    expect(searchMatcher.matches(without, [arrays('intersects')])).toBe(false);
-    expect(searchMatcher.matches(without, [arrays('not-intersects')])).toBe(true);
+    assert.equal(searchMatcher.matches(without, [arrays('includes')]), false);
+    assert.equal(searchMatcher.matches(without, [arrays('intersects')]), false);
+    assert.equal(searchMatcher.matches(without, [arrays('not-intersects')]), true);
     const order = [{ name: 'year', direction: 'desc' as const }];
-    expect(searchMatcher.compare(without, { id: 'b', year: 1 }, order)).toBe(1);
-    expect(searchMatcher.compare({ id: 'b', year: 1 }, without, order)).toBe(-1);
-    expect(searchMatcher.words('Çay-bahçesi, 2 TEA')).toEqual(['çay', 'bahçesi', '2', 'tea']);
+    assert.equal(searchMatcher.compare(without, { id: 'b', year: 1 }, order), 1);
+    assert.equal(searchMatcher.compare({ id: 'b', year: 1 }, without, order), -1);
+    testMatch.same(searchMatcher.words('Çay-bahçesi, 2 TEA'), ['çay', 'bahçesi', '2', 'tea']);
   });
 });
 
@@ -78,7 +79,7 @@ describe('[6.10] highlights', () => {
     searches.$testReset();
   });
 
-  it('[6.10.1] escapes the text as HTML unless told not to; marks every item of an array', async () => {
+  test('[6.10.1] escapes the text as HTML unless told not to; marks every item of an array', async () => {
     const engine = SearchMemory.create('marks').configure({}).attach();
     await engine.connect();
     await engine.ensureIndex('notes', {
@@ -88,7 +89,7 @@ describe('[6.10] highlights', () => {
       { id: 'n', title: '<b>harbor</b> & sea', lines: ['old harbor', 'no match', 'harbors'] },
     ]);
     const escaped = await engine.search('notes', { query: 'harbor', highlight: {} });
-    expect(escaped.highlights).toEqual({
+    testMatch.same(escaped.highlights, {
       n: {
         title: '&lt;b&gt;<em>harbor</em>&lt;/b&gt; &amp; sea',
         lines: 'old <em>harbor</em> … <em>harbors</em>',
@@ -98,7 +99,7 @@ describe('[6.10] highlights', () => {
       query: 'harbor',
       highlight: { isHtmlEscaped: false },
     });
-    expect(raw.highlights?.['n']?.['title']).toBe('<b><em>harbor</em></b> & sea');
+    assert.equal(raw.highlights?.['n']?.['title'], '<b><em>harbor</em></b> & sea');
   });
 });
 
@@ -107,38 +108,44 @@ describe('[6.11] nested fields', () => {
     searches.$testReset();
   });
 
-  it('[6.11.1] refuses names with __, too deep a nesting and arrays of objects', async () => {
+  test('[6.11.1] refuses names with __, too deep a nesting and arrays of objects', async () => {
     const engine = SearchMemory.create('deep').configure({}).attach();
     await engine.connect();
-    expect(
+    assert.equal(
       await testTool.rejectionCodeOf(
         engine.ensureIndex('bad_spec', { fields: { a__b: 'keyword' } }),
       ),
-    ).toBe('leyyo.search.invalid-spec');
-    expect(
+      'leyyo.search.invalid-spec',
+    );
+    assert.equal(
       await testTool.rejectionCodeOf(
         engine.ensureIndex('bad_spec', { fields: { 'a.b.c.d.e': 'keyword' } }),
       ),
-    ).toBe('leyyo.search.invalid-spec');
+      'leyyo.search.invalid-spec',
+    );
     await engine.ensureIndex('places', { fields: { 'address.city': 'keyword' } });
-    expect(
+    assert.equal(
       await testTool.rejectionCodeOf(
         engine.upsert('places', [{ id: 'p', a: { b: { c: { d: { e: 1 } } } } }]),
       ),
-    ).toBe('leyyo.search.invalid-document');
-    expect(
+      'leyyo.search.invalid-document',
+    );
+    assert.equal(
       await testTool.rejectionCodeOf(
         engine.upsert('places', [{ id: 'p', list: [{ x: 1 }] as unknown as string[] }]),
       ),
-    ).toBe('leyyo.search.invalid-document');
-    expect(
+      'leyyo.search.invalid-document',
+    );
+    assert.equal(
       await testTool.rejectionCodeOf(engine.upsert('places', [{ id: 'p', address: 'Izmir' }])),
-    ).toBe('leyyo.search.invalid-document');
-    expect(
+      'leyyo.search.invalid-document',
+    );
+    assert.equal(
       await testTool.rejectionCodeOf(
         engine.search('places', { where: [{ name: 'address__city', op: 'eq', values: ['x'] }] }),
       ),
-    ).toBe('leyyo.search.invalid-request');
+      'leyyo.search.invalid-request',
+    );
   });
 });
 
@@ -147,7 +154,7 @@ describe('[6.12] wildcard patterns', () => {
     searches.$testReset();
   });
 
-  it('[6.12.1] a pattern with many stars runs in linear time on a text that nearly matches', async () => {
+  test('[6.12.1] a pattern with many stars runs in linear time on a text that nearly matches', async () => {
     const engine = SearchMemory.create('like').configure({}).attach();
     await engine.connect();
     await engine.ensureIndex('codes', { fields: { code: 'keyword' } });
@@ -159,25 +166,28 @@ describe('[6.12] wildcard patterns', () => {
     const found = await engine.search('codes', {
       where: [{ name: 'code', op: 'matches', values: ['*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*b'] }],
     });
-    expect(performance.now() - started).toBeLessThan(1000);
-    expect(found.items.map((d) => d.id)).toEqual(['b']);
+    assert.ok(performance.now() - started < 1000);
+    testMatch.same(
+      found.items.map((d) => d.id),
+      ['b'],
+    );
     await engine.close();
   });
 
-  it('[6.12.2] * and ? are the only wildcards; ? is one character, also a newline or an emoji', () => {
+  test('[6.12.2] * and ? are the only wildcards; ? is one character, also a newline or an emoji', () => {
     const like = (code: string, pattern: string): boolean =>
       searchMatcher.matches({ id: 'x', code }, [
         { name: 'code', op: 'matches', values: [pattern], type: 'keyword', isArray: false },
       ]);
-    expect(like('a.c', 'a.c')).toBe(true);
-    expect(like('abc', 'a.c')).toBe(false);
-    expect(like('a(b)c', 'a(b)c')).toBe(true);
-    expect(like('a\\b', 'a\\b')).toBe(true);
-    expect(like('a\nb', 'a?b')).toBe(true);
-    expect(like('a\u{1F600}b', 'a?b')).toBe(true);
-    expect(like('ab', 'a*?*b')).toBe(false);
-    expect(like('axb', 'a*?*b')).toBe(true);
-    expect(like('', '*')).toBe(true);
-    expect(like('a*b?c', '*a*')).toBe(true);
+    assert.equal(like('a.c', 'a.c'), true);
+    assert.equal(like('abc', 'a.c'), false);
+    assert.equal(like('a(b)c', 'a(b)c'), true);
+    assert.equal(like('a\\b', 'a\\b'), true);
+    assert.equal(like('a\nb', 'a?b'), true);
+    assert.equal(like('a\u{1F600}b', 'a?b'), true);
+    assert.equal(like('ab', 'a*?*b'), false);
+    assert.equal(like('axb', 'a*?*b'), true);
+    assert.equal(like('', '*'), true);
+    assert.equal(like('a*b?c', '*a*'), true);
   });
 });

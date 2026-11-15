@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, test } from 'vitest';
+import { testMatch } from '@leyyo/core/testing';
 import {
   SEARCH_FACET_VALUES,
   searchQueryDsl,
@@ -29,8 +30,8 @@ const queryOf = (over: Partial<SearchQuery>): SearchQuery => ({
 });
 
 describe('[9.1] the query DSL of Elasticsearch and OpenSearch', () => {
-  it('[9.1.1] maps the fields with id as a keyword and a language as its analyzer', () => {
-    expect(searchQueryDsl.properties(shape)).toEqual({
+  test('[9.1.1] maps the fields with id as a keyword and a language as its analyzer', () => {
+    testMatch.same(searchQueryDsl.properties(shape), {
       id: { type: 'keyword' },
       title: { type: 'text', analyzer: 'turkish' },
       body: { type: 'text' },
@@ -40,8 +41,8 @@ describe('[9.1] the query DSL of Elasticsearch and OpenSearch', () => {
     });
   });
 
-  it('[9.1.2] matches the chunks in the weighted text fields, the last one as a prefix, a synonym as alternatives', () => {
-    expect(searchQueryDsl.query(queryOf({ query: 'red car' }))).toEqual({
+  test('[9.1.2] matches the chunks in the weighted text fields, the last one as a prefix, a synonym as alternatives', () => {
+    testMatch.same(searchQueryDsl.query(queryOf({ query: 'red car' })), {
       bool: {
         must: [
           {
@@ -71,7 +72,7 @@ describe('[9.1] the query DSL of Elasticsearch and OpenSearch', () => {
     });
   });
 
-  it('[9.1.3] folds the clauses and groups into filters, a negation as must_not', () => {
+  test('[9.1.3] folds the clauses and groups into filters, a negation as must_not', () => {
     const dsl = searchQueryDsl.query(
       queryOf({
         where: [
@@ -87,7 +88,7 @@ describe('[9.1] the query DSL of Elasticsearch and OpenSearch', () => {
         ],
       }),
     );
-    expect(dsl).toEqual({
+    testMatch.same(dsl, {
       bool: {
         must: [],
         filter: [
@@ -107,27 +108,29 @@ describe('[9.1] the query DSL of Elasticsearch and OpenSearch', () => {
     });
   });
 
-  it('[9.1.4] sorts by relevance and the id without a sort, a missing value last with one', () => {
-    expect(searchQueryDsl.sort(queryOf({}))).toEqual([
+  test('[9.1.4] sorts by relevance and the id without a sort, a missing value last with one', () => {
+    testMatch.same(searchQueryDsl.sort(queryOf({})), [
       { _score: { order: 'desc' } },
       { id: { order: 'asc' } },
     ]);
-    expect(
+    testMatch.same(
       searchQueryDsl.sort(queryOf({ orderBy: [{ name: 'price', direction: 'desc' }] })),
-    ).toEqual([{ price: { order: 'desc', missing: '_last' } }]);
+      [{ price: { order: 'desc', missing: '_last' } }],
+    );
   });
 
-  it('[9.1.5] asks a terms aggregation per facet and reads its buckets', () => {
+  test('[9.1.5] asks a terms aggregation per facet and reads its buckets', () => {
     const query = queryOf({ facets: ['lang', 'isNew'] });
-    expect(searchQueryDsl.aggs(query)).toEqual({
+    testMatch.same(searchQueryDsl.aggs(query), {
       lang: { terms: { field: 'lang', size: SEARCH_FACET_VALUES } },
       isNew: { terms: { field: 'isNew', size: SEARCH_FACET_VALUES } },
     });
-    expect(
+    testMatch.same(
       searchQueryDsl.facets(query, {
         lang: { buckets: [{ key: 'en', doc_count: 2 }] },
         isNew: { buckets: [{ key: 1, key_as_string: 'true', doc_count: 3 }] },
       }),
-    ).toEqual({ lang: { en: 2 }, isNew: { true: 3 } });
+      { lang: { en: 2 }, isNew: { true: 3 } },
+    );
   });
 });

@@ -1,4 +1,6 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { testMatch } from '@leyyo/core/testing';
 import { config, ConfigLoadError, envSource, registry, Sealed } from '@leyyo/core';
 import {
   SearchAuthenticationError,
@@ -80,48 +82,49 @@ describe('[3.1] PostgreSQL', { timeout: 60_000 }, () => {
       .configure(server ?? NOWHERE)
       .attach();
     await engine.connect();
-    expect(engine.database).toBe(sql);
+    assert.equal(engine.database, sql);
     return { sql, engine };
   };
 
-  it('[3.1.3] maps the errors of pg through the mapping of @leyyo/sql-postgres', () => {
+  test('[3.1.3] maps the errors of pg through the mapping of @leyyo/sql-postgres', () => {
     const engine = SearchPostgres.create().configure(NOWHERE).attach();
     // Before connect the connection is not known: everything but the limits is SearchEngineError.
-    expect(engine.mapError(pgError('42P01'))).toBeInstanceOf(SearchEngineError);
-    expect(engine.mapError(pgError('53300'))).toBeInstanceOf(SearchQuotaError);
+    assert.ok(engine.mapError(pgError('42P01')) instanceof SearchEngineError);
+    assert.ok(engine.mapError(pgError('53300')) instanceof SearchQuotaError);
     // Once open, the connection of @leyyo/sql-postgres maps the errors.
     vi.spyOn(engine, 'database', 'get').mockReturnValue(
       SqlPostgres.create('pg').configure(NOWHERE).$leyyo.build(),
     );
-    expect(engine.mapError(pgError('42P01'))).toBeInstanceOf(SearchQueryError);
-    expect(engine.mapError(pgError('28P01'))).toBeInstanceOf(SearchAuthenticationError);
-    expect(engine.mapError(pgError('54000'))).toBeInstanceOf(SearchQuotaError);
-    expect(engine.mapError(pgError('40P01'))).toBeInstanceOf(SearchTimeoutError);
-    expect(engine.mapError(pgError('57014'))).toBeInstanceOf(SearchTimeoutError);
-    expect(engine.mapError(pgError('ECONNREFUSED'))).toBeInstanceOf(SearchUnavailableError);
+    assert.ok(engine.mapError(pgError('42P01')) instanceof SearchQueryError);
+    assert.ok(engine.mapError(pgError('28P01')) instanceof SearchAuthenticationError);
+    assert.ok(engine.mapError(pgError('54000')) instanceof SearchQuotaError);
+    assert.ok(engine.mapError(pgError('40P01')) instanceof SearchTimeoutError);
+    assert.ok(engine.mapError(pgError('57014')) instanceof SearchTimeoutError);
+    assert.ok(engine.mapError(pgError('ECONNREFUSED')) instanceof SearchUnavailableError);
   });
 
-  it.skipIf(server === undefined)(
+  test.skipIf(server === undefined)(
     '[3.1.4] a table not made by a search engine is SearchQueryError, and close leaves the database open',
     async () => {
       const { sql, engine } = await open();
       const table = `leyyo_plain_${String(process.pid)}`;
       await sql.execute(`CREATE TABLE ${table} (id text)`);
       try {
-        expect(await engine.hasIndex(table)).toBe(true);
-        await expect(engine.ensureIndex(table, { fields: { title: 'text' } })).rejects.toThrow(
+        assert.equal(await engine.hasIndex(table), true);
+        await assert.rejects(
+          engine.ensureIndex(table, { fields: { title: 'text' } }),
           SearchQueryError,
         );
-        await expect(engine.search(table, { query: 'x' })).rejects.toThrow(SearchQueryError);
+        await assert.rejects(engine.search(table, { query: 'x' }), SearchQueryError);
       } finally {
         await sql.execute(`DROP TABLE ${table}`);
       }
       await engine.close();
-      expect(sql.isConnected).toBe(true);
+      assert.equal(sql.isConnected, true);
     },
   );
 
-  it.skipIf(server === undefined)(
+  test.skipIf(server === undefined)(
     '[3.1.5] rebuilds the text of an index when its text fields change, arrays included',
     async () => {
       const { engine } = await open();
@@ -132,20 +135,20 @@ describe('[3.1] PostgreSQL', { timeout: 60_000 }, () => {
           { id: 'a', title: 'alpha', notes: ['beta gamma', 'delta'] },
           { id: 'b', title: 'other' },
         ]);
-        expect((await engine.search(index, { query: 'beta' })).items).toEqual([]);
+        testMatch.same((await engine.search(index, { query: 'beta' })).items, []);
         await engine.ensureIndex(index, {
           fields: { title: 'text', notes: { type: 'text', isArray: true } },
         });
         const found = await engine.search(index, { query: 'alpha delt' });
-        expect(found.items).toEqual([{ id: 'a', title: 'alpha', notes: ['beta gamma', 'delta'] }]);
-        expect(found.total).toBe(1);
+        testMatch.same(found.items, [{ id: 'a', title: 'alpha', notes: ['beta gamma', 'delta'] }]);
+        assert.equal(found.total, 1);
       } finally {
         await engine.dropIndex(index);
       }
     },
   );
 
-  it.skipIf(server === undefined)(
+  test.skipIf(server === undefined)(
     '[3.1.6] passes texts as parameters, ranks whole words, and counts past the last page',
     async () => {
       const { engine } = await open();
@@ -160,26 +163,29 @@ describe('[3.1] PostgreSQL', { timeout: 60_000 }, () => {
         const quoted = await engine.search(index, {
           where: [{ name: 'code', op: 'eq', values: [code] }],
         });
-        expect(quoted.items.map((d) => d.id)).toEqual(['a']);
-        expect((await engine.search(index, { query: "harbor' & !x:*" })).total).toBe(0);
-        expect((await engine.search(index, { query: 'harbor' })).items.map((d) => d.id)).toEqual([
-          'b',
-          'a',
-        ]);
-        expect(await engine.search(index, { offset: 5, limit: 5 })).toEqual({
+        testMatch.same(
+          quoted.items.map((d) => d.id),
+          ['a'],
+        );
+        assert.equal((await engine.search(index, { query: "harbor' & !x:*" })).total, 0);
+        testMatch.same(
+          (await engine.search(index, { query: 'harbor' })).items.map((d) => d.id),
+          ['b', 'a'],
+        );
+        testMatch.same(await engine.search(index, { offset: 5, limit: 5 }), {
           items: [],
           limit: 5,
           offset: 5,
           total: 2,
         });
-        expect((await engine.search(index, { query: '!!!' })).total).toBe(2);
+        assert.equal((await engine.search(index, { query: '!!!' })).total, 2);
       } finally {
         await engine.dropIndex(index);
       }
     },
   );
 
-  it.skipIf(server === undefined)(
+  test.skipIf(server === undefined)(
     '[3.1.7] keeps its tables in the schema it is given',
     async () => {
       const schema = `leyyo_search_${String(process.pid)}`;
@@ -194,22 +200,22 @@ describe('[3.1] PostgreSQL', { timeout: 60_000 }, () => {
           .configure({ ...(server ?? NOWHERE), schema })
           .attach();
         await engine.connect();
-        expect(engine.database).toBe(sql);
+        assert.equal(engine.database, sql);
         await engine.ensureIndex('docs_in_schema', { fields: { title: 'text' } });
         const found = await sql.execute<{ found: boolean }>(
           'SELECT to_regclass($1) IS NOT NULL AS found',
           [`${schema}.docs_in_schema`],
         );
-        expect(found.rows[0]?.found).toBe(true);
+        assert.equal(found.rows[0]?.found, true);
         await engine.dropIndex('docs_in_schema');
-        expect(await engine.hasIndex('docs_in_schema')).toBe(false);
+        assert.equal(await engine.hasIndex('docs_in_schema'), false);
       } finally {
         await sql.execute(`DROP SCHEMA ${schema} CASCADE`);
       }
     },
   );
 
-  it('[3.1.8] shares an attached connection with the same parameters, else opens its own', async () => {
+  test('[3.1.8] shares an attached connection with the same parameters, else opens its own', async () => {
     const root = SqlPostgres.create('app').configure(NOWHERE).attach();
     const opened = vi.spyOn(root, 'connect').mockResolvedValue();
     // The stub leaves the root closed; its pool is a stand-in, so the shared one opens on it.
@@ -217,41 +223,44 @@ describe('[3.1] PostgreSQL', { timeout: 60_000 }, () => {
     const shared = SearchPostgres.create('shared').configure(NOWHERE).attach();
     // Shared: the root is opened, and its pool is the one of the shared connection.
     await shared.connect();
-    expect(opened).toHaveBeenCalledOnce();
-    expect(shared.database).toBe(root);
+    assert.equal(opened.mock.calls.length, 1);
+    assert.equal(shared.database, root);
     // The schema and the timeout are the engine's own fields: they don't keep it from sharing.
     const schema = SearchPostgres.create('schema')
       .configure({ ...NOWHERE, schema: 'search', timeoutMs: 5000 })
       .attach();
     await schema.connect();
-    expect(schema.database).toBe(root);
-    expect(opened).toHaveBeenCalledTimes(2);
+    assert.equal(schema.database, root);
+    assert.equal(opened.mock.calls.length, 2);
     // Another database, or other options of pg: a connection of its own.
     const own = vi.spyOn(SqlPostgres.prototype, 'connect');
     const other = SearchPostgres.create('other')
       .configure({ ...NOWHERE, database: 'y' })
       .attach();
-    await expect(other.connect()).rejects.toThrow(SearchUnavailableError);
+    await assert.rejects(other.connect(), SearchUnavailableError);
     const native = SearchPostgres.create('native')
       .configure(NOWHERE)
       .native({ application_name: 'search' })
       .attach();
-    await expect(native.connect()).rejects.toThrow(SearchUnavailableError);
+    await assert.rejects(native.connect(), SearchUnavailableError);
     const owned = own.mock.contexts.slice(-2) as SqlPostgres[];
-    expect(owned).not.toContain(root);
-    expect(owned[1]?.$leyyo.library).toEqual({ application_name: 'search' });
-    expect(other.database).toBeUndefined();
-    expect(other.isConnected).toBe(false);
+    assert.ok(!owned.includes(root));
+    testMatch.same(owned[1]?.$leyyo.library, { application_name: 'search' });
+    assert.equal(other.database, undefined);
+    assert.equal(other.isConnected, false);
   });
 
-  it('[3.1.9] several matching connections stop connect with a developer error', async () => {
+  test('[3.1.9] several matching connections stop connect with a developer error', async () => {
     SqlPostgres.create('one').configure(NOWHERE).attach();
     SqlPostgres.create('two').configure(NOWHERE).attach();
     const engine = SearchPostgres.create().configure(NOWHERE).attach();
-    await expect(engine.connect()).rejects.toMatchObject({ code: 'leyyo.search.ambiguous-share' });
+    await assert.rejects(
+      engine.connect(),
+      testMatch.error({ code: 'leyyo.search.ambiguous-share' }),
+    );
   });
 
-  it.skipIf(server === undefined)(
+  test.skipIf(server === undefined)(
     '[3.1.10] keeps a configuration per text field and rebuilds the text when a language or a weight changes',
     async () => {
       const { sql, engine } = await open();
@@ -268,26 +277,26 @@ describe('[3.1] PostgreSQL', { timeout: 60_000 }, () => {
       });
       try {
         await engine.upsert(index, [{ id: 'a', title: 'Harbors closed', body: 'harbors closed' }]);
-        expect(JSON.parse(String(await comment()))).toEqual({
+        testMatch.same(JSON.parse(String(await comment())), {
           leyyo: 'search',
           texts: ['body', 'title:english@C'],
         });
-        expect((await engine.search(index, { query: 'harbor closed' })).total).toBe(1);
+        assert.equal((await engine.search(index, { query: 'harbor closed' })).total, 1);
         await engine.ensureIndex(index, { fields: { title: 'text', body: 'text' } });
-        expect(JSON.parse(String(await comment()))).toEqual({
+        testMatch.same(JSON.parse(String(await comment())), {
           leyyo: 'search',
           texts: ['body', 'title'],
         });
         // Without a stem, the whole word is needed again.
-        expect((await engine.search(index, { query: 'harbor closed' })).total).toBe(0);
-        expect((await engine.search(index, { query: 'harbors closed' })).total).toBe(1);
+        assert.equal((await engine.search(index, { query: 'harbor closed' })).total, 0);
+        assert.equal((await engine.search(index, { query: 'harbors closed' })).total, 1);
       } finally {
         await engine.dropIndex(index);
       }
     },
   );
 
-  it('[3.1.11] a duplicate key and a failed integrity rule are SearchQueryError', () => {
+  test('[3.1.11] a duplicate key and a failed integrity rule are SearchQueryError', () => {
     const engine = SearchPostgres.create().configure(NOWHERE).attach();
     // Once open, the connection of @leyyo/sql-postgres maps the errors.
     vi.spyOn(engine, 'database', 'get').mockReturnValue(
@@ -295,7 +304,7 @@ describe('[3.1] PostgreSQL', { timeout: 60_000 }, () => {
     );
     // unique_violation, not_null_violation, foreign_key_violation, check_violation
     for (const code of ['23505', '23502', '23503', '23514']) {
-      expect(engine.mapError(pgError(code))).toBeInstanceOf(SearchQueryError);
+      assert.ok(engine.mapError(pgError(code)) instanceof SearchQueryError);
     }
   });
 });
@@ -337,7 +346,7 @@ describe('[3.2] config', () => {
     }
   };
 
-  it('[3.2.1] the main name reads SEARCH_POSTGRES_*', () => {
+  test('[3.2.1] the main name reads SEARCH_POSTGRES_*', () => {
     const keys = {
       SEARCH_POSTGRES_HOST: 'search-db',
       SEARCH_POSTGRES_PORT: '5433',
@@ -351,7 +360,7 @@ describe('[3.2] config', () => {
     try {
       const engine = SearchPostgres.create().configure(SEARCH_POSTGRES_CONFIG).attach();
       config.load({ sources: [envSource()] });
-      expect(engine.$leyyo.options()).toMatchObject({
+      testMatch.like(engine.$leyyo.options(), {
         host: 'search-db',
         port: 5433,
         database: 'docs',
@@ -365,7 +374,7 @@ describe('[3.2] config', () => {
     }
   });
 
-  it('[3.2.2] falls back to SQL_POSTGRES_*, except the secret password', async () => {
+  test('[3.2.2] falls back to SQL_POSTGRES_*, except the secret password', async () => {
     const keys = {
       SQL_POSTGRES_HOST: 'db',
       SQL_POSTGRES_DATABASE: 'app',
@@ -378,19 +387,19 @@ describe('[3.2] config', () => {
       const engine = SearchPostgres.create().configure(SEARCH_POSTGRES_CONFIG).attach();
       config.load({ sources: [envSource()] });
       const options = engine.$leyyo.options();
-      expect(options).toMatchObject({ host: 'db', database: 'app', user: 'app', schema: 'search' });
-      expect(options.password).toBeUndefined();
+      testMatch.like(options, { host: 'db', database: 'app', user: 'app', schema: 'search' });
+      assert.equal(options.password, undefined);
       const empty = SearchPostgres.create('none').configure(SEARCH_POSTGRES_CONFIG).attach();
       vi.stubEnv('SQL_POSTGRES_HOST', undefined);
       config.$testReset();
       config.load({ sources: [envSource()] });
-      await expect(empty.connect()).rejects.toBeInstanceOf(ConfigLoadError);
+      await assert.rejects(empty.connect(), ConfigLoadError);
     } finally {
       unstub(keys);
     }
   });
 
-  it('[3.2.3] another name reads SEARCH_POSTGRES_<NAME>_*, without the fallback', async () => {
+  test('[3.2.3] another name reads SEARCH_POSTGRES_<NAME>_*, without the fallback', async () => {
     const keys = {
       SEARCH_POSTGRES_REPORTS_HOST: 'reports-db',
       SEARCH_POSTGRES_REPORTS_DATABASE: 'reports',
@@ -403,23 +412,23 @@ describe('[3.2] config', () => {
       const engine = SearchPostgres.create('reports').configure(SEARCH_POSTGRES_CONFIG).attach();
       config.load({ sources: [envSource()] });
       const options = engine.$leyyo.options();
-      expect(options).toMatchObject({
+      testMatch.like(options, {
         host: 'reports-db',
         database: 'reports',
         user: 'reports',
         schema: 'r',
       });
-      expect(options.port).toBeUndefined();
+      assert.equal(options.port, undefined);
       const missing = SearchPostgres.create('other').configure(SEARCH_POSTGRES_CONFIG).attach();
       vi.stubEnv('SQL_POSTGRES_HOST', 'db');
-      await expect(missing.connect()).rejects.toBeInstanceOf(ConfigLoadError);
+      await assert.rejects(missing.connect(), ConfigLoadError);
     } finally {
       unstub(keys);
       vi.stubEnv('SQL_POSTGRES_HOST', undefined);
     }
   });
 
-  it("[3.2.4] pg's own variables are aliases, before the fallback", () => {
+  test("[3.2.4] pg's own variables are aliases, before the fallback", () => {
     const keys = {
       PGHOST: 'pg-host',
       PGPORT: '5434',
@@ -431,7 +440,7 @@ describe('[3.2] config', () => {
     try {
       const engine = SearchPostgres.create().configure(SEARCH_POSTGRES_CONFIG).attach();
       config.load({ sources: [envSource()] });
-      expect(engine.$leyyo.options()).toMatchObject({
+      testMatch.like(engine.$leyyo.options(), {
         host: 'pg-host',
         port: 5434,
         database: 'pg-db',
@@ -442,9 +451,12 @@ describe('[3.2] config', () => {
     }
   });
 
-  it('[3.2.5] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
+  test('[3.2.5] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
     const sealed = registry.get(Sealed);
     const fields: (keyof SearchPostgresConfig)[] = ['schema', 'timeoutMs'];
-    expect(fields.filter((f) => registry.has(SearchPostgresConfig, sealed, f))).toEqual(['schema']);
+    testMatch.same(
+      fields.filter((f) => registry.has(SearchPostgresConfig, sealed, f)),
+      ['schema'],
+    );
   });
 });

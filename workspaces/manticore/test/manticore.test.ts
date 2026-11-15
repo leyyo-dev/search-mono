@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { config, ConfigLoadError, envSource, registry, Sealed } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { SearchQueryError, SearchUnavailableError, searches } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
 import {
@@ -28,16 +29,16 @@ describe('[3.1] Manticore Search', { timeout: 60_000 }, () => {
     searches.$testReset();
   });
 
-  it('[3.1.1] a server that cannot be reached stops connect', async () => {
+  test('[3.1.1] a server that cannot be reached stops connect', async () => {
     const engine = SearchManticore.create('missing')
       .configure({ url: 'http://127.0.0.1:1' })
       .native({ timeout: 1000 })
       .attach();
-    await expect(engine.connect()).rejects.toThrow(SearchUnavailableError);
-    expect(engine.isConnected).toBe(false);
+    await assert.rejects(engine.connect(), SearchUnavailableError);
+    assert.equal(engine.isConnected, false);
   });
 
-  it.skipIf(url === undefined)(
+  test.skipIf(url === undefined)(
     '[3.1.2] keeps quotes, backslashes and the case of keywords and ids exact',
     async () => {
       const engine = attach('quoting');
@@ -53,27 +54,28 @@ describe('[3.1] Manticore Search', { timeout: 60_000 }, () => {
           { id: 'A', title: 'harbor', code: 'EN', rank: 16777217 },
           { id: 'b', title: 'harbor', code: 'en', rank: 2 },
         ]);
-        expect(await engine.get(index, ['a'])).toEqual([
+        testMatch.same(await engine.get(index, ['a']), [
           { id: 'a', title: `harbor ${odd}`, code: odd, rank: 0.1234567, note: odd },
         ]);
         const ids = async (...where: Parameters<typeof engine.search>[1][]): Promise<string[]> =>
           (await engine.search(index, where[0])).items.map((d) => d.id);
-        expect(await ids({ where: [{ name: 'code', op: 'eq', values: [odd] }] })).toEqual(['a']);
-        expect(await ids({ where: [{ name: 'code', op: 'eq', values: ['en'] }] })).toEqual(['b']);
-        expect(await ids({ where: [{ name: 'id', op: 'eq', values: ['a'] }] })).toEqual(['a']);
-        expect(await ids({ where: [{ name: 'rank', op: 'eq', values: [16777217] }] })).toEqual([
+        testMatch.same(await ids({ where: [{ name: 'code', op: 'eq', values: [odd] }] }), ['a']);
+        testMatch.same(await ids({ where: [{ name: 'code', op: 'eq', values: ['en'] }] }), ['b']);
+        testMatch.same(await ids({ where: [{ name: 'id', op: 'eq', values: ['a'] }] }), ['a']);
+        testMatch.same(await ids({ where: [{ name: 'rank', op: 'eq', values: [16777217] }] }), [
           'A',
         ]);
-        expect(await ids({ where: [{ name: 'rank', op: 'eq', values: [0.1234567] }] })).toEqual([
+        testMatch.same(await ids({ where: [{ name: 'rank', op: 'eq', values: [0.1234567] }] }), [
           'a',
         ]);
-        expect(await ids({ orderBy: [{ name: 'code', direction: 'asc' }] })).toEqual([
+        testMatch.same(await ids({ orderBy: [{ name: 'code', direction: 'asc' }] }), [
           'A',
           'b',
           'a',
         ]);
-        expect(await ids({ query: "it's HARBOR" })).toEqual(['a']);
-        expect(await ids({ query: 'harbor', orderBy: [{ name: 'id', direction: 'asc' }] })).toEqual(
+        testMatch.same(await ids({ query: "it's HARBOR" }), ['a']);
+        testMatch.same(
+          await ids({ query: 'harbor', orderBy: [{ name: 'id', direction: 'asc' }] }),
           ['A', 'a', 'b'],
         );
       } finally {
@@ -83,7 +85,7 @@ describe('[3.1] Manticore Search', { timeout: 60_000 }, () => {
     },
   );
 
-  it.skipIf(url === undefined)(
+  test.skipIf(url === undefined)(
     '[3.1.3] a document without a field meets the negations and sorts last',
     async () => {
       const engine = attach('missing-fields');
@@ -100,24 +102,24 @@ describe('[3.1] Manticore Search', { timeout: 60_000 }, () => {
         ]);
         const ids = async (...where: Parameters<typeof engine.search>[1][]): Promise<string[]> =>
           (await engine.search(index, where[0])).items.map((d) => d.id);
-        expect(await ids({ where: [{ name: 'year', op: 'lt', values: [10] }] })).toEqual(['c']);
-        expect(await ids({ where: [{ name: 'isDraft', op: 'eq', values: [false] }] })).toEqual([
+        testMatch.same(await ids({ where: [{ name: 'year', op: 'lt', values: [10] }] }), ['c']);
+        testMatch.same(await ids({ where: [{ name: 'isDraft', op: 'eq', values: [false] }] }), [
           'a',
         ]);
-        expect(await ids({ where: [{ name: 'lang', op: 'not-eq', values: ['en'] }] })).toEqual([
+        testMatch.same(await ids({ where: [{ name: 'lang', op: 'not-eq', values: ['en'] }] }), [
           'b',
           'c',
         ]);
-        expect(await ids({ where: [{ name: 'year', op: 'not-in', values: [0] }] })).toEqual([
+        testMatch.same(await ids({ where: [{ name: 'year', op: 'not-in', values: [0] }] }), [
           'a',
           'b',
         ]);
-        expect(await ids({ orderBy: [{ name: 'year', direction: 'asc' }] })).toEqual([
+        testMatch.same(await ids({ orderBy: [{ name: 'year', direction: 'asc' }] }), [
           'c',
           'a',
           'b',
         ]);
-        expect(await ids({ orderBy: [{ name: 'lang', direction: 'desc' }] })).toEqual([
+        testMatch.same(await ids({ orderBy: [{ name: 'lang', direction: 'desc' }] }), [
           'c',
           'a',
           'b',
@@ -129,7 +131,7 @@ describe('[3.1] Manticore Search', { timeout: 60_000 }, () => {
     },
   );
 
-  it.skipIf(url === undefined)(
+  test.skipIf(url === undefined)(
     '[3.1.4] a write to a missing index fails instead of making it',
     async () => {
       const engine = attach('no-index');
@@ -137,19 +139,17 @@ describe('[3.1] Manticore Search', { timeout: 60_000 }, () => {
       const index = `leyyo_absent_${String(process.pid)}`;
       engine.define(index, { fields: { title: 'text' } });
       try {
-        await expect(engine.upsert(index, [{ id: 'a', title: 'x' }])).rejects.toThrow(
-          SearchQueryError,
-        );
-        await expect(engine.get(index, ['a'])).rejects.toThrow(SearchQueryError);
-        await expect(engine.delete(index, ['a'])).rejects.toThrow(SearchQueryError);
-        expect(await engine.hasIndex(index)).toBe(false);
+        await assert.rejects(engine.upsert(index, [{ id: 'a', title: 'x' }]), SearchQueryError);
+        await assert.rejects(engine.get(index, ['a']), SearchQueryError);
+        await assert.rejects(engine.delete(index, ['a']), SearchQueryError);
+        assert.equal(await engine.hasIndex(index), false);
       } finally {
         await engine.close();
       }
     },
   );
 
-  it.skipIf(url === undefined)(
+  test.skipIf(url === undefined)(
     '[3.1.5] synonyms of a second ensureIndex apply in place; the last word stays a prefix',
     async () => {
       const engine = attach('same');
@@ -163,14 +163,14 @@ describe('[3.1] Manticore Search', { timeout: 60_000 }, () => {
           { id: 's1', name: 'Red sofa' },
           { id: 's2', name: 'Blue couch' },
         ]);
-        expect(await found('couch')).toEqual(['s2']);
+        testMatch.same(await found('couch'), ['s2']);
         await engine.ensureIndex(index, {
           fields: { name: 'text' },
           synonyms: [['sofa', 'couch']],
         });
-        expect(await found('couch')).toEqual(['s1', 's2']);
-        expect(await found('red couch')).toEqual(['s1']);
-        expect(await found('blue cou')).toEqual(['s2']);
+        testMatch.same(await found('couch'), ['s1', 's2']);
+        testMatch.same(await found('red couch'), ['s1']);
+        testMatch.same(await found('blue cou'), ['s2']);
       } finally {
         await engine.dropIndex(index);
         await engine.close();
@@ -186,7 +186,7 @@ describe('[3.2] config', () => {
     vi.unstubAllEnvs();
   });
 
-  it('[3.2.1] reads SEARCH_MANTICORE_*, and SEARCH_MANTICORE_<NAME>_* for a named engine', () => {
+  test('[3.2.1] reads SEARCH_MANTICORE_*, and SEARCH_MANTICORE_<NAME>_* for a named engine', () => {
     vi.stubEnv('SEARCH_MANTICORE_URL', 'http://manticore:9308');
     vi.stubEnv('SEARCH_MANTICORE_USERNAME', 'user');
     vi.stubEnv('SEARCH_MANTICORE_PASSWORD', 'secret');
@@ -196,24 +196,24 @@ describe('[3.2] config', () => {
     const main = SearchManticore.create().configure(SEARCH_MANTICORE_CONFIG).attach();
     const docs = SearchManticore.create('docs').configure(SEARCH_MANTICORE_CONFIG).attach();
     config.load({ sources: [envSource()] });
-    expect(main.$leyyo.options()).toMatchObject({
+    testMatch.like(main.$leyyo.options(), {
       url: 'http://manticore:9308',
       username: 'user',
       password: 'secret',
       token: 'token',
       timeoutMs: 5000,
     });
-    expect(docs.$leyyo.options()).toMatchObject({ url: 'http://docs:9308' });
+    testMatch.like(docs.$leyyo.options(), { url: 'http://docs:9308' });
   });
 
-  it('[3.2.2] a missing config stops connect with the config error', async () => {
+  test('[3.2.2] a missing config stops connect with the config error', async () => {
     vi.stubEnv('SEARCH_MANTICORE_URL', undefined);
     const engine = SearchManticore.create().configure(SEARCH_MANTICORE_CONFIG).attach();
     config.load({ sources: [envSource()] });
-    await expect(engine.connect()).rejects.toBeInstanceOf(ConfigLoadError);
+    await assert.rejects(engine.connect(), ConfigLoadError);
   });
 
-  it('[3.2.3] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
+  test('[3.2.3] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
     const sealed = registry.get(Sealed);
     const fields: (keyof SearchManticoreConfig)[] = [
       'url',
@@ -222,11 +222,9 @@ describe('[3.2] config', () => {
       'token',
       'timeoutMs',
     ];
-    expect(fields.filter((f) => registry.has(SearchManticoreConfig, sealed, f))).toEqual([
-      'url',
-      'username',
-      'password',
-      'token',
-    ]);
+    testMatch.same(
+      fields.filter((f) => registry.has(SearchManticoreConfig, sealed, f)),
+      ['url', 'username', 'password', 'token'],
+    );
   });
 });

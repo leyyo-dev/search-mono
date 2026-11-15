@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { testMatch } from '@leyyo/core/testing';
 import { config, envSource } from '@leyyo/core';
 import { SearchQueryError, searches } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
@@ -26,52 +28,52 @@ describe('[3.1] MiniSearch', () => {
   const ids = async (engine: SearchMinisearch, query: string): Promise<string[]> =>
     (await engine.search('docs', { query })).items.map((d) => d.id);
 
-  it('[3.1.1] matches the words of a query across the text fields and array items', async () => {
+  test('[3.1.1] matches the words of a query across the text fields and array items', async () => {
     const engine = await open('across');
     await engine.upsert('docs', [
       { id: 'a', title: 'Harbor', notes: ['old town', 'sea walls'] },
       { id: 'b', title: 'Harbor', lang: 'town' },
     ]);
-    expect(await ids(engine, 'harbor town')).toEqual(['a']);
-    expect(await ids(engine, 'harbor wal')).toEqual(['a']);
-    expect(await ids(engine, 'harbor zeppelin')).toEqual([]);
+    testMatch.same(await ids(engine, 'harbor town'), ['a']);
+    testMatch.same(await ids(engine, 'harbor wal'), ['a']);
+    testMatch.same(await ids(engine, 'harbor zeppelin'), []);
     await engine.close();
   });
 
-  it('[3.1.2] only the last word of a query is a prefix', async () => {
+  test('[3.1.2] only the last word of a query is a prefix', async () => {
     const engine = await open('prefix');
     await engine.upsert('docs', [{ id: 'a', title: 'Lighthouse keeper' }]);
-    expect(await ids(engine, 'lighthouse kee')).toEqual(['a']);
-    expect(await ids(engine, 'lighth keeper')).toEqual([]);
+    testMatch.same(await ids(engine, 'lighthouse kee'), ['a']);
+    testMatch.same(await ids(engine, 'lighth keeper'), []);
     await engine.close();
   });
 
-  it('[3.1.3] an upsert and a delete change what queries find', async () => {
+  test('[3.1.3] an upsert and a delete change what queries find', async () => {
     const engine = await open('changes');
     await engine.upsert('docs', [
       { id: 'a', title: 'Mountain cabin' },
       { id: 'b', title: 'Mountain lake' },
     ]);
-    expect(await ids(engine, 'mountain')).toHaveLength(2);
+    assert.equal((await ids(engine, 'mountain')).length, 2);
     await engine.upsert('docs', [{ id: 'a', title: 'Desert camp' }]);
-    expect(await ids(engine, 'mountain')).toEqual(['b']);
-    expect(await ids(engine, 'desert')).toEqual(['a']);
+    testMatch.same(await ids(engine, 'mountain'), ['b']);
+    testMatch.same(await ids(engine, 'desert'), ['a']);
     await engine.delete('docs', ['b']);
-    expect(await ids(engine, 'mountain')).toEqual([]);
-    expect(await ids(engine, 'lake')).toEqual([]);
+    testMatch.same(await ids(engine, 'mountain'), []);
+    testMatch.same(await ids(engine, 'lake'), []);
     await engine.close();
   });
 
-  it('[3.1.4] a new text field is indexed for the documents already there', async () => {
+  test('[3.1.4] a new text field is indexed for the documents already there', async () => {
     const engine = await open('rebuilt');
     await engine.upsert('docs', [{ id: 'a', title: 'Harbor', summary: 'lighthouse keeper' }]);
-    expect(await ids(engine, 'keeper')).toEqual([]);
+    testMatch.same(await ids(engine, 'keeper'), []);
     await engine.ensureIndex('docs', { fields: { title: 'text', summary: 'text' } });
-    expect(await ids(engine, 'keeper')).toEqual(['a']);
+    testMatch.same(await ids(engine, 'keeper'), ['a']);
     await engine.close();
   });
 
-  it('[3.1.5] takes the search options of MiniSearch, but always every word', async () => {
+  test('[3.1.5] takes the search options of MiniSearch, but always every word', async () => {
     const engine = SearchMinisearch.create('fuzzy')
       .configure({ fuzzy: 0.2 })
       .native({ searchOptions: { combineWith: 'OR' } })
@@ -82,37 +84,37 @@ describe('[3.1] MiniSearch', () => {
       { id: 'a', title: 'Mountain cabin' },
       { id: 'b', title: 'Mountain lake' },
     ]);
-    expect(await ids(engine, 'mountan cabin')).toEqual(['a']);
-    expect(engine.native.get('docs')?.index).toBeInstanceOf(MiniSearch);
+    testMatch.same(await ids(engine, 'mountan cabin'), ['a']);
+    assert.ok(engine.native.get('docs')?.index instanceof MiniSearch);
     await engine.close();
   });
 
-  it('[3.1.6] documents are gone after close', async () => {
+  test('[3.1.6] documents are gone after close', async () => {
     const engine = await open('gone');
     await engine.upsert('docs', [{ id: 'a', title: 'x' }]);
     await engine.close();
     await engine.connect();
-    expect(await engine.hasIndex('docs')).toBe(false);
-    await expect(engine.get('docs', ['a'])).rejects.toThrow(SearchQueryError);
+    assert.equal(await engine.hasIndex('docs'), false);
+    await assert.rejects(engine.get('docs', ['a']), SearchQueryError);
     await engine.close();
   });
 
-  it('[3.1.7] a query on an index without text fields finds nothing', async () => {
+  test('[3.1.7] a query on an index without text fields finds nothing', async () => {
     const engine = SearchMinisearch.create('textless').configure({}).attach();
     await engine.connect();
     await engine.ensureIndex('codes', { fields: { code: 'keyword' } });
     await engine.upsert('codes', [{ id: 'a', code: 'harbor' }]);
-    expect(await engine.search('codes', { query: 'harbor' })).toEqual({
+    testMatch.same(await engine.search('codes', { query: 'harbor' }), {
       items: [],
       limit: 20,
       offset: 0,
       total: 0,
     });
-    expect((await engine.search('codes')).total).toBe(1);
+    assert.equal((await engine.search('codes')).total, 1);
     await engine.close();
   });
 
-  it('[3.1.8] synonyms of a second ensureIndex apply in place; the last word stays a prefix', async () => {
+  test('[3.1.8] synonyms of a second ensureIndex apply in place; the last word stays a prefix', async () => {
     const engine = SearchMinisearch.create('same').configure({}).attach();
     await engine.connect();
     await engine.ensureIndex('rooms', { fields: { name: 'text' } });
@@ -123,14 +125,14 @@ describe('[3.1] MiniSearch', () => {
         { id: 's1', name: 'Red sofa' },
         { id: 's2', name: 'Blue couch' },
       ]);
-      expect(await found('couch')).toEqual(['s2']);
+      testMatch.same(await found('couch'), ['s2']);
       await engine.ensureIndex('rooms', {
         fields: { name: 'text' },
         synonyms: [['sofa', 'couch']],
       });
-      expect(await found('couch')).toEqual(['s1', 's2']);
-      expect(await found('red couch')).toEqual(['s1']);
-      expect(await found('blue cou')).toEqual(['s2']);
+      testMatch.same(await found('couch'), ['s1', 's2']);
+      testMatch.same(await found('red couch'), ['s1']);
+      testMatch.same(await found('blue cou'), ['s2']);
     } finally {
       await engine.close();
     }
@@ -144,14 +146,14 @@ describe('[3.2] config', () => {
     vi.unstubAllEnvs();
   });
 
-  it('[3.2.1] reads SEARCH_MINISEARCH_*', () => {
+  test('[3.2.1] reads SEARCH_MINISEARCH_*', () => {
     vi.stubEnv('SEARCH_MINISEARCH_FUZZY', '0.2');
     vi.stubEnv('SEARCH_MINISEARCH_MAX_FUZZY', '2');
     vi.stubEnv('SEARCH_MINISEARCH_PREFIX', 'true');
     vi.stubEnv('SEARCH_MINISEARCH_TIMEOUT_MS', '500');
     const engine = SearchMinisearch.create().configure(SEARCH_MINISEARCH_CONFIG).attach();
     config.load({ sources: [envSource()] });
-    expect(engine.$leyyo.options()).toMatchObject({
+    testMatch.like(engine.$leyyo.options(), {
       fuzzy: 0.2,
       maxFuzzy: 2,
       prefix: true,
@@ -159,15 +161,15 @@ describe('[3.2] config', () => {
     });
   });
 
-  it('[3.2.2] a named engine reads SEARCH_MINISEARCH_<NAME>_*', () => {
+  test('[3.2.2] a named engine reads SEARCH_MINISEARCH_<NAME>_*', () => {
     vi.stubEnv('SEARCH_MINISEARCH_FUZZY', '0.4');
     vi.stubEnv('SEARCH_MINISEARCH_DOCS_FUZZY', '0.1');
     const engine = SearchMinisearch.create('docs').configure(SEARCH_MINISEARCH_CONFIG).attach();
     config.load({ sources: [envSource()] });
-    expect(engine.$leyyo.options()).toMatchObject({ fuzzy: 0.1 });
+    testMatch.like(engine.$leyyo.options(), { fuzzy: 0.1 });
   });
 
-  it('[3.2.3] prefix true makes every word a prefix; the options win over .native(...)', async () => {
+  test('[3.2.3] prefix true makes every word a prefix; the options win over .native(...)', async () => {
     const engine = SearchMinisearch.create('prefix')
       .configure({ prefix: true })
       // prefix is no option of .native(...); given anyway, the one of the options wins.
@@ -176,7 +178,7 @@ describe('[3.2] config', () => {
     await engine.connect();
     await engine.ensureIndex('docs', { fields: { title: 'text' } });
     await engine.upsert('docs', [{ id: 'a', title: 'Lighthouse keeper' }]);
-    expect((await engine.search('docs', { query: 'lighth keep' })).total).toBe(1);
+    assert.equal((await engine.search('docs', { query: 'lighth keep' })).total, 1);
     await engine.close();
   });
 });

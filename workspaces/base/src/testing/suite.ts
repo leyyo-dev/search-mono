@@ -1,4 +1,6 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, test as vitestTest, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { testMatch } from '@leyyo/core/testing';
 import { DeveloperError } from '@leyyo/core';
 import {
   SearchPatternLengthError,
@@ -126,7 +128,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
   const test =
     (id: string) =>
     (title: string, run: () => Promise<void>): void => {
-      (target.gaps?.[id] === undefined ? it : it.skip)(title, run, TIMEOUT_MS);
+      (target.gaps?.[id] === undefined ? vitestTest : vitestTest.skip)(title, run, TIMEOUT_MS);
     };
 
   /** Runs a check until it passes or `settleMs` is over. */
@@ -169,21 +171,21 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
 
   describe(`[${n}.1] indexes`, () => {
     test('1.1')(`[${n}.1.1] makes an index, and again does nothing`, async () => {
-      expect(await engine.hasIndex(index)).toBe(true);
+      assert.equal(await engine.hasIndex(index), true);
       await engine.ensureIndex(index, SPEC);
-      expect(await engine.hasIndex(index)).toBe(true);
+      assert.equal(await engine.hasIndex(index), true);
     });
 
     test('1.2')(`[${n}.1.2] an unknown index does not exist`, async () => {
-      expect(await engine.hasIndex(`${index}_missing`)).toBe(false);
+      assert.equal(await engine.hasIndex(`${index}_missing`), false);
     });
 
     test('1.3')(`[${n}.1.3] drops an index, and a missing one quietly`, async () => {
       const [dropped = ''] = others;
       await engine.ensureIndex(dropped, { fields: { title: 'text' } });
-      expect(await engine.hasIndex(dropped)).toBe(true);
+      assert.equal(await engine.hasIndex(dropped), true);
       await engine.dropIndex(dropped);
-      expect(await engine.hasIndex(dropped)).toBe(false);
+      assert.equal(await engine.hasIndex(dropped), false);
       await engine.dropIndex(dropped);
     });
 
@@ -199,7 +201,10 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
         const found = await engine.search(altered, {
           where: [{ name: 'views', op: 'gte', values: [5] }],
         });
-        expect(found.items.map((d) => d.id)).toEqual(['p']);
+        testMatch.same(
+          found.items.map((d) => d.id),
+          ['p'],
+        );
       });
     });
   });
@@ -208,7 +213,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     test('2.1')(`[${n}.2.1] writes documents and counts them`, async () => {
       await engine.upsert(index, DOCUMENTS);
       await settled(async () => {
-        expect(await engine.count(index)).toBe(5);
+        assert.equal(await engine.count(index), 5);
       });
     });
 
@@ -217,10 +222,10 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       async () => {
         const found = await settled(async () => {
           const documents = await engine.get(index, ['c', 'missing', 'a']);
-          expect(documents).toHaveLength(2);
+          assert.equal(documents.length, 2);
           return documents;
         });
-        expect(found).toEqual([DOCUMENTS[2], DOCUMENTS[0]]);
+        testMatch.same(found, [DOCUMENTS[2], DOCUMENTS[0]]);
       },
     );
 
@@ -228,7 +233,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       await engine.upsert(index, [{ id: 'x', title: 'temporary page', lang: 'it', year: 2000 }]);
       await engine.upsert(index, [{ id: 'x', title: 'temporary page', lang: 'es' }]);
       await settled(async () => {
-        expect(await engine.get(index, ['x'])).toEqual([
+        testMatch.same(await engine.get(index, ['x']), [
           { id: 'x', title: 'temporary page', lang: 'es' },
         ]);
       });
@@ -237,8 +242,8 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     test('2.4')(`[${n}.2.4] deletes documents, skipping unknown ids`, async () => {
       await engine.delete(index, ['x', 'missing']);
       await settled(async () => {
-        expect(await engine.get(index, ['x'])).toEqual([]);
-        expect(await engine.count(index)).toBe(5);
+        testMatch.same(await engine.get(index, ['x']), []);
+        assert.equal(await engine.count(index), 5);
       });
     });
 
@@ -249,13 +254,13 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
           { id: 'y', title: 'extra things', note: 'kept', rank: 3, lang: null, year: undefined },
         ]);
         await settled(async () => {
-          expect(await engine.get(index, ['y'])).toEqual([
+          testMatch.same(await engine.get(index, ['y']), [
             { id: 'y', title: 'extra things', note: 'kept', rank: 3 },
           ]);
         });
         await engine.delete(index, ['y']);
         await settled(async () => {
-          expect(await engine.count(index)).toBe(5);
+          assert.equal(await engine.count(index), 5);
         });
       },
     );
@@ -264,59 +269,67 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
   describe(`[${n}.3] search`, () => {
     test('3.1')(`[${n}.3.1] without a query finds every document, by id`, async () => {
       const result = await engine.search(index);
-      expect(result.items.map((d) => d.id)).toEqual(['a', 'b', 'c', 'd', 'e']);
-      expect(result.total).toBe(5);
-      expect(result.items[3]).toEqual(DOCUMENTS[3]);
+      testMatch.same(
+        result.items.map((d) => d.id),
+        ['a', 'b', 'c', 'd', 'e'],
+      );
+      assert.equal(result.total, 5);
+      testMatch.same(result.items[3], DOCUMENTS[3]);
     });
 
     test('3.2')(`[${n}.3.2] gives a page of the limit from the offset`, async () => {
       const result = await engine.search(index, { limit: 2, offset: 2 });
-      expect(result.items.map((d) => d.id)).toEqual(['c', 'd']);
-      expect(result.total).toBe(5);
-      expect(await idsOf({ limit: 2, offset: 4 })).toEqual(['e']);
+      testMatch.same(
+        result.items.map((d) => d.id),
+        ['c', 'd'],
+      );
+      assert.equal(result.total, 5);
+      testMatch.same(await idsOf({ limit: 2, offset: 4 }), ['e']);
     });
 
     test('3.3')(`[${n}.3.3] finds the documents with a word of the query`, async () => {
       const result = await engine.search(index, { query: 'harbor' });
-      expect(result.items.map((d) => d.id).sort()).toEqual(['a', 'c']);
-      expect(result.total).toBe(2);
+      testMatch.same(result.items.map((d) => d.id).sort(), ['a', 'c']);
+      assert.equal(result.total, 2);
     });
 
     test('3.4')(`[${n}.3.4] finds only the documents with every word of the query`, async () => {
-      expect(await idsOf({ query: 'harbor dawn' })).toEqual(['c']);
-      expect(await idsOf({ query: 'mountain winter' })).toEqual(['b']);
+      testMatch.same(await idsOf({ query: 'harbor dawn' }), ['c']);
+      testMatch.same(await idsOf({ query: 'mountain winter' }), ['b']);
     });
 
     test('3.5')(`[${n}.3.5] takes the last word of the query as a prefix`, async () => {
-      expect((await idsOf({ query: 'lighth' })).sort()).toEqual(['a']);
-      expect((await idsOf({ query: 'desert carav' })).sort()).toEqual(['d']);
+      testMatch.same((await idsOf({ query: 'lighth' })).sort(), ['a']);
+      testMatch.same((await idsOf({ query: 'desert carav' })).sort(), ['d']);
     });
 
     test('3.6')(`[${n}.3.6] a query that matches nothing finds nothing`, async () => {
       const result = await engine.search(index, { query: 'zeppelin' });
-      expect(result.items).toEqual([]);
-      expect(result.total).toBe(0);
+      testMatch.same(result.items, []);
+      assert.equal(result.total, 0);
     });
 
     test('3.7')(`[${n}.3.7] sorts the matches of a query when asked`, async () => {
-      expect(
+      testMatch.same(
         await idsOf({ query: 'harbor', orderBy: [{ name: 'year', direction: 'desc' }] }),
-      ).toEqual(['c', 'a']);
+        ['c', 'a'],
+      );
     });
 
     test('3.8')(`[${n}.3.8] filters the matches of a query`, async () => {
-      expect(
+      testMatch.same(
         await idsOf({ query: 'harbor', where: [{ name: 'isDraft', op: 'eq', values: [false] }] }),
-      ).toEqual(['a']);
+        ['a'],
+      );
     });
   });
 
   describe(`[${n}.4] filters`, () => {
     test('4.1')(`[${n}.4.1] on keywords`, async () => {
-      expect(await where({ name: 'lang', op: 'eq', values: ['en'] })).toEqual(['a', 'c']);
-      expect(await where({ name: 'lang', op: 'not-eq', values: ['en'] })).toEqual(['b', 'd', 'e']);
-      expect(await where({ name: 'lang', op: 'in', values: ['tr', 'de'] })).toEqual(['b', 'd']);
-      expect(await where({ name: 'lang', op: 'not-in', values: ['tr', 'de'] })).toEqual([
+      testMatch.same(await where({ name: 'lang', op: 'eq', values: ['en'] }), ['a', 'c']);
+      testMatch.same(await where({ name: 'lang', op: 'not-eq', values: ['en'] }), ['b', 'd', 'e']);
+      testMatch.same(await where({ name: 'lang', op: 'in', values: ['tr', 'de'] }), ['b', 'd']);
+      testMatch.same(await where({ name: 'lang', op: 'not-in', values: ['tr', 'de'] }), [
         'a',
         'c',
         'e',
@@ -324,24 +337,24 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     });
 
     test('4.2')(`[${n}.4.2] on numbers`, async () => {
-      expect(await where({ name: 'year', op: 'eq', values: [2021] })).toEqual(['b']);
-      expect(await where({ name: 'year', op: 'not-eq', values: [2021] })).toEqual([
+      testMatch.same(await where({ name: 'year', op: 'eq', values: [2021] }), ['b']);
+      testMatch.same(await where({ name: 'year', op: 'not-eq', values: [2021] }), [
         'a',
         'c',
         'd',
         'e',
       ]);
-      expect(await where({ name: 'year', op: 'gt', values: [2021] })).toEqual(['c', 'd']);
-      expect(await where({ name: 'year', op: 'gte', values: [2021] })).toEqual(['b', 'c', 'd']);
-      expect(await where({ name: 'year', op: 'lt', values: [2021] })).toEqual(['a', 'e']);
-      expect(await where({ name: 'year', op: 'lte', values: [2020] })).toEqual(['a', 'e']);
-      expect(await where({ name: 'year', op: 'between', values: [2020, 2022] })).toEqual([
+      testMatch.same(await where({ name: 'year', op: 'gt', values: [2021] }), ['c', 'd']);
+      testMatch.same(await where({ name: 'year', op: 'gte', values: [2021] }), ['b', 'c', 'd']);
+      testMatch.same(await where({ name: 'year', op: 'lt', values: [2021] }), ['a', 'e']);
+      testMatch.same(await where({ name: 'year', op: 'lte', values: [2020] }), ['a', 'e']);
+      testMatch.same(await where({ name: 'year', op: 'between', values: [2020, 2022] }), [
         'a',
         'b',
         'c',
       ]);
-      expect(await where({ name: 'year', op: 'in', values: [2019, 2023] })).toEqual(['d', 'e']);
-      expect(await where({ name: 'year', op: 'not-in', values: [2019, 2023] })).toEqual([
+      testMatch.same(await where({ name: 'year', op: 'in', values: [2019, 2023] }), ['d', 'e']);
+      testMatch.same(await where({ name: 'year', op: 'not-in', values: [2019, 2023] }), [
         'a',
         'b',
         'c',
@@ -349,8 +362,8 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     });
 
     test('4.3')(`[${n}.4.3] on booleans`, async () => {
-      expect(await where({ name: 'isDraft', op: 'eq', values: [true] })).toEqual(['b', 'c']);
-      expect(await where({ name: 'isDraft', op: 'not-eq', values: [true] })).toEqual([
+      testMatch.same(await where({ name: 'isDraft', op: 'eq', values: [true] }), ['b', 'c']);
+      testMatch.same(await where({ name: 'isDraft', op: 'not-eq', values: [true] }), [
         'a',
         'd',
         'e',
@@ -358,67 +371,72 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     });
 
     test('4.4')(`[${n}.4.4] on dates, with ISO 8601 times`, async () => {
-      expect(
+      testMatch.same(
         await where({ name: 'publishedAt', op: 'gte', values: ['2021-06-15T08:30:00.000Z'] }),
-      ).toEqual(['b', 'c', 'd']);
-      expect(
+        ['b', 'c', 'd'],
+      );
+      testMatch.same(
         await where({ name: 'publishedAt', op: 'lt', values: ['2020-03-01T10:00:00Z'] }),
-      ).toEqual(['e']);
-      expect(
+        ['e'],
+      );
+      testMatch.same(
         await where({
           name: 'publishedAt',
           op: 'between',
           values: ['2020-01-01T00:00:00+03:00', '2021-12-31T23:59:59Z'],
         }),
-      ).toEqual(['a', 'b']);
-      expect(
+        ['a', 'b'],
+      );
+      testMatch.same(
         await where({ name: 'publishedAt', op: 'eq', values: ['2022-01-20T15:00:00+03:00'] }),
-      ).toEqual(['c']);
+        ['c'],
+      );
     });
 
     test('4.5')(`[${n}.4.5] on arrays`, async () => {
-      expect(await where({ name: 'tags', op: 'includes', values: ['sea', 'light'] })).toEqual([
+      testMatch.same(await where({ name: 'tags', op: 'includes', values: ['sea', 'light'] }), [
         'a',
       ]);
-      expect(await where({ name: 'tags', op: 'intersects', values: ['light', 'snow'] })).toEqual([
+      testMatch.same(await where({ name: 'tags', op: 'intersects', values: ['light', 'snow'] }), [
         'a',
         'b',
         'd',
       ]);
-      expect(await where({ name: 'tags', op: 'not-intersects', values: ['sea', 'sand'] })).toEqual([
+      testMatch.same(await where({ name: 'tags', op: 'not-intersects', values: ['sea', 'sand'] }), [
         'b',
         'e',
       ]);
     });
 
     test('4.6')(`[${n}.4.6] on ids, and joins conditions with AND`, async () => {
-      expect(await where({ name: 'id', op: 'in', values: ['e', 'b'] })).toEqual(['b', 'e']);
-      expect(await where({ name: 'id', op: 'not-eq', values: ['a'] })).toEqual([
+      testMatch.same(await where({ name: 'id', op: 'in', values: ['e', 'b'] }), ['b', 'e']);
+      testMatch.same(await where({ name: 'id', op: 'not-eq', values: ['a'] }), [
         'b',
         'c',
         'd',
         'e',
       ]);
-      expect(
+      testMatch.same(
         await where(
           { name: 'isDraft', op: 'eq', values: [false] },
           { name: 'year', op: 'gt', values: [2019] },
           { name: 'tags', op: 'intersects', values: ['light'] },
         ),
-      ).toEqual(['a', 'd']);
+        ['a', 'd'],
+      );
     });
   });
 
   describe(`[${n}.5] sort`, () => {
     test('5.1')(`[${n}.5.1] by a number, and by a date`, async () => {
-      expect(await idsOf({ orderBy: [{ name: 'year', direction: 'desc' }] })).toEqual([
+      testMatch.same(await idsOf({ orderBy: [{ name: 'year', direction: 'desc' }] }), [
         'd',
         'c',
         'b',
         'a',
         'e',
       ]);
-      expect(await idsOf({ orderBy: [{ name: 'publishedAt', direction: 'asc' }] })).toEqual([
+      testMatch.same(await idsOf({ orderBy: [{ name: 'publishedAt', direction: 'asc' }] }), [
         'e',
         'a',
         'b',
@@ -428,25 +446,26 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     });
 
     test('5.2')(`[${n}.5.2] by several keys`, async () => {
-      expect(
+      testMatch.same(
         await idsOf({
           orderBy: [
             { name: 'lang', direction: 'asc' },
             { name: 'year', direction: 'desc' },
           ],
         }),
-      ).toEqual(['d', 'c', 'a', 'e', 'b']);
+        ['d', 'c', 'a', 'e', 'b'],
+      );
     });
 
     test('5.3')(`[${n}.5.3] by id, and by id after equal keys`, async () => {
-      expect(await idsOf({ orderBy: [{ name: 'id', direction: 'desc' }] })).toEqual([
+      testMatch.same(await idsOf({ orderBy: [{ name: 'id', direction: 'desc' }] }), [
         'e',
         'd',
         'c',
         'b',
         'a',
       ]);
-      expect(await idsOf({ orderBy: [{ name: 'lang', direction: 'desc' }], limit: 4 })).toEqual([
+      testMatch.same(await idsOf({ orderBy: [{ name: 'lang', direction: 'desc' }], limit: 4 }), [
         'b',
         'e',
         'a',
@@ -461,8 +480,8 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       async () => {
         const missing = others[2] ?? '';
         engine.define(missing, SPEC);
-        await expect(engine.search(missing, { query: 'harbor' })).rejects.toThrow(SearchQueryError);
-        await expect(engine.count(missing)).rejects.toThrow(SearchQueryError);
+        await assert.rejects(engine.search(missing, { query: 'harbor' }), SearchQueryError);
+        await assert.rejects(engine.count(missing), SearchQueryError);
       },
     );
 
@@ -473,8 +492,8 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
         () => undefined,
         (e: unknown) => e,
       );
-      expect(error).toBeInstanceOf(SearchQueryError);
-      expect((error as SearchQueryError).params).toMatchObject({
+      assert.ok(error instanceof SearchQueryError);
+      testMatch.like(error.params, {
         engine: engine.name,
         op: 'search',
       });
@@ -483,8 +502,8 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
 
   describe(`[${n}.7] connection`, () => {
     test('7.1')(`[${n}.7.1] gives the native client while open, and answers ping`, async () => {
-      expect(engine.isConnected).toBe(true);
-      expect(engine.native).toBeDefined();
+      assert.equal(engine.isConnected, true);
+      assert.notEqual(engine.native, undefined);
       await engine.ping();
     });
 
@@ -492,11 +511,11 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       const other = target.attach(`suite-${suffix.replace('_', '-')}-closed`);
       await other.connect();
       await other.close();
-      expect(other.isConnected).toBe(false);
+      assert.equal(other.isConnected, false);
       other.define(index, SPEC);
-      await expect(other.search(index)).rejects.toThrow(SearchUnavailableError);
-      await expect(other.ping()).rejects.toThrow(SearchUnavailableError);
-      expect(() => other.native).toThrow(DeveloperError);
+      await assert.rejects(other.search(index), SearchUnavailableError);
+      await assert.rejects(other.ping(), SearchUnavailableError);
+      assert.throws(() => other.native, DeveloperError);
     });
   });
 
@@ -513,7 +532,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       await engine.ensureIndex(writes, SPEC);
       await engine.upsert(writes, docs(7), { batchSize: 3 });
       await settled(async () => {
-        expect(await engine.count(writes)).toBe(7);
+        assert.equal(await engine.count(writes), 7);
       });
       await engine.delete(
         writes,
@@ -521,10 +540,10 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
         { batchSize: 2 },
       );
       await settled(async () => {
-        expect(await engine.count(writes)).toBe(2);
+        assert.equal(await engine.count(writes), 2);
       });
       const wrong = await engine.upsert(writes, docs(1), { batchSize: 0 }).catch((e: unknown) => e);
-      expect((wrong as DeveloperError).code).toBe('leyyo.search.invalid-write');
+      assert.equal((wrong as DeveloperError).code, 'leyyo.search.invalid-write');
     });
 
     test('8.2')(
@@ -534,19 +553,25 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
         await engine.upsert(writes, [{ id: 'later', title: 'unhurried', lang: 'tr' }], {
           isWaiting: false,
         });
-        await expect
-          .poll(async () => (await engine.get(writes, ['later'])).length, {
+        await vi.waitFor(
+          async () => {
+            assert.equal((await engine.get(writes, ['later'])).length, 1);
+          },
+          {
             timeout: 20_000,
             interval: 250,
-          })
-          .toBe(1);
+          },
+        );
         await engine.delete(writes, ['later'], { isWaiting: false });
-        await expect
-          .poll(async () => (await engine.get(writes, ['later'])).length, {
+        await vi.waitFor(
+          async () => {
+            assert.equal((await engine.get(writes, ['later'])).length, 0);
+          },
+          {
             timeout: 20_000,
             interval: 250,
-          })
-          .toBe(0);
+          },
+        );
       },
     );
   });
@@ -557,7 +582,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       return false;
     }
     const error = await run().catch((e: unknown) => e);
-    expect((error as DeveloperError).code).toBe('leyyo.search.unsupported-filter');
+    assert.equal((error as DeveloperError).code, 'leyyo.search.unsupported-filter');
     return true;
   };
 
@@ -576,11 +601,11 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
         });
       if (!engine.hasFilterGroups) {
         const error = await either().catch((e: unknown) => e);
-        expect((error as DeveloperError).code).toBe('leyyo.search.unsupported-filter');
+        assert.equal((error as DeveloperError).code, 'leyyo.search.unsupported-filter');
         return;
       }
       await settled(async () => {
-        expect(await either()).toEqual(['b', 'd']);
+        testMatch.same(await either(), ['b', 'd']);
       });
       const nested = await idsOf({
         where: [
@@ -598,7 +623,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
           },
         ],
       });
-      expect(nested).toEqual(['c', 'd']);
+      testMatch.same(nested, ['c', 'd']);
       const withText = await idsOf({
         query: 'harbor',
         where: [
@@ -610,7 +635,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
           },
         ],
       });
-      expect(withText).toEqual(['c']);
+      testMatch.same(withText, ['c']);
     });
   });
 
@@ -634,10 +659,10 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
           return;
         }
         await settled(async () => {
-          expect(await ids([{ name: 'year', op: 'null', values: [] }])).toEqual(['n2', 'n3']);
+          testMatch.same(await ids([{ name: 'year', op: 'null', values: [] }]), ['n2', 'n3']);
         });
-        expect(await ids([{ name: 'year', op: 'not-null', values: [] }])).toEqual(['n1']);
-        expect(await ids([{ name: 'lang', op: 'null', values: [] }])).toEqual(['n3']);
+        testMatch.same(await ids([{ name: 'year', op: 'not-null', values: [] }]), ['n1']);
+        testMatch.same(await ids([{ name: 'lang', op: 'null', values: [] }]), ['n3']);
       },
     );
   });
@@ -652,12 +677,12 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
           return;
         }
         await settled(async () => {
-          expect(await code('starts', 'SKU-')).toEqual(['a', 'b', 'e']);
+          testMatch.same(await code('starts', 'SKU-'), ['a', 'b', 'e']);
         });
-        expect(await code('starts', 'sku-')).toEqual([]);
-        expect(await code('contains', '20')).toEqual(['b', 'd']);
-        expect(await code('matches', 'ART-?01')).toEqual(['c', 'd']);
-        expect(await code('matches', '*X')).toEqual(['e']);
+        testMatch.same(await code('starts', 'sku-'), []);
+        testMatch.same(await code('contains', '20'), ['b', 'd']);
+        testMatch.same(await code('matches', 'ART-?01'), ['c', 'd']);
+        testMatch.same(await code('matches', '*X'), ['e']);
       },
     );
   });
@@ -669,12 +694,12 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
         const facets = engine.hasArrayFacets ? ['lang', 'tags', 'isDraft'] : ['lang', 'isDraft'];
         if (!engine.hasFacets) {
           const error = await engine.search(index, { facets }).catch((e: unknown) => e);
-          expect((error as DeveloperError).code).toBe('leyyo.search.unsupported-filter');
+          assert.equal((error as DeveloperError).code, 'leyyo.search.unsupported-filter');
           return;
         }
         await settled(async () => {
           const all = await engine.search(index, { facets, limit: 1 });
-          expect(all.facets).toEqual({
+          testMatch.same(all.facets, {
             lang: { en: 2, tr: 1, de: 1, fr: 1 },
             ...(engine.hasArrayFacets
               ? { tags: { sea: 2, light: 2, snow: 1, food: 1, sand: 1, river: 1 } }
@@ -684,16 +709,16 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
         });
         if (!engine.hasArrayFacets) {
           const error = await engine.search(index, { facets: ['tags'] }).catch((e: unknown) => e);
-          expect((error as DeveloperError).code).toBe('leyyo.search.unsupported-filter');
+          assert.equal((error as DeveloperError).code, 'leyyo.search.unsupported-filter');
           return;
         }
         const english = await engine.search(index, {
           facets: ['tags'],
           where: [{ name: 'lang', op: 'eq', values: ['en'] }],
         });
-        expect(english.facets).toEqual({ tags: { sea: 2, light: 1, food: 1 } });
+        testMatch.same(english.facets, { tags: { sea: 2, light: 1, food: 1 } });
         const plain = await engine.search(index, { limit: 1 });
-        expect(plain.facets).toBeUndefined();
+        assert.equal(plain.facets, undefined);
       },
     );
   });
@@ -704,7 +729,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       async () => {
         await settled(async () => {
           const found = await engine.search(index, { query: 'harbor', highlight: {} });
-          expect(found.highlights).toEqual({
+          testMatch.same(found.highlights, {
             a: { title: 'Quiet <em>harbor</em> lighthouse' },
             c: { title: '<em>Harbor</em> market at dawn' },
           });
@@ -713,9 +738,9 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
           query: 'quiet light',
           highlight: { pre: '[', post: ']', snippetWords: 2 },
         });
-        expect(prefix.highlights).toEqual({ a: { title: '[Quiet] harbor …' } });
+        testMatch.same(prefix.highlights, { a: { title: '[Quiet] harbor …' } });
         const plain = await engine.search(index, { query: 'harbor' });
-        expect(plain.highlights).toBeUndefined();
+        assert.equal(plain.highlights, undefined);
       },
     );
   });
@@ -749,22 +774,28 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
             where: [{ name: 'address.city', op: 'eq', values: ['Izmir'] }],
             orderBy: [{ name: 'address.geo.zip', direction: 'desc' }],
           });
-          expect(found.items.map((d) => d.id)).toEqual(['p3', 'p1']);
+          testMatch.same(
+            found.items.map((d) => d.id),
+            ['p3', 'p1'],
+          );
         });
-        expect(await engine.get(deep, ['p1'])).toEqual([first]);
+        testMatch.same(await engine.get(deep, ['p1']), [first]);
         await settled(async () => {
           const text = await engine.search(deep, { query: 'harbor', highlight: {} });
-          expect(text.items.map((d) => d.id)).toEqual(['p1']);
-          expect(text.highlights).toEqual({ p1: { 'address.note': 'near the <em>harbor</em>' } });
+          testMatch.same(
+            text.items.map((d) => d.id),
+            ['p1'],
+          );
+          testMatch.same(text.highlights, { p1: { 'address.note': 'near the <em>harbor</em>' } });
         });
         if (engine.hasFacets) {
           const counted = await engine.search(deep, { facets: ['address.city'] });
-          expect(counted.facets).toEqual({ 'address.city': { Izmir: 2, Ankara: 1 } });
+          testMatch.same(counted.facets, { 'address.city': { Izmir: 2, Ankara: 1 } });
         }
         const wrong = await engine
           .ensureIndex(`${deep}x`, { fields: { address: 'keyword', 'address.city': 'keyword' } })
           .catch((e: unknown) => e);
-        expect((wrong as DeveloperError).code).toBe('leyyo.search.invalid-spec');
+        assert.equal((wrong as DeveloperError).code, 'leyyo.search.invalid-spec');
       },
     );
   });
@@ -778,7 +809,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
           const refused = await engine
             .ensureIndex(spoken, { fields: { body: 'text' }, language: 'en' })
             .catch((e: unknown) => e);
-          expect((refused as DeveloperError).code).toBe('leyyo.search.unsupported-setting');
+          assert.equal((refused as DeveloperError).code, 'leyyo.search.unsupported-setting');
           return;
         }
         await engine.ensureIndex(spoken, { fields: { body: 'text' }, language: 'en' });
@@ -788,7 +819,10 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
         ]);
         await settled(async () => {
           const found = await engine.search(spoken, { query: 'harbor quiet' });
-          expect(found.items.map((d) => d.id)).toEqual(['l1']);
+          testMatch.same(
+            found.items.map((d) => d.id),
+            ['l1'],
+          );
         });
       },
     );
@@ -806,7 +840,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
         const refused = await engine
           .ensureIndex(`${index}_g`, fields(5, 1))
           .catch((e: unknown) => e);
-        expect((refused as DeveloperError).code).toBe('leyyo.search.unsupported-setting');
+        assert.equal((refused as DeveloperError).code, 'leyyo.search.unsupported-setting');
         return;
       }
       const documents: SearchDocument[] = [
@@ -821,7 +855,10 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
         await engine.upsert(name, documents);
         await settled(async () => {
           const found = await engine.search(name, { query: 'harbor' });
-          expect(found.items.map((d) => d.id)).toEqual(ids);
+          testMatch.same(
+            found.items.map((d) => d.id),
+            ids,
+          );
         });
       }
     });
@@ -836,7 +873,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       };
       if (!engine.hasSynonyms) {
         const refused = await engine.ensureIndex(same, spec).catch((e: unknown) => e);
-        expect((refused as DeveloperError).code).toBe('leyyo.search.unsupported-setting');
+        assert.equal((refused as DeveloperError).code, 'leyyo.search.unsupported-setting');
         return;
       }
       await engine.ensureIndex(same, spec);
@@ -848,7 +885,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       for (const query of ['couch', 'sofa']) {
         await settled(async () => {
           const found = await engine.search(same, { query });
-          expect(found.items.map((d) => d.id).sort()).toEqual(['s1', 's2']);
+          testMatch.same(found.items.map((d) => d.id).sort(), ['s1', 's2']);
         });
       }
     });
@@ -863,7 +900,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
           const refused = await engine
             .ensureIndex(`${index}_t`, spec(true))
             .catch((e: unknown) => e);
-          expect((refused as DeveloperError).code).toBe('leyyo.search.unsupported-setting');
+          assert.equal((refused as DeveloperError).code, 'leyyo.search.unsupported-setting');
           return;
         }
         for (const [name, typos, ids] of [
@@ -877,7 +914,10 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
           ]);
           await settled(async () => {
             const found = await engine.search(name, { query: 'lighthoose keeper' });
-            expect(found.items.map((d) => d.id)).toEqual(ids);
+            testMatch.same(
+              found.items.map((d) => d.id),
+              ids,
+            );
           });
         }
       },
@@ -905,9 +945,12 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
         ]);
         isReady = true;
         await settled(async () => {
-          expect(await engine.count(hostileIndex)).toBe(4);
+          assert.equal(await engine.count(hostileIndex), 4);
           const all = await engine.search(hostileIndex, { limit: 10 });
-          expect(all.items.map((d) => d.id)).toEqual(['v1', 'v2', 'v3', 'v4']);
+          testMatch.same(
+            all.items.map((d) => d.id),
+            ['v1', 'v2', 'v3', 'v4'],
+          );
         });
       }
       const found = await engine.search(hostileIndex, {
@@ -923,24 +966,24 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       if (!has('eq', 'not-eq', 'in', 'not-in')) {
         return;
       }
-      expect(await ofT1({ name: 'code', op: 'eq', values: [hostile] })).toEqual(['v1']);
-      expect(await ofT1({ name: 'code', op: 'not-eq', values: [hostile] })).toEqual(['v2']);
-      expect(await ofT1({ name: 'code', op: 'in', values: [hostile, 'a-b.c'] })).toEqual([
+      testMatch.same(await ofT1({ name: 'code', op: 'eq', values: [hostile] }), ['v1']);
+      testMatch.same(await ofT1({ name: 'code', op: 'not-eq', values: [hostile] }), ['v2']);
+      testMatch.same(await ofT1({ name: 'code', op: 'in', values: [hostile, 'a-b.c'] }), [
         'v1',
         'v2',
       ]);
-      expect(await ofT1({ name: 'code', op: 'not-in', values: [hostile] })).toEqual(['v2']);
-      expect(await ofT1({ name: 'code', op: 'eq', values: [`${hostile}' | '`] })).toEqual([]);
-      expect(await ofT1({ name: 'code', op: 'eq', values: ['a-b?c'] })).toEqual([]);
+      testMatch.same(await ofT1({ name: 'code', op: 'not-in', values: [hostile] }), ['v2']);
+      testMatch.same(await ofT1({ name: 'code', op: 'eq', values: [`${hostile}' | '`] }), []);
+      testMatch.same(await ofT1({ name: 'code', op: 'eq', values: ['a-b?c'] }), []);
       if (has('includes', 'intersects', 'not-intersects')) {
-        expect(await ofT1({ name: 'tags', op: 'includes', values: [`x'y`, 'p\\q'] })).toEqual([
+        testMatch.same(await ofT1({ name: 'tags', op: 'includes', values: [`x'y`, 'p\\q'] }), [
           'v1',
         ]);
-        expect(await ofT1({ name: 'tags', op: 'intersects', values: ['p\\q', 'a.b'] })).toEqual([
+        testMatch.same(await ofT1({ name: 'tags', op: 'intersects', values: ['p\\q', 'a.b'] }), [
           'v1',
           'v2',
         ]);
-        expect(await ofT1({ name: 'tags', op: 'not-intersects', values: [`x'y`] })).toEqual(['v2']);
+        testMatch.same(await ofT1({ name: 'tags', op: 'not-intersects', values: [`x'y`] }), ['v2']);
       }
     });
 
@@ -954,30 +997,30 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       }
       // Two characters each: some engines search no shorter infix.
       for (const pair of [`'b`, `b"`, 'd.', 'e(', 'f-', 'g*', '*h', 'h?', '?i']) {
-        expect(await ofT1({ name: 'code', op: 'contains', values: [pair] }), pair).toEqual(['v1']);
+        testMatch.same(await ofT1({ name: 'code', op: 'contains', values: [pair] }), ['v1'], pair);
       }
-      expect(await ofT1({ name: 'code', op: 'contains', values: ['a-'] })).toEqual(['v2']);
-      expect(await ofT1({ name: 'code', op: 'contains', values: ['.c'] })).toEqual(['v2']);
-      expect(await ofT1({ name: 'code', op: 'starts', values: [`a'b"c`] })).toEqual(['v1']);
-      expect(await ofT1({ name: 'code', op: 'starts', values: ['a.'] })).toEqual([]);
-      expect(await ofT1({ name: 'code', op: 'starts', values: ['a*'] })).toEqual([]);
-      expect(await ofT1({ name: 'code', op: 'contains', values: ['g*h?i'] })).toEqual(['v1']);
-      expect(await ofT1({ name: 'code', op: 'contains', values: ['b*c'] })).toEqual([]);
-      expect(await ofT1({ name: 'code', op: 'contains', values: ['.*'] })).toEqual([]);
-      expect(await ofT1({ name: 'code', op: 'contains', values: ['b?c'] })).toEqual([]);
+      testMatch.same(await ofT1({ name: 'code', op: 'contains', values: ['a-'] }), ['v2']);
+      testMatch.same(await ofT1({ name: 'code', op: 'contains', values: ['.c'] }), ['v2']);
+      testMatch.same(await ofT1({ name: 'code', op: 'starts', values: [`a'b"c`] }), ['v1']);
+      testMatch.same(await ofT1({ name: 'code', op: 'starts', values: ['a.'] }), []);
+      testMatch.same(await ofT1({ name: 'code', op: 'starts', values: ['a*'] }), []);
+      testMatch.same(await ofT1({ name: 'code', op: 'contains', values: ['g*h?i'] }), ['v1']);
+      testMatch.same(await ofT1({ name: 'code', op: 'contains', values: ['b*c'] }), []);
+      testMatch.same(await ofT1({ name: 'code', op: 'contains', values: ['.*'] }), []);
+      testMatch.same(await ofT1({ name: 'code', op: 'contains', values: ['b?c'] }), []);
     });
 
     test('19.3')(`[${n}.19.3] a matches pattern treats only * and ? as wildcards`, async () => {
       if (await refuses(['matches'], () => ofT1({ name: 'code', op: 'matches', values: ['a*'] }))) {
         return;
       }
-      expect(await ofT1({ name: 'code', op: 'matches', values: [`a'b"c?d.e(f-g*`] })).toEqual([
+      testMatch.same(await ofT1({ name: 'code', op: 'matches', values: [`a'b"c?d.e(f-g*`] }), [
         'v1',
       ]);
-      expect(await ofT1({ name: 'code', op: 'matches', values: ['a?b?c'] })).toEqual(['v2']);
-      expect(await ofT1({ name: 'code', op: 'matches', values: ['a.b*'] })).toEqual([]);
-      expect(await ofT1({ name: 'code', op: 'matches', values: ['*(f-g*'] })).toEqual(['v1']);
-      expect(await ofT1({ name: 'code', op: 'matches', values: ['*(f|g*'] })).toEqual([]);
+      testMatch.same(await ofT1({ name: 'code', op: 'matches', values: ['a?b?c'] }), ['v2']);
+      testMatch.same(await ofT1({ name: 'code', op: 'matches', values: ['a.b*'] }), []);
+      testMatch.same(await ofT1({ name: 'code', op: 'matches', values: ['*(f-g*'] }), ['v1']);
+      testMatch.same(await ofT1({ name: 'code', op: 'matches', values: ['*(f|g*'] }), []);
     });
 
     test('19.4')(`[${n}.19.4] a value never breaks out of its condition`, async () => {
@@ -997,12 +1040,13 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
             continue;
           }
           const found = await ofT1({ name: 'code', op, values: [attack] });
-          expect(
+          assert.equal(
             found.every((id) => id === 'v1' || id === 'v2'),
+            true,
             `${op} ${attack}`,
-          ).toBe(true);
+          );
           if (op !== 'matches') {
-            expect(found, `${op} ${attack}`).toEqual([]);
+            testMatch.same(found, [], `${op} ${attack}`);
           }
         }
       }
@@ -1014,12 +1058,14 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
         if (!has('matches')) {
           return;
         }
-        await expect(ofT1({ name: 'code', op: 'matches', values: ['/a.*/'] })).rejects.toThrow(
+        await assert.rejects(
+          ofT1({ name: 'code', op: 'matches', values: ['/a.*/'] }),
           SearchRegexRefusedError,
         );
-        await expect(
+        await assert.rejects(
           ofT1({ name: 'code', op: 'matches', values: ['a'.repeat(101)] }),
-        ).rejects.toThrow(SearchPatternLengthError);
+          SearchPatternLengthError,
+        );
       },
     );
 
@@ -1027,19 +1073,19 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       if (!has('matches')) {
         return;
       }
-      expect(await ofT1({ name: 'code', op: 'matches', values: [`a'b"c\\d*`] })).toEqual(['v1']);
-      expect(await ofT1({ name: 'code', op: 'matches', values: ['*\\d.e(*'] })).toEqual(['v1']);
+      testMatch.same(await ofT1({ name: 'code', op: 'matches', values: [`a'b"c\\d*`] }), ['v1']);
+      testMatch.same(await ofT1({ name: 'code', op: 'matches', values: ['*\\d.e(*'] }), ['v1']);
     });
 
     test('19.7')(`[${n}.19.7] starts and contains take a backslash literally`, async () => {
       if (!has('starts', 'contains')) {
         return;
       }
-      expect(await ofT1({ name: 'code', op: 'starts', values: [`a'b"c\\d.`] })).toEqual(['v1']);
-      expect(await ofT1({ name: 'code', op: 'starts', values: [`a'b"c\\`] })).toEqual(['v1']);
-      expect(await ofT1({ name: 'code', op: 'contains', values: ['c\\'] })).toEqual(['v1']);
-      expect(await ofT1({ name: 'code', op: 'contains', values: ['\\d'] })).toEqual(['v1']);
-      expect(await ofT1({ name: 'code', op: 'contains', values: ['\\'] })).toEqual(['v1']);
+      testMatch.same(await ofT1({ name: 'code', op: 'starts', values: [`a'b"c\\d.`] }), ['v1']);
+      testMatch.same(await ofT1({ name: 'code', op: 'starts', values: [`a'b"c\\`] }), ['v1']);
+      testMatch.same(await ofT1({ name: 'code', op: 'contains', values: ['c\\'] }), ['v1']);
+      testMatch.same(await ofT1({ name: 'code', op: 'contains', values: ['\\d'] }), ['v1']);
+      testMatch.same(await ofT1({ name: 'code', op: 'contains', values: ['\\'] }), ['v1']);
     });
   });
 }
