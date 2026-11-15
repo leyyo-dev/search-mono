@@ -132,6 +132,7 @@ export interface SearchIndexShape {
  * One condition of a search: `{ name: 'lang', op: 'in', values: ['en', 'tr'] }`. The name is a
  * declared field other than a `text` one, or `id`; a `date` field takes ISO 8601 times. A
  * document without the field matches the negations in some engines and not in others.
+ * @see ISO 8601
  */
 export interface SearchCondition {
   /** The field. */
@@ -467,6 +468,7 @@ const OWN_ERRORS: readonly SearchErrorClass[] = [
  * `ensureIndex` (which also makes it in the engine) or `define` (which only declares it): the
  * base checks every document, condition and sort against its fields before the driver sees them,
  * and keeps dates as epoch milliseconds in the engine and as ISO 8601 times outside.
+ * @see ISO 8601
  */
 export abstract class SearchBase<
   N = unknown,
@@ -1334,6 +1336,7 @@ export abstract class SearchBase<
    * A document as the engine keeps it: fields without a value left out, dates as epoch
    * milliseconds.
    * @throws {DeveloperError} `leyyo.search.invalid-document`.
+   * @see ISO 8601
    */
   private _storedOf(shape: SearchIndexShape, document: SearchDocument): SearchDocument {
     const invalid = (reason: string): DeveloperError =>
@@ -1415,7 +1418,10 @@ export abstract class SearchBase<
     return flat;
   }
 
-  /** A document as callers see it: nested fields as objects, dates as ISO 8601 times in UTC. */
+  /**
+   * A document as callers see it: nested fields as objects, dates as ISO 8601 times in UTC.
+   * @see ISO 8601
+   */
   private _givenOf(shape: SearchIndexShape, document: SearchDocument): SearchDocument {
     const given: Record<string, SearchValue | Record<string, unknown>> = {};
     for (const [name, value] of Object.entries(document)) {
@@ -1694,7 +1700,10 @@ export abstract class SearchBase<
     }
   }
 
-  /** Whether a single value fits a field type; a date is an ISO 8601 time. */
+  /**
+   * Whether a single value fits a field type; a date is an ISO 8601 time.
+   * @see ISO 8601
+   */
   private _fits(type: SearchFieldType, value: unknown): boolean {
     switch (type) {
       case 'text':
