@@ -1,4 +1,4 @@
-import { logger, type HookSet } from '@leyyo/core';
+import { logger, networkErrors, type HookSet } from '@leyyo/core';
 import {
   Meilisearch,
   MeilisearchApiError,
@@ -245,9 +245,12 @@ export class SearchMeili extends SearchBase<Meilisearch, SearchMeiliOptions> {
         : { sort: query.orderBy.map((o) => `${o.name}:${o.direction}`) }),
       ...(query.facets.length === 0 ? {} : { facets: [...query.facets] }),
     } satisfies SearchParams;
-    const result = await native
-      .index(index)
-      .search<SearchDocument, typeof params>(query.query || null, params);
+    const result = await native.index(index).search<SearchDocument, typeof params>(
+      query.query || null,
+      params,
+      // A search that ran out of its time closes its request.
+      this.callSignal === undefined ? undefined : { signal: this.callSignal },
+    );
     return {
       items: result.hits.slice(query.offset),
       total: result.totalHits,
@@ -261,7 +264,9 @@ export class SearchMeili extends SearchBase<Meilisearch, SearchMeiliOptions> {
       return SearchTimeoutError;
     }
     if (e instanceof MeilisearchRequestError) {
-      return SearchUnavailableError;
+      // A request without an answer: the server unreachable or the connection broken is
+      // unavailable; any other failure (a bad address, TLS, an aborted request) fails the call only.
+      return networkErrors.isNetwork(e) ? SearchUnavailableError : undefined;
     }
     if (!(e instanceof MeilisearchApiError)) {
       return undefined;

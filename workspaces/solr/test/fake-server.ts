@@ -17,6 +17,10 @@ export class FakeSolrServer extends HttpClientProvider<undefined> {
   readonly native = undefined;
   /** The requests it got. */
   readonly sent: HttpClientRequest[] = [];
+  /** The requests whose URL it matches never get an answer. */
+  hangs: RegExp | undefined;
+  /** The URLs of the requests aborted while they waited. */
+  readonly aborted: string[] = [];
   /** When set, the next request answers it. */
   next: { status: number; text: string } | undefined;
 
@@ -32,6 +36,15 @@ export class FakeSolrServer extends HttpClientProvider<undefined> {
 
   send(request: HttpClientRequest): Promise<HttpClientReply> {
     this.sent.push(request);
+    if (this.hangs?.test(request.url) === true) {
+      // Never answers; ends when the request's signal aborts.
+      return new Promise((_, reject) => {
+        request.signal?.addEventListener('abort', () => {
+          this.aborted.push(request.url);
+          reject(new Error('aborted'));
+        });
+      });
+    }
     const next = this.next;
     this.next = undefined;
     if (next !== undefined) {

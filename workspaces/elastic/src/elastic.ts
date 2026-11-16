@@ -3,6 +3,7 @@ import { Client, errors, type ClientOptions, type estypes } from '@elastic/elast
 import {
   SearchBase,
   type SearchDocument,
+  SearchEngineError,
   type SearchErrorClass,
   type SearchHook,
   type SearchIndexShape,
@@ -179,7 +180,7 @@ export class SearchElastic extends SearchBase<Client, SearchElasticOptions> {
     index: string,
     ids: readonly string[],
   ): Promise<SearchDocument[]> {
-    const result = await native.mget<SearchDocument>({ index, ids: [...ids] });
+    const result = await native.mget<SearchDocument>({ index, ids: [...ids] }, this._request());
     return result.docs.flatMap((d) => {
       if ('error' in d) {
         throw this._itemError(d.error, 404, index, 'get', d._id);
@@ -202,7 +203,7 @@ export class SearchElastic extends SearchBase<Client, SearchElasticOptions> {
   }
 
   protected async countDocuments(native: Client, index: string): Promise<number> {
-    return (await native.count({ index })).count;
+    return (await native.count({ index }, this._request())).count;
   }
 
   protected async searchDocuments(
@@ -210,19 +211,23 @@ export class SearchElastic extends SearchBase<Client, SearchElasticOptions> {
     index: string,
     query: SearchQuery,
   ): Promise<SearchPage> {
-    const result = await native.search<SearchDocument>({
-      index,
-      query: searchQueryDsl.query(query) as NonNullable<estypes.QueryDslQueryContainer>,
-      sort: searchQueryDsl.sort(query) as estypes.SortCombinations[],
-      from: query.offset,
-      size: query.limit,
-      track_total_hits: true,
-      ...(query.facets.length === 0
-        ? {}
-        : {
-            aggs: searchQueryDsl.aggs(query),
-          }),
-    });
+    const result = await native.search<SearchDocument>(
+      {
+        index,
+        query: searchQueryDsl.query(query) as NonNullable<estypes.QueryDslQueryContainer>,
+        sort: searchQueryDsl.sort(query) as estypes.SortCombinations[],
+        from: query.offset,
+        size: query.limit,
+        track_total_hits: true,
+        ...(query.facets.length === 0
+          ? {}
+          : {
+              aggs: searchQueryDsl.aggs(query),
+            }),
+      },
+      this._request(),
+    );
+    this._assertWhole(result, index);
     const { total } = result.hits;
     return {
       items: result.hits.hits.flatMap((h) => (h._source === undefined ? [] : [h._source])),
@@ -244,6 +249,44 @@ export class SearchElastic extends SearchBase<Client, SearchElasticOptions> {
       return SearchTimeoutError;
     }
     return undefined;
+  }
+
+  /**
+   * The options of a request: the signal of the call, so a call that ran out of its time closes its
+   * request and Elasticsearch cancels the search task of a closed connection.
+   */
+  private _request(): { signal?: AbortSignal } {
+    const signal = this.callSignal;
+    return signal === undefined ? {} : { signal };
+  }
+
+  /**
+   * Fails a search whose answer is not whole: a shard that failed or ran out of time leaves its
+   * matches out of a 200 answer, which would be a short page presented as complete.
+   * @throws {SearchTimeoutError} when a shard ran out of time.
+   * @throws {SearchEngineError} when a shard failed.
+   */
+  private _assertWhole(result: estypes.SearchResponse<SearchDocument>, index: string): void {
+    const failed = result._shards.failed;
+    if (result.timed_out) {
+      throw new SearchTimeoutError({
+        engine: this.name,
+        op: 'search',
+        index,
+        reason: 'shard-timeout',
+      });
+    }
+    if (failed > 0) {
+      throw new SearchEngineError({
+        engine: this.name,
+        op: 'search',
+        index,
+        reason: 'shards-failed',
+        failed,
+        total: result._shards.total,
+        type: result._shards.failures?.[0]?.reason.type,
+      });
+    }
   }
 
   /** The error of a failed item of a bulk or mget call, as an error class of the package. */

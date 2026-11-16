@@ -1,10 +1,14 @@
 import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { config, ConfigLoadError, envSource, registry, Sealed } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   SearchAuthenticationError,
+  SearchEngineError,
   SearchQueryError,
+  SearchTimeoutError,
   SearchUnavailableError,
   searches,
 } from '@leyyo/search';
@@ -140,6 +144,76 @@ describe('[3.1] Typesense', { timeout: 60_000 }, () => {
       await engine.close();
     },
   );
+
+  test.skipIf(url === undefined)(
+    '[3.1.7] ids and keywords that differ only in case or symbols are told apart by get, delete and filters',
+    async () => {
+      const engine = attach('exact');
+      await engine.connect();
+      const index = `leyyo_exact_${String(process.pid)}`;
+      await engine.ensureIndex(index, {
+        fields: { code: 'keyword', tags: { type: 'keyword', isArray: true } },
+      });
+      await engine.upsert(index, [
+        { id: 'A-B', code: 'a-b.c', tags: ['X.y'] },
+        { id: 'ab', code: 'ABC', tags: ['xy'] },
+      ]);
+      const idsOf = async (
+        name: string,
+        op: 'eq' | 'intersects',
+        values: string[],
+      ): Promise<string[]> =>
+        (await engine.search(index, { where: [{ name, op, values }] })).items.map((d) => d.id);
+      testMatch.same(await idsOf('code', 'eq', ['abc']), []);
+      testMatch.same(await idsOf('code', 'eq', ['ABC']), ['ab']);
+      testMatch.same(await idsOf('tags', 'intersects', ['xy']), ['ab']);
+      testMatch.same(await idsOf('id', 'eq', ['ab']), ['ab']);
+      testMatch.same(
+        (await engine.get(index, ['ab'])).map((d) => d.id),
+        ['ab'],
+      );
+      await engine.delete(index, ['ab']);
+      testMatch.same(
+        (await engine.get(index, ['A-B', 'ab'])).map((d) => d.id),
+        ['A-B'],
+      );
+      await engine.dropIndex(index);
+      await engine.close();
+    },
+  );
+
+  test.skipIf(url === undefined)(
+    '[3.1.8] the documents of an index made before the keyword digests get them, so filters find them',
+    async () => {
+      const engine = attach('digests');
+      await engine.connect();
+      const index = `leyyo_digests_${String(process.pid)}`;
+      await engine.native.collections().create({
+        name: index,
+        fields: [
+          { name: '_id', type: 'string', sort: true },
+          { name: 'code', type: 'string', optional: true, sort: true, facet: true },
+        ],
+      });
+      await engine.native
+        .collections(index)
+        .documents()
+        .import(
+          [
+            { id: 'a', _id: 'a', code: 'a-b' },
+            { id: 'b', _id: 'b', code: 'AB' },
+          ],
+          { action: 'upsert' },
+        );
+      await engine.ensureIndex(index, { fields: { code: 'keyword' } });
+      const found = await engine.search(index, {
+        where: [{ name: 'code', op: 'eq', values: ['a-b'] }],
+      });
+      testMatch.same(found.items, [{ id: 'a', code: 'a-b' }]);
+      await engine.dropIndex(index);
+      await engine.close();
+    },
+  );
 });
 
 describe('[3.2] config', () => {
@@ -184,5 +258,58 @@ describe('[3.2] config', () => {
       fields.filter((f) => registry.has(SearchTypesenseConfig, sealed, f)),
       ['nodes', 'apiKey'],
     );
+  });
+});
+
+describe('[3.3] calls without a server', () => {
+  afterEach(() => {
+    searches.$testReset();
+  });
+
+  /** An error of axios, as the client rejects with it when no answer came. */
+  const axiosError = (code: string): Error =>
+    Object.assign(new Error(code), { isAxiosError: true, code });
+
+  test('[3.3.1] a request without an answer is unavailable only when the network broke', () => {
+    const engine = SearchTypesense.create()
+      .configure({ nodes: ['http://typesense:8108'], apiKey: 'k' })
+      .attach();
+    assert.ok(engine.mapError(axiosError('ECONNREFUSED')) instanceof SearchUnavailableError);
+    assert.ok(engine.mapError(axiosError('ECONNABORTED')) instanceof SearchTimeoutError);
+    assert.ok(engine.mapError(axiosError('ERR_CANCELED')) instanceof SearchEngineError);
+    assert.ok(engine.mapError(axiosError('ERR_BAD_OPTION_VALUE')) instanceof SearchEngineError);
+  });
+
+  test('[3.3.2] a search that runs out of its time closes its request and tries no other', async () => {
+    const searched: string[] = [];
+    let closed = 0;
+    const server = createServer((request: IncomingMessage, response: ServerResponse) => {
+      if (request.url?.includes('/documents/search') === true) {
+        // Never answers; the request ends when the client gives it up.
+        searched.push(request.url);
+        request.on('close', () => (closed += 1));
+        return;
+      }
+      response.setHeader('content-type', 'application/json');
+      response.end('[]');
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const { port } = server.address() as AddressInfo;
+      const engine = SearchTypesense.create('hung')
+        .configure({ nodes: [`http://127.0.0.1:${String(port)}`], apiKey: 'k', timeoutMs: 100 })
+        .native({ logLevel: 'silent' })
+        .attach();
+      await engine.connect();
+      engine.define('items', { fields: { title: 'text' } });
+      await assert.rejects(engine.search('items', { query: 'x' }), SearchTimeoutError);
+      await testTool.settle(300);
+      assert.equal(searched.length, 1);
+      assert.equal(closed, 1);
+      await engine.close();
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 });

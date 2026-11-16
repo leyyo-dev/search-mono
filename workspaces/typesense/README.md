@@ -61,8 +61,14 @@ nodes and the API key of the options win.
 An index is a Typesense collection. Every declared field is in its schema as optional: `text` and
 `keyword` as `string`, `number` as `float`, `boolean` as `bool`, `date` as `int64` (epoch
 milliseconds), arrays as their `[]` types; `keyword` fields that are not arrays are sortable.
-Typesense cannot sort by its own `id`, so a copy of it is kept in `_id`, used for sorts and
-filters on `id` and left out of the documents given back. Undeclared fields are stored without
+Typesense cannot sort by its own `id`, so a copy of it is kept in `_id`, used for sorts and range
+filters on `id` and left out of the documents given back; `get`, `delete` and equality or lists on
+`id` use Typesense's own `id`, which it compares exactly. Typesense compares a string filter after
+folding the case and dropping the symbols (`a-b.c` would equal `ABC`), so every `keyword` field
+also keeps the SHA-256 digests of its values in `_k_<field>`, and `eq`, `not-eq`, `in`, `not-in`,
+`includes`, `intersects` and `not-intersects` on a keyword run on them: exact, as in every other
+engine. They are left out of the documents given back; a collection made before them gets them
+when its index is ensured, and its documents are written again with them. Undeclared fields are stored without
 being indexed. A new field of the spec is added to an existing collection; a field of another type
 is dropped and added again. A query matches the documents with every word of it in the `text`
 fields, the last word also as a prefix; Typesense's typo tolerance stays on unless the spec says

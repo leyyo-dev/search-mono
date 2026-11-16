@@ -310,7 +310,7 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
     await this._assertKnown(native, index, 'get');
     const found = await native
       .collection<StoredDocument>(index)
-      .find({ _id: { $in: [...ids] } })
+      .find({ _id: { $in: [...ids] } }, this._limit())
       .toArray();
     return found.map((d) => this._documentOf(d));
   }
@@ -336,7 +336,7 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
 
   protected async countDocuments(native: mongodb.Db, index: string): Promise<number> {
     await this._assertKnown(native, index, 'count');
-    return native.collection(index).countDocuments();
+    return native.collection(index).countDocuments({}, this._limit());
   }
 
   protected async searchDocuments(
@@ -350,16 +350,19 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
     const page = [{ $skip: query.offset }, { $limit: query.limit }];
     if (words.length === 0) {
       const [result] = await target
-        .aggregate<Faceted>([
-          { $match: this._matchOf(query.where) },
-          {
-            $facet: {
-              items: [...this._sortStagesOf(query), ...page],
-              meta: [{ $count: 'n' }],
-              ...this._facetStagesOf(query),
+        .aggregate<Faceted>(
+          [
+            { $match: this._matchOf(query.where) },
+            {
+              $facet: {
+                items: [...this._sortStagesOf(query), ...page],
+                meta: [{ $count: 'n' }],
+                ...this._facetStagesOf(query),
+              },
             },
-          },
-        ])
+          ],
+          this._limit(),
+        )
         .toArray();
       return {
         items: (result?.items ?? []).map((d) => this._documentOf(d)),
@@ -385,46 +388,49 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
       .filter((c) => this._isNegation(c))
       .map((c) => this._operatorOf(c));
     const [result] = await target
-      .aggregate<Faceted>([
-        {
-          $search: {
-            index: INDEX,
-            compound: {
-              must,
-              ...(filter.length === 0 ? {} : { filter }),
-              ...(mustNot.length === 0 ? {} : { mustNot }),
-            },
-            sort:
-              query.orderBy.length === 0
-                ? { score: { $meta: 'searchScore' }, _id: 1 }
-                : Object.fromEntries(
-                    query.orderBy.map((o) => [
-                      o.name === 'id' ? '_id' : o.name,
-                      // A document without the field comes last in both directions.
-                      {
-                        order: o.direction === 'asc' ? 1 : -1,
-                        noData: o.direction === 'asc' ? 'highest' : 'lowest',
-                      },
-                    ]),
-                  ),
-            ...(plain === undefined ? {} : { count: { type: 'total' } }),
-          },
-        },
-        ...(plain === undefined
-          ? [
-              { $match: this._matchOf(query.where) },
-              { $facet: { items: page, meta: [{ $count: 'n' }], ...this._facetStagesOf(query) } },
-            ]
-          : [
-              {
-                $facet: {
-                  items: page,
-                  meta: [{ $replaceWith: '$$SEARCH_META' }, { $limit: 1 }],
-                  ...this._facetStagesOf(query),
-                },
+      .aggregate<Faceted>(
+        [
+          {
+            $search: {
+              index: INDEX,
+              compound: {
+                must,
+                ...(filter.length === 0 ? {} : { filter }),
+                ...(mustNot.length === 0 ? {} : { mustNot }),
               },
-            ]),
-      ])
+              sort:
+                query.orderBy.length === 0
+                  ? { score: { $meta: 'searchScore' }, _id: 1 }
+                  : Object.fromEntries(
+                      query.orderBy.map((o) => [
+                        o.name === 'id' ? '_id' : o.name,
+                        // A document without the field comes last in both directions.
+                        {
+                          order: o.direction === 'asc' ? 1 : -1,
+                          noData: o.direction === 'asc' ? 'highest' : 'lowest',
+                        },
+                      ]),
+                    ),
+              ...(plain === undefined ? {} : { count: { type: 'total' } }),
+            },
+          },
+          ...(plain === undefined
+            ? [
+                { $match: this._matchOf(query.where) },
+                { $facet: { items: page, meta: [{ $count: 'n' }], ...this._facetStagesOf(query) } },
+              ]
+            : [
+                {
+                  $facet: {
+                    items: page,
+                    meta: [{ $replaceWith: '$$SEARCH_META' }, { $limit: 1 }],
+                    ...this._facetStagesOf(query),
+                  },
+                },
+              ]),
+        ],
+        this._limit(),
+      )
       .toArray();
     return {
       items: (result?.items ?? []).map((d) => this._documentOf(d)),
@@ -614,7 +620,8 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
    */
   private async _waitReady(target: mongodb.Collection, index: string): Promise<void> {
     const until = Date.now() + this._indexWaitMs();
-    while (Date.now() < until) {
+    // A call that ran out of its time stops waiting; its caller has its error already.
+    while (Date.now() < until && this.callSignal?.aborted !== true) {
       const [found]: mongodb.Document[] = await target.listSearchIndexes(INDEX).toArray();
       if (found?.['queryable'] === true && found['status'] === 'READY') {
         return;
@@ -651,7 +658,7 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
       if (isDone(meta?.count?.total ?? 0)) {
         return;
       }
-      if (Date.now() >= until) {
+      if (Date.now() >= until || this.callSignal?.aborted === true) {
         throw new SearchTimeoutError({
           engine: this.name,
           op,
@@ -807,6 +814,15 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
 
   private _queryError(index: string, op: string, reason: string): SearchQueryError {
     return new SearchQueryError({ engine: this.name, op, index, reason });
+  }
+
+  /**
+   * The server-side limit of a read: the time left of the call (`maxTimeMS`), so MongoDB stops a
+   * read the caller gave up (error 50, `SearchTimeoutError`); none without a limit.
+   */
+  private _limit(): { maxTimeMS?: number } {
+    const timeLeftMs = this.callTimeLeftMs;
+    return timeLeftMs === undefined ? {} : { maxTimeMS: timeLeftMs };
   }
 
   private _sleep(): Promise<void> {

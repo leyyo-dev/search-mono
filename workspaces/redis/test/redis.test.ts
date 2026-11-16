@@ -441,3 +441,76 @@ describe.skipIf(url === undefined)(
     });
   },
 );
+
+describe.skipIf(url === undefined)(
+  '[3.6] results the query engine cut or fanned out',
+  { timeout: 60_000 },
+  () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+      searches.$testReset();
+      cache.$testReset();
+    });
+
+    test('[3.6.1] a result the query engine cut at its timeout fails instead of coming back short', async () => {
+      const engine = attach('cut');
+      await engine.connect();
+      const index = `leyyo_cut_${String(process.pid)}`;
+      await engine.ensureIndex(index, { fields: { title: 'text' } });
+      try {
+        await engine.upsert(index, [{ id: 'a', title: 'alpha' }]);
+        const client = engine.native as unknown as {
+          sendCommand(args: readonly string[]): Promise<unknown>;
+        };
+        const send = client.sendCommand.bind(client);
+        vi.spyOn(client, 'sendCommand').mockImplementation(async (args: readonly string[]) => {
+          const reply = await send(args);
+          return args[0] === 'FT.SEARCH'
+            ? { ...(reply as object), warning: ['Timeout limit was reached'] }
+            : reply;
+        });
+        const error = await testTool.rejectionOf(engine.search(index, { query: 'alpha' }));
+        assert.ok(error instanceof SearchTimeoutError);
+        testMatch.like(error.params, { reason: 'partial-result' });
+        vi.restoreAllMocks();
+        assert.equal((await engine.search(index, { query: 'alpha' })).total, 1);
+      } finally {
+        await engine.dropIndex(index);
+        await engine.close();
+      }
+    });
+
+    test('[3.6.2] the values of an array facet are counted a few at a time', async () => {
+      const engine = attach('fan');
+      await engine.connect();
+      const index = `leyyo_fan_${String(process.pid)}`;
+      await engine.ensureIndex(index, { fields: { tags: { type: 'keyword', isArray: true } } });
+      try {
+        const tags = Array.from({ length: 40 }, (_, i) => `t${String(i)}`);
+        await engine.upsert(index, [{ id: 'a', tags }]);
+        const client = engine.native as unknown as {
+          sendCommand(args: readonly string[]): Promise<unknown>;
+        };
+        const send = client.sendCommand.bind(client);
+        let running = 0;
+        let most = 0;
+        vi.spyOn(client, 'sendCommand').mockImplementation(async (args: readonly string[]) => {
+          running += 1;
+          most = Math.max(most, running);
+          try {
+            return await send(args);
+          } finally {
+            running -= 1;
+          }
+        });
+        const found = await engine.search(index, { facets: ['tags'] });
+        assert.equal(Object.keys(found.facets?.['tags'] ?? {}).length, 40);
+        assert.ok(most <= 18, String(most));
+      } finally {
+        vi.restoreAllMocks();
+        await engine.dropIndex(index);
+        await engine.close();
+      }
+    });
+  },
+);

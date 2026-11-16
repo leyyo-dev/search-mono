@@ -1,4 +1,5 @@
-import { logger, type HookSet } from '@leyyo/core';
+import { logger, networkErrors, type HookSet } from '@leyyo/core';
+import { createHash } from 'node:crypto';
 import {
   Client,
   Errors,
@@ -70,6 +71,32 @@ const OWN_KEYS = ['apiKey', 'nodes', 'masterNode', 'readReplicaNodes'] as const;
  * never starts with `_`.
  */
 const ID_KEY = '_id';
+
+/**
+ * The prefix of the field that keeps the digests of a keyword field (`_k_code` for `code`).
+ * Typesense compares a string filter (`:=`) after folding the case and dropping the symbols, so
+ * `a-b.c` would equal `ABC` and `a'b'` would equal `ab`; equality and lists of a keyword run on the
+ * SHA-256 digest of each value instead, lowercase hex, which no folding changes. A declared field
+ * never starts with `_`.
+ */
+const EXACT_PREFIX = '_k_';
+
+/** The operators of a keyword that run on its digests (`EXACT_PREFIX`). */
+const EXACT_OPS: readonly SearchFilterOp[] = [
+  'eq',
+  'not-eq',
+  'in',
+  'not-in',
+  'includes',
+  'intersects',
+  'not-intersects',
+];
+
+/** The operators of `id` that run on Typesense's own `id`, which it compares exactly. */
+const ID_OPS: readonly SearchFilterOp[] = ['eq', 'not-eq', 'in', 'not-in'];
+
+/** The documents written back at once when the digests of an existing collection are filled. */
+const BACKFILL_BATCH = 1000;
 
 /** The languages Typesense stems (Snowball), each its own `locale`. */
 const LANGUAGES: readonly SearchLanguage[] = ['en', 'tr', 'de', 'fr', 'es', 'it', 'pt', 'nl', 'ru'];
@@ -167,6 +194,7 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
       fields: [
         { name: ID_KEY, type: 'string', sort: true },
         ...Object.entries(shape.fields).map(([n, f]) => this._fieldOf(n, f)),
+        ...this._exactFieldsOf(shape),
       ],
     });
     await this._putSynonyms(native, index, shape);
@@ -177,7 +205,7 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
     index: string,
     shape: SearchIndexShape,
   ): Promise<void> {
-    const { fields } = await native.collections(index).retrieve();
+    const { fields, num_documents: count } = await native.collections(index).retrieve();
     const known = new Map(fields.map((f) => [f.name, f]));
     const changes: (CollectionFieldSchema | CollectionDropFieldSchema)[] = [];
     if (!known.has(ID_KEY)) {
@@ -199,8 +227,25 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
       }
       changes.push(wanted);
     }
+    // The digests of the keywords; a collection made before them gets them, and its documents
+    // are written again with them, else a filter on a keyword would find none of them.
+    let isFilled = true;
+    for (const wanted of this._exactFieldsOf(shape)) {
+      const current = known.get(wanted.name);
+      if (current?.type === wanted.type) {
+        continue;
+      }
+      if (current !== undefined) {
+        changes.push({ name: wanted.name, drop: true });
+      }
+      changes.push(wanted);
+      isFilled = false;
+    }
     if (changes.length > 0) {
       await native.collections(index).update({ fields: changes });
+    }
+    if (!isFilled && count > 0) {
+      await this._fillDigests(native, index, shape);
     }
     await this._putSynonyms(native, index, shape);
   }
@@ -214,11 +259,12 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
     index: string,
     documents: readonly SearchDocument[],
   ): Promise<void> {
+    const shape = this.indexShape(index);
     await native
       .collections(index)
       .documents()
       .import(
-        documents.map((d) => ({ ...d, [ID_KEY]: d.id })),
+        documents.map((d) => this._stored(d, shape)),
         { action: 'upsert' },
       );
   }
@@ -233,7 +279,8 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
       const part = ids.slice(start, start + MAX_PAGE);
       const page = await this._search(native, index, {
         q: '*',
-        filter_by: `${ID_KEY}:=${this._listOf(part)}`,
+        // Typesense's own id is compared exactly, unlike a string field (`EXACT_PREFIX`).
+        filter_by: `id:=${this._listOf(part)}`,
         limit: part.length,
       });
       found.push(...page.items);
@@ -249,7 +296,7 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
     await native
       .collections(index)
       .documents()
-      .delete({ filter_by: `${ID_KEY}:=${this._listOf(ids)}` });
+      .delete({ filter_by: `id:=${this._listOf(ids)}` });
   }
 
   protected async countDocuments(native: Client, index: string): Promise<number> {
@@ -320,15 +367,17 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
       const status = e.httpStatus;
       return status === undefined ? undefined : this.classOfStatus(status);
     }
-    // A request that got no answer is an error of axios: timed out (ECONNABORTED, ETIMEDOUT), or
-    // refused or reset.
+    // A request that got no answer is an error of axios: timed out (ECONNABORTED, ETIMEDOUT),
+    // refused or reset (a network code), or anything else (a canceled request, a bad option),
+    // which fails the call only.
     const axios = e as { isAxiosError?: unknown; code?: unknown } | null;
     if (axios?.isAxiosError !== true) {
       return undefined;
     }
-    return axios.code === 'ECONNABORTED' || axios.code === 'ETIMEDOUT'
-      ? SearchTimeoutError
-      : SearchUnavailableError;
+    if (axios.code === 'ECONNABORTED' || axios.code === 'ETIMEDOUT') {
+      return SearchTimeoutError;
+    }
+    return networkErrors.isNetwork(e) ? SearchUnavailableError : undefined;
   }
 
   /** Runs a search and gives the documents without the copy of the id. */
@@ -337,12 +386,16 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
     index: string,
     params: SearchParams<SearchDocument>,
   ): Promise<SearchPage> {
-    const result = await native.collections<SearchDocument>(index).documents().search(params);
+    // A search that ran out of its time closes its request and stops its retries.
+    const result = await native
+      .collections<SearchDocument>(index)
+      .documents()
+      .search(params, { abortSignal: this.callSignal ?? null });
     return {
       items: (result.hits ?? []).map(
         (h) =>
           Object.fromEntries(
-            Object.entries(h.document).filter(([k]) => k !== ID_KEY),
+            Object.entries(h.document).filter(([k]) => k !== ID_KEY && !k.startsWith(EXACT_PREFIX)),
           ) as SearchDocument,
       ),
       total: result.found,
@@ -405,8 +458,17 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
 
   /** A clause as a `filter_by` expression of Typesense. */
   private _filterOf(clause: SearchClause): string {
-    const { op, values } = clause;
-    const name = clause.name === 'id' ? ID_KEY : clause.name;
+    const { op } = clause;
+    let name: string;
+    let values: readonly SearchScalar[] = clause.values;
+    if (clause.name === 'id') {
+      name = ID_OPS.includes(op) ? 'id' : ID_KEY;
+    } else if (clause.type === 'keyword' && EXACT_OPS.includes(op)) {
+      name = `${EXACT_PREFIX}${clause.name}`;
+      values = values.map((v) => this._digest(v));
+    } else {
+      name = clause.name;
+    }
     const [first, second] = values.map((v) => this._valueOf(v));
     switch (op) {
       case 'eq':
@@ -447,6 +509,85 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
    */
   override get filterOps(): readonly SearchFilterOp[] {
     return SearchFilterOpItems.filter((o) => !UNSUPPORTED_OPS.includes(o));
+  }
+
+  /** The schemas of the digests of the keyword fields (`EXACT_PREFIX`). */
+  private _exactFieldsOf(shape: SearchIndexShape): CollectionFieldSchema[] {
+    return Object.entries(shape.fields)
+      .filter(([, f]) => f.type === 'keyword')
+      .map(([n, f]) => ({
+        name: `${EXACT_PREFIX}${n}`,
+        type: f.isArray ? 'string[]' : 'string',
+        optional: true,
+      }));
+  }
+
+  /** A document as it is stored: the copy of the id and the digests of its keywords. */
+  private _stored(document: SearchDocument, shape: SearchIndexShape): Record<string, unknown> {
+    const stored: Record<string, unknown> = Object.fromEntries(
+      Object.entries(document).filter(([k]) => !k.startsWith(EXACT_PREFIX)),
+    );
+    stored[ID_KEY] = document.id;
+    for (const [name, field] of Object.entries(shape.fields)) {
+      const value = document[name];
+      if (field.type !== 'keyword' || value === undefined || value === null) {
+        continue;
+      }
+      stored[`${EXACT_PREFIX}${name}`] = Array.isArray(value)
+        ? value.map((v: unknown) => this._digest(v as SearchScalar))
+        : this._digest(value as SearchScalar);
+    }
+    return stored;
+  }
+
+  /**
+   * Writes every document of a collection again with the digests of its keywords, in batches,
+   * after they were added to its schema.
+   */
+  private async _fillDigests(
+    native: Client,
+    index: string,
+    shape: SearchIndexShape,
+  ): Promise<void> {
+    log.info('the documents of an index are written again with the digests of their keywords', {
+      engine: this.name,
+      index,
+    });
+    const documents = native.collections(index).documents();
+    const stream = await documents.exportStream();
+    // Text, so a character split between two chunks is decoded whole.
+    stream.setEncoding('utf8');
+    let rest = '';
+    let batch: Record<string, unknown>[] = [];
+    const flush = async (): Promise<void> => {
+      if (batch.length > 0) {
+        const part = batch;
+        batch = [];
+        await documents.import(part, { action: 'upsert' });
+      }
+    };
+    for await (const chunk of stream) {
+      rest += String(chunk);
+      const lines = rest.split('\n');
+      rest = lines.pop() ?? '';
+      for (const line of lines) {
+        if (line.trim() !== '') {
+          batch.push(this._stored(JSON.parse(line) as SearchDocument, shape));
+        }
+      }
+      if (batch.length >= BACKFILL_BATCH) {
+        await flush();
+      }
+    }
+    if (rest.trim() !== '') {
+      batch.push(this._stored(JSON.parse(rest) as SearchDocument, shape));
+    }
+    await flush();
+  }
+
+  /** The digest of a keyword value (`EXACT_PREFIX`). */
+  private _digest(value: SearchScalar): string {
+    return createHash('sha256').update(String(value)).digest('hex');
   }
 
   /** A list of values of a filter expression. */

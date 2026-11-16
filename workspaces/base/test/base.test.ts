@@ -295,6 +295,65 @@ describe('[3.4] calls and errors', () => {
       vi.useRealTimers();
     }
   });
+
+  test('[3.4.9] a driver call that throws at once fails that call; its timer never rejects unhandled', async () => {
+    const engine = FakeEngine.create('sync').configure({ timeoutMs: 20 }).attach();
+    await engine.connect();
+    engine.define('items', SPEC);
+    engine.native.throwNow = fakeLibraryError('quota', 'at once');
+    await assert.rejects(engine.count('items'), SearchQuotaError);
+    // Past the timeout: an orphaned timer would reject with nobody listening and fail the run.
+    await testTool.settle(60);
+    assert.equal(await engine.count('items'), 0);
+  });
+
+  test('[3.4.10] a call that times out aborts the signal the driver got; the time left is given', async () => {
+    const engine = FakeEngine.create('abort').configure({ timeoutMs: 30 }).attach();
+    await engine.connect();
+    engine.define('items', SPEC);
+    engine.native.hold = new Promise(() => undefined);
+    await assert.rejects(engine.count('items'), SearchTimeoutError);
+    const [scope] = engine.native.scopes;
+    assert.ok(scope?.signal instanceof AbortSignal);
+    assert.equal(scope.signal.aborted, true);
+    assert.ok(scope.signal.reason instanceof SearchTimeoutError);
+    assert.ok(scope.timeLeftMs !== undefined && scope.timeLeftMs > 0 && scope.timeLeftMs <= 30);
+    engine.native.hold = undefined;
+    await engine.count('items');
+    assert.equal(engine.native.scopes[1]?.signal?.aborted, false);
+    const off = FakeEngine.create('no-limit').configure({ timeoutMs: 0 }).attach();
+    await off.connect();
+    off.define('items', SPEC);
+    await off.count('items');
+    testMatch.same(off.native.scopes, [{ signal: undefined }]);
+  });
+
+  test('[3.4.11] a timeoutMs that is not an integer from 0 to 2^31-1 does not open', async () => {
+    for (const timeoutMs of [-1, 1.5, 2_147_483_648, Number.POSITIVE_INFINITY, Number.NaN]) {
+      const engine = FakeEngine.create(`bad`).configure({ timeoutMs }).attach();
+      assert.equal(
+        await testTool.rejectionCodeOf(engine.connect()),
+        'leyyo.search.invalid-timeout',
+      );
+      assert.equal(engine.opened.length, 0);
+      searches.$testReset();
+    }
+    const top = FakeEngine.create('top').configure({ timeoutMs: 2_147_483_647 }).attach();
+    await top.connect();
+    assert.equal(top.isConnected, true);
+  });
+
+  test('[3.4.12] an HTTP 500 is SearchEngineError and leaves the connection up; 502 and 503 are unavailable', () => {
+    const engine = FakeEngine.create().configure({}).attach();
+    assert.equal(engine.classOf(500), SearchEngineError);
+    assert.equal(engine.classOf(501), SearchEngineError);
+    assert.equal(engine.classOf(502), SearchUnavailableError);
+    assert.equal(engine.classOf(503), SearchUnavailableError);
+    assert.equal(engine.classOf(504), SearchTimeoutError);
+    assert.equal(engine.classOf(429), SearchQuotaError);
+    assert.equal(engine.classOf(404), SearchQueryError);
+    assert.equal(engine.classOf(200), undefined);
+  });
 });
 
 describe('[3.5] documents and searches', () => {

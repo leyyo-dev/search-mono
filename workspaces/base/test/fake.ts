@@ -27,6 +27,10 @@ export interface FakeClient {
   next?: Error | undefined;
   /** Calls wait for it. */
   hold?: Promise<void> | undefined;
+  /** The next count throws it synchronously, before it returns a promise. */
+  throwNow?: Error | undefined;
+  /** The signal and the time left each call ran with (`callSignal`, `callTimeLeftMs`). */
+  readonly scopes: { readonly signal: AbortSignal | undefined; readonly timeLeftMs?: number }[];
   isClosed: boolean;
 }
 
@@ -78,6 +82,11 @@ export class FakeEngine extends SearchBase<FakeClient> {
     super('fake', name, settings, undefined, hooks);
   }
 
+  /** The error class of an HTTP status, as the drivers that talk HTTP map it. */
+  classOf(status: number): SearchErrorClass | undefined {
+    return this.classOfStatus(status);
+  }
+
   /** The options, as the driver reads them when it opens. */
   get options(): SearchOptions {
     return this.resolved();
@@ -93,6 +102,7 @@ export class FakeEngine extends SearchBase<FakeClient> {
       documents: new Map(),
       shapes: new Map(),
       queries: [],
+      scopes: [],
       isClosed: false,
     };
     this.opened.push(client);
@@ -159,6 +169,11 @@ export class FakeEngine extends SearchBase<FakeClient> {
   }
 
   protected countDocuments(native: FakeClient): Promise<number> {
+    const error = native.throwNow;
+    if (error !== undefined) {
+      native.throwNow = undefined;
+      throw error;
+    }
     return this._next(native, 'count', native.documents.size);
   }
 
@@ -187,6 +202,11 @@ export class FakeEngine extends SearchBase<FakeClient> {
   /** Records the call, waits for `hold`, then throws `next` once or gives the value. */
   private async _next<T>(native: FakeClient, call: string, value: T): Promise<T> {
     native.calls.push(call);
+    const timeLeftMs = this.callTimeLeftMs;
+    native.scopes.push({
+      signal: this.callSignal,
+      ...(timeLeftMs === undefined ? {} : { timeLeftMs }),
+    });
     await native.hold;
     const error = native.next;
     native.next = undefined;

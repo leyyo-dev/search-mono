@@ -3,6 +3,7 @@ import { Client, errors, type ClientOptions, type Types } from '@opensearch-proj
 import {
   SearchBase,
   type SearchDocument,
+  SearchEngineError,
   type SearchErrorClass,
   type SearchHook,
   type SearchIndexShape,
@@ -177,7 +178,7 @@ export class SearchOpen extends SearchBase<Client, SearchOpenOptions> {
     index: string,
     ids: readonly string[],
   ): Promise<SearchDocument[]> {
-    const result = await native.mget({ index, body: { ids: [...ids] } });
+    const result = await this._abortable(native.mget({ index, body: { ids: [...ids] } }));
     return result.body.docs.flatMap((d) => {
       if ('error' in d) {
         throw this._itemError(d.error, 404, index, 'get', d._id);
@@ -200,7 +201,7 @@ export class SearchOpen extends SearchBase<Client, SearchOpenOptions> {
   }
 
   protected async countDocuments(native: Client, index: string): Promise<number> {
-    return (await native.count({ index })).body.count;
+    return (await this._abortable(native.count({ index }))).body.count;
   }
 
   protected async searchDocuments(
@@ -208,24 +209,27 @@ export class SearchOpen extends SearchBase<Client, SearchOpenOptions> {
     index: string,
     query: SearchQuery,
   ): Promise<SearchPage> {
-    const result = await native.search({
-      index,
-      body: {
-        query: searchQueryDsl.query(query),
-        sort: searchQueryDsl.sort(query),
-        from: query.offset,
-        size: query.limit,
-        track_total_hits: true,
-        ...(query.facets.length === 0
-          ? {}
-          : {
-              aggs: searchQueryDsl.aggs(query) as Record<
-                string,
-                Types.Common_Aggregations.AggregationContainer
-              >,
-            }),
-      },
-    });
+    const result = await this._abortable(
+      native.search({
+        index,
+        body: {
+          query: searchQueryDsl.query(query),
+          sort: searchQueryDsl.sort(query),
+          from: query.offset,
+          size: query.limit,
+          track_total_hits: true,
+          ...(query.facets.length === 0
+            ? {}
+            : {
+                aggs: searchQueryDsl.aggs(query) as Record<
+                  string,
+                  Types.Common_Aggregations.AggregationContainer
+                >,
+              }),
+        },
+      }),
+    );
+    this._assertWhole(result.body, index);
     const { hits, total } = result.body.hits;
     return {
       items: hits.flatMap((h) => (h._source === undefined ? [] : [h._source as SearchDocument])),
@@ -247,6 +251,55 @@ export class SearchOpen extends SearchBase<Client, SearchOpenOptions> {
       return SearchTimeoutError;
     }
     return undefined;
+  }
+
+  /**
+   * Waits for a request, aborting it when the call runs out of its time, so OpenSearch cancels the
+   * search task of a closed connection; the listener goes with the request.
+   */
+  private async _abortable<T>(request: Promise<T> & { abort(): void }): Promise<T> {
+    const signal = this.callSignal;
+    if (signal === undefined) {
+      return request;
+    }
+    const abort = (): void => {
+      request.abort();
+    };
+    signal.addEventListener('abort', abort, { once: true });
+    try {
+      return await request;
+    } finally {
+      signal.removeEventListener('abort', abort);
+    }
+  }
+
+  /**
+   * Fails a search whose answer is not whole: a shard that failed or ran out of time leaves its
+   * matches out of a 200 answer, which would be a short page presented as complete.
+   * @throws {SearchTimeoutError} when a shard ran out of time.
+   * @throws {SearchEngineError} when a shard failed.
+   */
+  private _assertWhole(result: Types.Core_Search.SearchResponse, index: string): void {
+    const failed = result._shards.failed;
+    if (result.timed_out) {
+      throw new SearchTimeoutError({
+        engine: this.name,
+        op: 'search',
+        index,
+        reason: 'shard-timeout',
+      });
+    }
+    if (failed > 0) {
+      throw new SearchEngineError({
+        engine: this.name,
+        op: 'search',
+        index,
+        reason: 'shards-failed',
+        failed,
+        total: result._shards.total,
+        type: result._shards.failures?.[0]?.reason.type,
+      });
+    }
   }
 
   /** The error of a failed item of a bulk or mget call, as an error class of the package. */

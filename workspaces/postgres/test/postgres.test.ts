@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { testMatch } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { config, ConfigLoadError, envSource, registry, Sealed } from '@leyyo/core';
 import {
   SearchAuthenticationError,
@@ -307,6 +307,34 @@ describe('[3.1] PostgreSQL', { timeout: 60_000 }, () => {
       assert.ok(engine.mapError(pgError(code)) instanceof SearchQueryError);
     }
   });
+
+  test.skipIf(server === undefined)(
+    '[3.1.12] a client whose rollback failed is destroyed, and the statement keeps its error',
+    async () => {
+      const { engine } = await open();
+      const pool = engine.native;
+      const original = pool.connect.bind(pool);
+      const failure = pgError('42601');
+      const released: unknown[] = [];
+      const fake = {
+        query: (sql: string) =>
+          sql === 'BEGIN'
+            ? Promise.resolve({ rows: [] })
+            : Promise.reject(sql === 'ROLLBACK' ? new Error('connection lost') : failure),
+        release: (e?: unknown) => void released.push(e),
+      };
+      // Only the client of a transaction is faked; pool.query takes its own with a callback.
+      vi.spyOn(pool, 'connect').mockImplementation(((...args: unknown[]) =>
+        args.length === 0 ? Promise.resolve(fake) : original(...(args as []))) as never);
+      const error = await testTool.rejectionOf(
+        engine.ensureIndex(`leyyo_rollback_${String(process.pid)}`, { fields: { title: 'text' } }),
+      );
+      assert.ok(error instanceof SearchQueryError);
+      assert.ok(error.$causes.includes(failure));
+      assert.equal(released.length, 1);
+      assert.ok(released[0] instanceof Error);
+    },
+  );
 });
 
 describe('[3.2] config', () => {

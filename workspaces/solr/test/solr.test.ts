@@ -4,8 +4,10 @@ import { config, ConfigLoadError, envSource, provider, registry, Sealed } from '
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   SearchAuthenticationError,
+  SearchEngineError,
   SearchQueryError,
   SearchQuotaError,
+  SearchTimeoutError,
   SearchUnavailableError,
   searches,
   type SearchRequest,
@@ -199,7 +201,7 @@ describe('[3.2] Solr on a fake server', () => {
       [401, SearchAuthenticationError],
       [403, SearchAuthenticationError],
       [429, SearchQuotaError],
-      [500, SearchUnavailableError],
+      [500, SearchEngineError],
       [503, SearchUnavailableError],
     ];
     for (const [status, cls] of cases) {
@@ -239,6 +241,21 @@ describe('[3.2] Solr on a fake server', () => {
     await bearer.connect();
     const sentBearer = server.sent.at(-1)?.headers ?? {};
     assert.equal(sentBearer['Authorization'] ?? sentBearer['authorization'], 'Bearer token');
+  });
+
+  test('[3.2.4] a search that runs out of its time aborts its request', async () => {
+    const engine = SearchSolr.create('hung')
+      .configure({ url: 'http://solr:8983/solr', timeoutMs: 50 })
+      .attach();
+    await engine.connect();
+    engine.define('docs', { fields: { title: 'text' } });
+    server.hangs = /\/docs\/query/;
+    try {
+      await assert.rejects(engine.search('docs', { query: 'x' }), SearchTimeoutError);
+      testMatch.same(server.aborted, ['http://solr:8983/solr/docs/query']);
+    } finally {
+      server.hangs = undefined;
+    }
   });
 });
 

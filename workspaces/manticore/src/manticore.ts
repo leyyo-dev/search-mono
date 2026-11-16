@@ -1,9 +1,10 @@
-import type { HookSet } from '@leyyo/core';
+import { networkErrors, type HookSet } from '@leyyo/core';
 import { createHash } from 'node:crypto';
 import {
   SearchBase,
   SearchQueryError,
   SearchQuotaError,
+  SearchTimeoutError,
   SearchSetup,
   SearchUnavailableError,
   searchMatcher,
@@ -491,8 +492,17 @@ export class SearchManticore extends SearchBase<ManticoreClient, SearchManticore
     }
     const status = (e as { status?: unknown }).status;
     if (typeof status !== 'number') {
-      // The client rejects with `{ error }` when no answer came: refused, broken or timed out.
-      return 'error' in e ? SearchUnavailableError : undefined;
+      // The client rejects with `{ error }` of superagent when no answer came: timed out (its
+      // `timeout`) fails the call only, refused or broken (a network code) is unavailable, any
+      // other one fails the call only.
+      if (!('error' in e)) {
+        return undefined;
+      }
+      const { error } = e;
+      if (typeof (error as { timeout?: unknown } | null)?.timeout === 'number') {
+        return SearchTimeoutError;
+      }
+      return networkErrors.isNetwork(error) ? SearchUnavailableError : undefined;
     }
     const body = (e as { body?: unknown }).body;
     const reason =

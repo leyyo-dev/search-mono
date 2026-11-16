@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { isDeepStrictEqual } from 'node:util';
 import {
   BaseError,
@@ -340,8 +341,11 @@ export interface SearchPage {
 export interface SearchOptions {
   /**
    * How long a call may take; it fails with `SearchTimeoutError` after that (opening the connection
-   * with `SearchUnavailableError`), while the engine may still finish it. 5 minutes by default
-   * (`dsr.10.3`); `0` turns the limit off.
+   * with `SearchUnavailableError`). The drivers abort the request at that moment and give the engine
+   * the time left where it has a server-side limit (MongoDB `maxTimeMS`, the Couchbase Search
+   * timeout), so the engine stops the work; an engine without either may still finish it. 5
+   * minutes by default (`dsr.10.3`); `0` turns the limit off; an integer from 0 to 2 147 483 647,
+   * else the connection does not open (`leyyo.search.invalid-timeout`).
    */
   readonly timeoutMs?: number | undefined;
 }
@@ -402,6 +406,19 @@ const plain = (value: unknown): unknown => {
 const DEFAULT_BATCH = 500;
 /** The limit of a call without `timeoutMs`: a ceiling that only stops a call that never ends. */
 const DEFAULT_TIMEOUT_MS = 300_000;
+/** The longest Node.js timer: a longer one fires at once. */
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
+/** The running call of a driver: its signal and its deadline. */
+interface CallScope {
+  /** Aborted when the call ran out of its time. */
+  readonly signal: AbortSignal;
+  /** When the call runs out of its time, epoch milliseconds; `undefined` without a limit. */
+  readonly deadline: number | undefined;
+}
+
+/** The call a driver method runs in, so it can pass its signal and its time left on. */
+const callScope = new AsyncLocalStorage<CallScope>();
 /** The largest write request. */
 const MAX_BATCH = 10_000;
 const NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
@@ -565,7 +582,9 @@ export abstract class SearchBase<
   protected resolved(): O {
     if (this._searchResolved === undefined) {
       const read = sourceSettings.read(this._searchSettings, { area: 'search', name: this.name });
-      this._searchResolved = 'options' in read ? read.options : this.toOptions(read.config);
+      const options = 'options' in read ? read.options : this.toOptions(read.config);
+      this._assertTimeout(options.timeoutMs);
+      this._searchResolved = options;
     }
     return this._searchResolved;
   }
@@ -1106,7 +1125,9 @@ export abstract class SearchBase<
   /**
    * The error class of an HTTP status of the engine, for the drivers that talk HTTP: 401 and 403
    * `SearchAuthenticationError`, 408 and 504 `SearchTimeoutError`, 429 `SearchQuotaError`, any other
-   * 4xx `SearchQueryError`, any other 5xx `SearchUnavailableError`; `undefined` below 400.
+   * 4xx `SearchQueryError`, 502 and 503 `SearchUnavailableError` (a gateway without an engine
+   * behind it, or an engine that is not serving), any other 5xx `SearchEngineError` (the engine
+   * answered: a failure of the call, which never marks the connection down); `undefined` below 400.
    */
   protected classOfStatus(status: number): SearchErrorClass | undefined {
     if (status === 401 || status === 403) {
@@ -1121,7 +1142,30 @@ export abstract class SearchBase<
     if (status >= 400 && status < 500) {
       return SearchQueryError;
     }
-    return status >= 500 ? SearchUnavailableError : undefined;
+    if (status === 502 || status === 503) {
+      return SearchUnavailableError;
+    }
+    return status >= 500 ? SearchEngineError : undefined;
+  }
+
+  /**
+   * The signal of the call a driver method runs in: aborted when the call ran out of its time
+   * (`timeoutMs`), so the driver passes it to its library and the request ends with the call;
+   * `undefined` outside a call or without a limit.
+   */
+  protected get callSignal(): AbortSignal | undefined {
+    const scope = callScope.getStore();
+    return scope?.deadline === undefined ? undefined : scope.signal;
+  }
+
+  /**
+   * The milliseconds left of the call a driver method runs in (at least 1), for the server-side
+   * limit of a statement (`maxTimeMS`, a query timeout), so the engine stops the work the caller
+   * gave up; `undefined` outside a call or without a limit.
+   */
+  protected get callTimeLeftMs(): number | undefined {
+    const deadline = callScope.getStore()?.deadline;
+    return deadline === undefined ? undefined : Math.max(1, deadline - Date.now());
   }
 
   /**
@@ -1167,8 +1211,13 @@ export abstract class SearchBase<
     late?: (value: T) => Promise<void>,
   ): Promise<T> {
     const timeoutMs = this.resolved().timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const controller = new AbortController();
+    // The call runs in its scope (its signal and deadline); a synchronous throw of the driver is a
+    // rejection of the call, never an exception that leaves the timer behind.
+    const run = (deadline: number | undefined): Promise<T> =>
+      callScope.run({ signal: controller.signal, deadline }, async () => call());
     if (!(timeoutMs > 0)) {
-      return call();
+      return run(undefined);
     }
     let timer: NodeJS.Timeout | undefined;
     const state = { isExpired: false };
@@ -1176,10 +1225,13 @@ export abstract class SearchBase<
       timer = setTimeout(() => {
         state.isExpired = true;
         const cls = op === 'connect' ? SearchUnavailableError : SearchTimeoutError;
-        reject(new cls({ engine: this.name, op, timeoutMs }));
+        const error = new cls({ engine: this.name, op, timeoutMs });
+        reject(error);
+        // The work the caller gave up ends too, where the library takes the signal.
+        controller.abort(error);
       }, timeoutMs);
     });
-    const pending = call();
+    const pending = run(Date.now() + timeoutMs);
     try {
       return await Promise.race([pending, expired]);
     } catch (e) {
@@ -1202,6 +1254,27 @@ export abstract class SearchBase<
     }
   }
 
+  /** @throws {DeveloperError} `leyyo.search.invalid-timeout`. */
+  private _assertTimeout(timeoutMs: number | undefined): void {
+    if (
+      timeoutMs === undefined ||
+      (Number.isInteger(timeoutMs) && timeoutMs >= 0 && timeoutMs <= MAX_TIMEOUT_MS)
+    ) {
+      return;
+    }
+    throw new DeveloperError(
+      'leyyo.search.invalid-timeout',
+      `timeoutMs is an integer from 0 to ${String(MAX_TIMEOUT_MS)}`,
+      {
+        engine: this.name,
+        timeoutMs,
+        max: MAX_TIMEOUT_MS,
+        hint: `timeoutMs is how long a call may take, in whole milliseconds, 0 for no limit; a Node.js timer longer than ${String(MAX_TIMEOUT_MS)} ms (about 24.8 days) fires at once, so every call would time out.`,
+        fix: `Give the "${this.name}" engine a timeoutMs from 0 to ${String(MAX_TIMEOUT_MS)} (SEARCH_<DRIVER>_TIMEOUT_MS or .configure({ timeoutMs })).`,
+      },
+    );
+  }
+
   /** @throws {DeveloperError} `leyyo.search.invalid-index`. */
   private _assertIndex(index: string): void {
     if (!INDEX.test(index)) {
@@ -1216,6 +1289,15 @@ export abstract class SearchBase<
         },
       );
     }
+  }
+
+  /**
+   * The shape of a declared index, for a driver that needs it outside `makeIndex`, `updateIndex`
+   * and a search (e.g. to write fields of its own next to a document).
+   * @throws {DeveloperError} `leyyo.search.invalid-index`, `leyyo.search.unknown-index`.
+   */
+  protected indexShape(index: string): SearchIndexShape {
+    return this._knownShape(index);
   }
 
   /**

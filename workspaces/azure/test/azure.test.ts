@@ -5,7 +5,9 @@ import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   SearchAuthenticationError,
   SearchQueryError,
+  SearchEngineError,
   SearchQuotaError,
+  SearchTimeoutError,
   SearchUnavailableError,
   searches,
 } from '@leyyo/search';
@@ -522,6 +524,51 @@ describe('[3.1] Azure AI Search', () => {
     engine.define('plain', { fields: { name: 'text' }, typos: false });
     await engine.search('plain', { query: 'quiet harb' });
     testMatch.like(received.at(-1)?.body, { search: '+quiet +harb*' });
+    await engine.close();
+  });
+
+  test('[3.1.13] a request without an answer is unavailable only when the network broke', () => {
+    const engine = attach('unanswered', fake(() => undefined).options);
+    const rest = (code: string): Error =>
+      Object.assign(new Error(code), { name: 'RestError', code });
+    assert.ok(engine.mapError(rest('REQUEST_SEND_ERROR')) instanceof SearchUnavailableError);
+    assert.ok(engine.mapError(rest('ECONNRESET')) instanceof SearchUnavailableError);
+    assert.ok(engine.mapError(rest('PARSE_ERROR')) instanceof SearchEngineError);
+    const timedOut = Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' });
+    assert.ok(engine.mapError(timedOut) instanceof SearchTimeoutError);
+    assert.ok(
+      engine.mapError(
+        Object.assign(new Error('x'), { name: 'RestError', statusCode: 500 }),
+      ) instanceof SearchEngineError,
+    );
+  });
+
+  test('[3.1.14] a search that runs out of its time aborts its request', async () => {
+    const signals: { readonly aborted: boolean }[] = [];
+    const { options } = fake(() => undefined);
+    const hung: Pick<SearchAzureNative, 'httpClient'> = {
+      httpClient: {
+        sendRequest: (request: HttpRequest) => {
+          if (!request.url.includes('/docs/search.post.search')) {
+            return options.httpClient?.sendRequest(request) ?? Promise.reject(new Error('none'));
+          }
+          const signal = request.abortSignal;
+          if (signal !== undefined) {
+            signals.push(signal);
+          }
+          return new Promise(() => undefined);
+        },
+      },
+    };
+    const engine = SearchAzure.create('hung')
+      .configure({ endpoint: 'https://test.search.windows.net', apiKey: 'key', timeoutMs: 50 })
+      .native({ retryOptions: { maxRetries: 0 }, ...hung })
+      .attach();
+    await engine.connect();
+    engine.define('docs', SPEC);
+    await assert.rejects(engine.search('docs', { query: 'x' }), SearchTimeoutError);
+    assert.equal(signals.length, 1);
+    assert.equal(signals[0]?.aborted, true);
     await engine.close();
   });
 });

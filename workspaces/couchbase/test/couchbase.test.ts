@@ -4,11 +4,19 @@ import { testMatch } from '@leyyo/core/testing';
 import { config, envSource } from '@leyyo/core';
 import { documents } from '@leyyo/document';
 import {
+  couchbase,
   DocumentCouchbase,
   type DocumentCouchbaseNative,
   type DocumentCouchbaseOptions,
 } from '@leyyo/document-couchbase';
-import { SearchQueryError, SearchUnavailableError, searches } from '@leyyo/search';
+import {
+  SearchEngineError,
+  SearchQueryError,
+  SearchQuotaError,
+  SearchTimeoutError,
+  SearchUnavailableError,
+  searches,
+} from '@leyyo/search';
 import { searchKeys, searchSuite } from '@leyyo/search/testing';
 import { SEARCH_COUCHBASE_CONFIG, SearchCouchbase } from '@leyyo/search-couchbase';
 import { server } from './server.ts';
@@ -244,6 +252,58 @@ describe('[3.1] Couchbase', { timeout: 120_000 }, () => {
           fields: { ...Object.fromEntries(languages.map((l) => [`body_${l}`, 'text'])) },
         });
         testMatch.like(await analyzers(), { body_en: 'leyyo_words', body_tr: 'leyyo_words' });
+      } finally {
+        if (engine.isConnected) {
+          await engine.dropIndex(index);
+        }
+        await engine.close();
+        await store.close();
+      }
+    },
+  );
+
+  test('[3.1.8] a busy or failing server fails the call only; an unreachable one is unavailable', () => {
+    const engine = SearchCouchbase.create('errors').configure(NOWHERE).attach();
+    assert.ok(engine.mapError(new couchbase.TemporaryFailureError()) instanceof SearchQuotaError);
+    assert.ok(engine.mapError(new couchbase.RateLimitedError()) instanceof SearchQuotaError);
+    assert.ok(
+      engine.mapError(new couchbase.InternalServerFailureError()) instanceof SearchEngineError,
+    );
+    assert.ok(
+      engine.mapError(new couchbase.UnambiguousTimeoutError()) instanceof SearchTimeoutError,
+    );
+    assert.ok(
+      engine.mapError(new couchbase.ServiceNotAvailableError()) instanceof SearchUnavailableError,
+    );
+    assert.ok(
+      engine.mapError(new couchbase.ClusterClosedError()) instanceof SearchUnavailableError,
+    );
+  });
+
+  test.skipIf(server === undefined)(
+    '[3.1.9] a search gives the Search service the time left of the call',
+    async () => {
+      const store = storeOf('limit');
+      const engine = SearchCouchbase.create('limit-search')
+        .configure({ ...(server ?? NOWHERE), timeoutMs: 30_000 })
+        .native(TIMEOUTS)
+        .attach();
+      const index = `leyyo_limit_${String(process.pid)}`;
+      try {
+        await engine.connect();
+        await engine.ensureIndex(index, { fields: { title: 'text' } });
+        const search = vi.spyOn(
+          Object.getPrototypeOf(engine.native) as object as {
+            search: () => unknown;
+          },
+          'search',
+        );
+        await engine.search(index, { query: 'x' });
+        const options = (search.mock.calls[0] as unknown[] | undefined)?.[2] as
+          { timeout?: number } | undefined;
+        assert.ok(
+          options?.timeout !== undefined && options.timeout > 0 && options.timeout <= 30_000,
+        );
       } finally {
         if (engine.isConnected) {
           await engine.dropIndex(index);

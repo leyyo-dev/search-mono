@@ -141,6 +141,8 @@ describe('[3.1] MongoDB Atlas Search', { timeout: 60_000 }, () => {
         const found = await engine.search(index, { query: 'alpha delt' });
         testMatch.same(found, {
           items: [{ id: 'a', title: 'alpha', notes: ['beta gamma', 'delta'], rank: 1 }],
+          limit: 20,
+          offset: 0,
           total: 1,
         });
         // Documents without the field come last in both directions.
@@ -161,6 +163,8 @@ describe('[3.1] MongoDB Atlas Search', { timeout: 60_000 }, () => {
         );
         testMatch.same(await engine.search(index, { query: 'alph', offset: 5, limit: 5 }), {
           items: [],
+          limit: 5,
+          offset: 5,
           total: 2,
         });
         await engine.delete(index, ['a']);
@@ -240,6 +244,43 @@ describe('[3.1] MongoDB Atlas Search', { timeout: 60_000 }, () => {
         await engine.upsert(index, [{ id: 'a', title: 'Harbors closed' }]);
         // Without a stem, the whole word is needed again.
         assert.equal((await engine.search(index, { query: 'harbor closed' })).total, 0);
+      } finally {
+        await engine.dropIndex(index);
+      }
+    },
+  );
+
+  test.skipIf(url === undefined)(
+    '[3.1.9] reads carry the time left of the call as maxTimeMS, so the server stops them',
+    async () => {
+      DocumentMongodb.create('mongo').configure(server).attach();
+      const engine = SearchMongo.create('mongo-limit')
+        .configure({ ...server, timeoutMs: 30_000 })
+        .attach();
+      await engine.connect();
+      const index = `leyyo_limit_${String(process.pid)}`;
+      await engine.ensureIndex(index, { fields: { title: 'text' } });
+      try {
+        const collection = Object.getPrototypeOf(engine.native.collection(index)) as object;
+        const aggregate = vi.spyOn(collection as { aggregate: () => unknown }, 'aggregate');
+        const count = vi.spyOn(collection as { countDocuments: () => unknown }, 'countDocuments');
+        await engine.search(index, {});
+        await engine.search(index, { query: 'x' });
+        await engine.count(index);
+        // The two searches are the pipelines with a `$facet`; the driver runs countDocuments
+        // through aggregate as well, so that inner call is left out of the search calls.
+        const searches = aggregate.mock.calls.filter((c) =>
+          ((c as unknown[])[0] as readonly object[]).some((stage) => '$facet' in stage),
+        );
+        assert.equal(searches.length, 2);
+        assert.equal(count.mock.calls.length, 1);
+        const limits = [...searches, ...count.mock.calls]
+          .map((c) => (c as unknown[])[1])
+          .map((o) => (o as { maxTimeMS?: number } | undefined)?.maxTimeMS);
+        assert.ok(
+          limits.every((ms) => ms !== undefined && ms > 0 && ms <= 30_000),
+          String(limits),
+        );
       } finally {
         await engine.dropIndex(index);
       }

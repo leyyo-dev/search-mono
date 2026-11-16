@@ -180,7 +180,7 @@ export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
   }
 
   protected async check(native: HttpClient): Promise<void> {
-    await native.get('admin/info/health', { headers: JSON_HEADERS });
+    await native.get('admin/info/health', { ...this._signal(), headers: JSON_HEADERS });
   }
 
   protected async existsIndex(native: HttpClient, index: string): Promise<boolean> {
@@ -215,6 +215,7 @@ export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
     shape: SearchIndexShape,
   ): Promise<void> {
     const response = await native.get<{ fields?: readonly SolrField[] }>(`${index}/schema/fields`, {
+      ...this._signal(),
       headers: JSON_HEADERS,
     });
     const known = new Set((response.body.fields ?? []).map((f) => f.name));
@@ -247,6 +248,7 @@ export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
       return doc;
     });
     await native.post(`${index}/update`, docs, {
+      ...this._signal(),
       headers: JSON_HEADERS,
       query: this._commitOf(write),
     });
@@ -262,6 +264,7 @@ export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
       // Ids are letters, digits, - and _: never the `,` that separates them.
       const part = ids.slice(start, start + GET_BATCH);
       const response = await native.get<SolrDocuments>(`${index}/get`, {
+        ...this._signal(),
         headers: JSON_HEADERS,
         query: { ids: part.join(','), fl: SOURCE },
       });
@@ -279,7 +282,7 @@ export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
     await native.post(
       `${index}/update`,
       { delete: ids },
-      { headers: JSON_HEADERS, query: this._commitOf(write) },
+      { ...this._signal(), headers: JSON_HEADERS, query: this._commitOf(write) },
     );
   }
 
@@ -293,6 +296,7 @@ export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
 
   protected async countDocuments(native: HttpClient, index: string): Promise<number> {
     const response = await native.get<SolrDocuments>(`${index}/select`, {
+      ...this._signal(),
       headers: JSON_HEADERS,
       query: { q: '*:*', rows: 0 },
     });
@@ -333,7 +337,7 @@ export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
               ),
             }),
       },
-      { headers: JSON_HEADERS },
+      { ...this._signal(), headers: JSON_HEADERS },
     );
     const facets = response.body.facets;
     return {
@@ -372,6 +376,15 @@ export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
   }
 
   /**
+   * The signal of the call a request belongs to, so a call that ran out of its time closes its
+   * request; none outside a call or without a limit.
+   */
+  private _signal(): { signal?: AbortSignal } {
+    const signal = this.callSignal;
+    return signal === undefined ? {} : { signal };
+  }
+
+  /**
    * A call of the Collections API.
    * @throws {SearchEngineError} when Solr answers it with a failure.
    */
@@ -380,7 +393,11 @@ export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
     op: string,
     query: Readonly<Record<string, string | number | boolean>>,
   ): Promise<HttpResponse> {
-    const response = await native.get('admin/collections', { headers: JSON_HEADERS, query });
+    const response = await native.get('admin/collections', {
+      ...this._signal(),
+      headers: JSON_HEADERS,
+      query,
+    });
     const body = response.body as { failure?: unknown; exception?: unknown } | undefined;
     if (body?.failure !== undefined || body?.exception !== undefined) {
       throw new SearchEngineError({ engine: this.name, op, action: query['action'] });
@@ -398,7 +415,7 @@ export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
       await native.post(
         `${index}/schema`,
         { 'add-field': fields },
-        { headers: JSON_HEADERS, query: { updateTimeoutSecs: 60 } },
+        { ...this._signal(), headers: JSON_HEADERS, query: { updateTimeoutSecs: 60 } },
       );
     }
   }

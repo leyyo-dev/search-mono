@@ -1,4 +1,4 @@
-import { DeveloperError, type HookSet } from '@leyyo/core';
+import { DeveloperError, networkErrors, type HookSet } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
 import {
   CacheRedis,
@@ -56,27 +56,16 @@ const REPLY_ERRORS: ReadonlySet<string> = new Set([
   'MultiErrorReply',
 ]);
 
-/**
- * Error codes of Node.js sockets and name lookups for a connection that broke or could not be
- * made. Any other code (`ERR_INVALID_ARG_TYPE`, ...) is a mistake, never a broken connection.
- */
-const NETWORK_CODES: ReadonlySet<string> = new Set([
-  'ECONNREFUSED',
-  'ECONNRESET',
-  'ECONNABORTED',
-  'ENOTFOUND',
-  'EAI_AGAIN',
-  'EHOSTUNREACH',
-  'ENETUNREACH',
-  'ETIMEDOUT',
-  'EPIPE',
-]);
-
 /** A reply of FT.SEARCH and FT.AGGREGATE (RESP3). */
 interface SearchReply {
   readonly total_results: number;
   readonly results: { readonly extra_attributes?: Record<string, string | undefined> }[];
+  /** What the query engine warns of: `Timeout limit was reached` for a cut result. */
+  readonly warning?: readonly unknown[];
 }
+
+/** How many tag values of an array facet are counted at once. */
+const FACET_CONCURRENCY = 16;
 
 /** A reply of FT.INFO (RESP3), as far as the driver reads it. */
 interface InfoReply {
@@ -416,7 +405,7 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
       query.facets.length === 0 ? {} : { facets: await this._facetsOf(native, name, where, query) };
     if (query.orderBy.length === 0) {
       // Relevance: FT.SEARCH orders by score and gives the documents.
-      const reply = await native.sendCommand<SearchReply>([
+      const reply = await this._query(native, [
         'FT.SEARCH',
         name,
         where,
@@ -440,7 +429,7 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
     }
     // FT.SEARCH sorts by one key; FT.AGGREGATE by all of them, giving the ids (the last key).
     const [reply, total] = await Promise.all([
-      native.sendCommand<SearchReply>([
+      this._query(native, [
         'FT.AGGREGATE',
         name,
         where,
@@ -481,7 +470,7 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
         if (query.shape.fields[f]?.isArray === true) {
           return [f, await this._arrayFacetOf(native, name, where, f)] as const;
         }
-        const reply = await native.sendCommand<SearchReply>([
+        const reply = await this._query(native, [
           'FT.AGGREGATE',
           name,
           where,
@@ -534,10 +523,31 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
     field: string,
   ): Promise<Record<string, number>> {
     const tags = await native.sendCommand<string[]>(['FT.TAGVALS', name, field]);
-    const counts = await Promise.all(
+    // A field may have many values: they are counted a few at a time, never all at once, and a
+    // call that ran out of its time sends no more.
+    const counts: (readonly [string, number])[] = [];
+    for (let start = 0; start < tags.length; start += FACET_CONCURRENCY) {
+      if (this.callSignal?.aborted === true) {
+        throw new SearchTimeoutError({ engine: this.name, op: 'search', reason: 'facets' });
+      }
+      const part = tags.slice(start, start + FACET_CONCURRENCY);
+      counts.push(...(await this._countTags(native, name, where, field, part)));
+    }
+    return Object.fromEntries(counts.filter(([, n]) => n > 0));
+  }
+
+  /** The number of matches of each tag value of an array field. */
+  private _countTags(
+    native: RedisSearchClient,
+    name: string,
+    where: string,
+    field: string,
+    tags: readonly string[],
+  ): Promise<(readonly [string, number])[]> {
+    return Promise.all(
       tags.map(async (tag) => {
         const scoped = `${where === '*' ? '' : `${where} `}@${field}:{${this._tagOf(tag)}}`;
-        const reply = await native.sendCommand<SearchReply>([
+        const reply = await this._query(native, [
           'FT.SEARCH',
           name,
           scoped,
@@ -550,7 +560,26 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
         return [tag, reply.total_results] as const;
       }),
     );
-    return Object.fromEntries(counts.filter(([, n]) => n > 0));
+  }
+
+  /**
+   * Runs FT.SEARCH or FT.AGGREGATE. The query engine cuts a query that runs past its
+   * `search-timeout` and, by its default `search-on-timeout return`, answers the part it found with
+   * a warning; that is a short result presented as complete, so it fails instead.
+   * @throws {SearchTimeoutError} when the engine cut the result.
+   */
+  private async _query(native: RedisSearchClient, args: readonly string[]): Promise<SearchReply> {
+    const reply = await native.sendCommand<SearchReply>([...args]);
+    const warning = (reply.warning ?? []).map(String).find((w) => /timeout/i.test(w));
+    if (warning !== undefined) {
+      throw new SearchTimeoutError({
+        engine: this.name,
+        op: args[0] ?? 'search',
+        reason: 'partial-result',
+        warning,
+      });
+    }
+    return reply;
   }
 
   protected errorClassOf(e: unknown): SearchErrorClass | undefined {
@@ -586,7 +615,7 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
         n === 'ClientClosedError' ||
         n === 'ClientOfflineError',
     ) ||
-      (typeof code === 'string' && NETWORK_CODES.has(code))
+      (typeof code === 'string' && networkErrors.codes.has(code))
       ? SearchUnavailableError
       : undefined;
   }
@@ -635,7 +664,7 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
 
   /** The number of documents a query matches. */
   private async _totalOf(native: RedisSearchClient, index: string, where: string): Promise<number> {
-    const reply = await native.sendCommand<SearchReply>([
+    const reply = await this._query(native, [
       'FT.SEARCH',
       this._indexOf(index),
       where,

@@ -7,11 +7,12 @@ import {
   type SimpleField,
   type SearchOptions as AzureSearchOptions,
 } from '@azure/search-documents';
-import { DeveloperError, type HookSet } from '@leyyo/core';
+import { DeveloperError, networkErrors, type HookSet } from '@leyyo/core';
 import {
   SearchBase,
   SearchQueryError,
   SearchSetup,
+  SearchTimeoutError,
   SearchUnavailableError,
   searchMatcher,
   type SearchClause,
@@ -300,7 +301,9 @@ export class SearchAzure extends SearchBase<
     const found: SearchDocument[] = [];
     for (let start = 0; start < ids.length; start += GET_CHUNK) {
       const chunk = ids.slice(start, start + GET_CHUNK);
+      const abortSignal = this.callSignal;
       const result = await client.search('*', {
+        ...(abortSignal === undefined ? {} : { abortSignal }),
         filter: this._inOf('id', chunk),
         top: chunk.length,
       });
@@ -322,7 +325,10 @@ export class SearchAzure extends SearchBase<
   }
 
   protected async countDocuments(native: SearchIndexClient, index: string): Promise<number> {
-    return this._clientOf(native, index).getDocumentsCount();
+    const abortSignal = this.callSignal;
+    return this._clientOf(native, index).getDocumentsCount(
+      abortSignal === undefined ? {} : { abortSignal },
+    );
   }
 
   protected async searchDocuments(
@@ -354,8 +360,17 @@ export class SearchAzure extends SearchBase<
     }
     const status = this._statusOf(e);
     if (status === undefined) {
-      // A RestError without a status: the request never got an answer.
-      return e.name === 'RestError' || e.name === 'AbortError' ? SearchUnavailableError : undefined;
+      // A request without an answer: a try that ran out of its time (`AbortError` of the
+      // pipeline's timeout) fails the call only; the server unreachable or the connection broken
+      // (`REQUEST_SEND_ERROR` or a network code) is unavailable; any other one (a body that cannot
+      // be parsed, a bad option) fails the call only.
+      if (e.name === 'AbortError') {
+        return SearchTimeoutError;
+      }
+      const code = (e as { code?: unknown }).code;
+      return e.name === 'RestError' && (code === 'REQUEST_SEND_ERROR' || networkErrors.isNetwork(e))
+        ? SearchUnavailableError
+        : undefined;
     }
     return status === 207 ? SearchQueryError : this.classOfStatus(status);
   }
@@ -571,7 +586,10 @@ export class SearchAzure extends SearchBase<
     query: SearchQuery,
     searchFields: readonly string[] | undefined,
   ): AzureSearchOptions<AzureRecord> {
+    const abortSignal = this.callSignal;
     return {
+      // A search that ran out of its time closes its request.
+      ...(abortSignal === undefined ? {} : { abortSignal }),
       queryType: 'full',
       searchMode: 'all',
       includeTotalCount: true,

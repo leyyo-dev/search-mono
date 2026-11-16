@@ -108,13 +108,23 @@ const TIMEOUT = [
   couchbase.UnambiguousTimeoutError,
 ];
 
+/** The errors of a cluster that cannot be reached; the only ones that mark the connection down. */
 const UNAVAILABLE = [
   couchbase.ServiceNotAvailableError,
   couchbase.RequestCanceledError,
-  couchbase.TemporaryFailureError,
   couchbase.ConnectionClosedError,
   couchbase.ClusterClosedError,
-  couchbase.InternalServerFailureError,
+];
+
+/**
+ * A busy cluster: a rate limit, a quota, or a server that cannot take the request now (429); the
+ * connection stays up. A failure the server reports (`InternalServerFailureError`) is
+ * `SearchEngineError`, which leaves it up too.
+ */
+const QUOTA = [
+  couchbase.RateLimitedError,
+  couchbase.QuotaLimitedError,
+  couchbase.TemporaryFailureError,
 ];
 
 const QUERY = [
@@ -490,7 +500,7 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
     if (e instanceof couchbase.AuthenticationFailureError) {
       return SearchAuthenticationError;
     }
-    if (e instanceof couchbase.RateLimitedError || e instanceof couchbase.QuotaLimitedError) {
+    if (QUOTA.some((c) => e instanceof c)) {
       return SearchQuotaError;
     }
     if (QUERY.some((c) => e instanceof c)) {
@@ -600,7 +610,15 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
     query: couchbase.SearchQuery,
     options: couchbase.SearchQueryOptions,
   ): Promise<SearchReply> {
-    const result = await native.search(index, couchbase.SearchRequest.create(query), options);
+    // The Search service gets the time left of the call, so it stops a search the caller gave up.
+    const timeLeftMs = this.callTimeLeftMs;
+    const result = await native.search(
+      index,
+      couchbase.SearchRequest.create(query),
+      options.timeout !== undefined || timeLeftMs === undefined
+        ? options
+        : { ...options, timeout: timeLeftMs },
+    );
     // The SDK types the meta data as an empty class; it carries the service's metrics.
     return result as unknown as SearchReply;
   }
@@ -682,7 +700,8 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
         if (!isRetried(e)) {
           throw e;
         }
-        if (Date.now() >= until) {
+        // A call that ran out of its time stops trying; its caller has its error already.
+        if (Date.now() >= until || this.callSignal?.aborted === true) {
           throw SearchTimeoutError.from(e, {
             engine: this.name,
             op,

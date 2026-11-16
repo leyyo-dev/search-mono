@@ -1,5 +1,7 @@
 import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import {
   config,
   ConfigLoadError,
@@ -12,11 +14,14 @@ import {
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   SearchAuthenticationError,
+  SearchEngineError,
   SearchQueryError,
+  SearchTimeoutError,
   SearchUnavailableError,
   searches,
 } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
+import { MeilisearchRequestError } from 'meilisearch';
 import { SEARCH_MEILI_CONFIG, SearchMeili, SearchMeiliConfig } from '@leyyo/search-meili';
 
 // Runs against a server when SEARCH_MEILI_URL is set (with SEARCH_MEILI_API_KEY for a server with
@@ -40,8 +45,10 @@ describe('[3.1] Meilisearch', { timeout: 60_000 }, () => {
   });
 
   test('[3.1.1] a server that cannot be reached stops connect', async () => {
+    // Port 2, not 1: fetch refuses port 1 itself ("bad port"), a mistake of the address that fails
+    // the call only; nobody listening on a port is the refused connection of an unreachable server.
     const engine = SearchMeili.create('missing')
-      .configure({ url: 'http://127.0.0.1:1' })
+      .configure({ url: 'http://127.0.0.1:2' })
       .native({ timeout: 1000 })
       .attach();
     await assert.rejects(engine.connect(), SearchUnavailableError);
@@ -176,5 +183,55 @@ describe('[3.3] hooks', () => {
     });
     testMatch.same(opened[0]?.fields['apiKey'], sourceHookTool.digest('Fener77!!', key));
     assert.ok(!JSON.stringify(opened).includes('Fener77'));
+  });
+});
+
+describe('[3.4] calls without a server', () => {
+  afterEach(() => {
+    searches.$testReset();
+  });
+
+  test('[3.4.1] a request without an answer is unavailable only when the network broke', () => {
+    const engine = SearchMeili.create().configure({ url: 'http://meili:7700' }).attach();
+    const refused = Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
+    const broken = new MeilisearchRequestError(
+      'http://meili:7700',
+      new TypeError('fetch failed', { cause: refused }),
+    );
+    assert.ok(engine.mapError(broken) instanceof SearchUnavailableError);
+    const aborted = new MeilisearchRequestError(
+      'http://meili:7700',
+      new DOMException('This operation was aborted', 'AbortError'),
+    );
+    assert.ok(engine.mapError(aborted) instanceof SearchEngineError);
+  });
+
+  test('[3.4.2] a search that runs out of its time closes its request', async () => {
+    const closed: string[] = [];
+    const server = createServer((request: IncomingMessage, response: ServerResponse) => {
+      if (request.url?.endsWith('/search') === true) {
+        // Never answers; the request ends when the client gives it up.
+        request.on('close', () => closed.push(request.url ?? ''));
+        return;
+      }
+      response.setHeader('content-type', 'application/json');
+      response.end(JSON.stringify({ pkgVersion: '1.0.0' }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const { port } = server.address() as AddressInfo;
+      const engine = SearchMeili.create('hung')
+        .configure({ url: `http://127.0.0.1:${String(port)}`, timeoutMs: 100 })
+        .attach();
+      await engine.connect();
+      engine.define('items', { fields: { title: 'text' } });
+      await assert.rejects(engine.search('items', { query: 'x' }), SearchTimeoutError);
+      await testTool.settle(100);
+      testMatch.same(closed, ['/indexes/items/search']);
+      await engine.close();
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 });

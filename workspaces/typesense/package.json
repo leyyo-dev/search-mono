@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/search-typesense",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "The Typesense driver of the Leyyo search base, on typesense",
   "keywords": [
     "leyyo",
@@ -55,11 +55,11 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.0",
+    "@leyyo/core": "^2.0.3",
     "@leyyo/search": "^2.0.0"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.0",
+    "@leyyo/core": "^2.0.3",
     "@leyyo/search": "*"
   },
   "dependencies": {

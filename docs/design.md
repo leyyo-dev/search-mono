@@ -112,7 +112,14 @@ const { items, total } = await catalog.search('products', {
 - **Writes** wait until the engine shows them to searches (Meilisearch and Algolia tasks,
   Elasticsearch's refresh), so a read after a write sees it.
 - **Timeout.** `timeoutMs` limits every call (`SearchTimeoutError`, the connection stays up) and
-  the open (`SearchUnavailableError`); 5 minutes by default (`dsr.10.3`), `0` for none. The Redis
+  the open (`SearchUnavailableError`); 5 minutes by default (`dsr.10.3`), `0` for none, an
+  integer up to 2^31-1 (else `leyyo.search.invalid-timeout`). A call that runs out of its time
+  aborts the work it started: the driver gets `callSignal` (Elasticsearch, OpenSearch, Solr,
+  Meilisearch, Typesense and Azure close the request; Elasticsearch and OpenSearch cancel the
+  search task of a closed connection) and `callTimeLeftMs` (MongoDB `maxTimeMS`, the Couchbase
+  Search timeout), and the waits for an index (MongoDB, Couchbase) stop. A result an engine cut
+  (failed or timed-out shards of Elasticsearch and OpenSearch, a Redis query past its
+  `search-timeout`) fails instead of coming back short. The Redis
   driver reads the current node-redis client of its `CacheRedis` on every call (`clientOf`), since
   `@leyyo/cache-redis` replaces the client of a connection whose command ran out of time.
 
@@ -120,11 +127,12 @@ const { items, total } = await catalog.search('products', {
 
 | Class                       | Base                      | When                                                        |
 | --------------------------- | ------------------------- | ----------------------------------------------------------- |
-| `SearchUnavailableError`    | `ServiceUnavailableError` | not reachable, connection lost, timeout, not open, 5xx      |
-| `SearchAuthenticationError` | `ServiceUnavailableError` | credentials refused (401, 403)                              |
+| `SearchUnavailableError`    | `ServiceUnavailableError` | not reachable, connection lost, not open, 502, 503          |
+| `SearchAuthenticationError` | `BaseError`               | credentials refused (401, 403)                              |
 | `SearchQuotaError`          | `TooManyRequestsError`    | a rate limit or quota (429)                                 |
 | `SearchQueryError`          | `BaseError`               | an index the engine does not have, a field it cannot change |
-| `SearchEngineError`         | `BaseError`               | anything else                                               |
+| `SearchTimeoutError`        | `GatewayTimeoutError`     | a call past `timeoutMs` or the engine's limit (408, 504)    |
+| `SearchEngineError`         | `BaseError`               | anything else, other 5xx answers of the engine              |
 
 Mistakes of the code (a wrong name, a document or a condition that does not fit the index, an
 index not declared, a page outside the window) are `DeveloperError`s with keys `leyyo.search.*`,

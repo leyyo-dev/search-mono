@@ -2,7 +2,13 @@ import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { config, ConfigLoadError, envSource, registry, Sealed } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { SearchQueryError, SearchUnavailableError, searches } from '@leyyo/search';
+import {
+  SearchEngineError,
+  SearchQueryError,
+  SearchTimeoutError,
+  SearchUnavailableError,
+  searches,
+} from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
 import {
   SEARCH_MANTICORE_CONFIG,
@@ -226,5 +232,26 @@ describe('[3.2] config', () => {
       fields.filter((f) => registry.has(SearchManticoreConfig, sealed, f)),
       ['url', 'username', 'password', 'token'],
     );
+  });
+});
+
+describe('[3.3] errors without a server', () => {
+  afterEach(() => {
+    searches.$testReset();
+  });
+
+  test('[3.3.1] a request without an answer: a timeout fails the call, a broken network is unavailable', () => {
+    const engine = SearchManticore.create().configure({ url: 'http://manticore:9308' }).attach();
+    const failed = (error: object): object => ({ error });
+    const timedOut = Object.assign(new Error('Timeout of 60000ms exceeded'), {
+      code: 'ECONNABORTED',
+      timeout: 60_000,
+    });
+    assert.ok(engine.mapError(failed(timedOut)) instanceof SearchTimeoutError);
+    const refused = Object.assign(new Error('refused'), { code: 'ECONNREFUSED' });
+    assert.ok(engine.mapError(failed(refused)) instanceof SearchUnavailableError);
+    assert.ok(engine.mapError(failed(new Error('bad'))) instanceof SearchEngineError);
+    assert.ok(engine.mapError({ status: 502, error: refused }) instanceof SearchUnavailableError);
+    assert.ok(engine.mapError({ status: 500, error: new Error('x') }) instanceof SearchEngineError);
   });
 });

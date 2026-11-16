@@ -566,6 +566,9 @@ export class SearchPostgres extends SearchBase<PgPool, SearchPostgresOptions> {
   /** Runs statements in one transaction on a client of the pool. */
   private async _transaction(native: PgPool, statements: readonly string[]): Promise<void> {
     const client = await native.connect();
+    // A client whose rollback failed is in an unknown state (a transaction still open, a broken
+    // connection): it is destroyed, never given out again. The error of the statement stays.
+    let broken: Error | undefined;
     try {
       await client.query('BEGIN');
       for (const statement of statements) {
@@ -573,10 +576,13 @@ export class SearchPostgres extends SearchBase<PgPool, SearchPostgresOptions> {
       }
       await client.query('COMMIT');
     } catch (e) {
-      await client.query('ROLLBACK').catch(() => undefined);
+      await client.query('ROLLBACK').catch((f: unknown) => {
+        broken =
+          f instanceof Error ? f : new SearchEngineError({ engine: this.name, op: 'rollback' });
+      });
       throw e;
     } finally {
-      client.release();
+      client.release(broken);
     }
   }
 

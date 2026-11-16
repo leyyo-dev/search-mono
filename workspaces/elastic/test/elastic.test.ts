@@ -2,8 +2,15 @@ import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { config, ConfigLoadError, envSource, registry, Sealed } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { SearchQueryError, SearchUnavailableError, searches } from '@leyyo/search';
+import {
+  SearchEngineError,
+  SearchQueryError,
+  SearchTimeoutError,
+  SearchUnavailableError,
+  searches,
+} from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
+import { Transport } from '@elastic/elasticsearch';
 import { SEARCH_ELASTIC_CONFIG, SearchElastic, SearchElasticConfig } from '@leyyo/search-elastic';
 
 // Runs against a server when SEARCH_ELASTIC_NODES is set (`;` between the nodes, with
@@ -194,5 +201,77 @@ describe('[3.2] config', () => {
       fields.filter((f) => registry.has(SearchElasticConfig, sealed, f)),
       ['nodes', 'apiKey', 'username', 'password'],
     );
+  });
+});
+
+describe('[3.3] calls without a server', () => {
+  afterEach(() => {
+    searches.$testReset();
+    vi.restoreAllMocks();
+  });
+
+  /** The answer of the transport for a body, as the client reads it. */
+  const wrap = (body: unknown): unknown => body;
+
+  /**
+   * An open engine whose transport answers every request with `answer` of its path, without a
+   * server; the options of each request are kept.
+   */
+  async function faked(
+    answer: (path: string, options: { signal?: AbortSignal }) => Promise<unknown>,
+    timeoutMs?: number,
+  ): Promise<SearchElastic> {
+    vi.spyOn(Transport.prototype, 'request').mockImplementation(
+      (params: { path: string }, options?: { signal?: AbortSignal }) => {
+        const pending = answer(params.path, options ?? {}).then(wrap);
+        return Object.assign(pending, { abort: () => undefined });
+      },
+    );
+    const engine = SearchElastic.create('faked')
+      .configure({
+        nodes: ['http://127.0.0.1:1'],
+        ...(timeoutMs === undefined ? {} : { timeoutMs }),
+      })
+      .attach();
+    await engine.connect();
+    engine.define('items', { fields: { title: 'text' } });
+    return engine;
+  }
+
+  test('[3.3.1] a search whose answer misses failed shards fails instead of giving a short page', async () => {
+    const hits = {
+      total: { value: 1, relation: 'eq' },
+      hits: [{ _id: 'a', _source: { id: 'a' } }],
+    };
+    const shards = (failed: number): object => ({
+      total: 2,
+      successful: 2 - failed,
+      skipped: 0,
+      failed,
+    });
+    let answer: object = { timed_out: false, _shards: shards(1), hits };
+    const engine = await faked((path) =>
+      Promise.resolve(path.endsWith('/_search') ? answer : { version: { number: '9.0.0' } }),
+    );
+    const error = await testTool.rejectionOf(engine.search('items', { query: 'x' }));
+    assert.ok(error instanceof SearchEngineError);
+    testMatch.like(error.params, { reason: 'shards-failed', failed: 1 });
+    answer = { timed_out: true, _shards: shards(0), hits };
+    await assert.rejects(engine.search('items', { query: 'x' }), SearchTimeoutError);
+    answer = { timed_out: false, _shards: shards(0), hits };
+    testMatch.same((await engine.search('items', { query: 'x' })).items, [{ id: 'a' }]);
+  });
+
+  test('[3.3.2] a search that runs out of its time aborts its request', async () => {
+    let signal: AbortSignal | undefined;
+    const engine = await faked((path, options) => {
+      if (!path.endsWith('/_search')) {
+        return Promise.resolve({ version: { number: '9.0.0' } });
+      }
+      signal = options.signal;
+      return new Promise(() => undefined);
+    }, 50);
+    await assert.rejects(engine.search('items', { query: 'x' }), SearchTimeoutError);
+    assert.equal(signal?.aborted, true);
   });
 });
