@@ -56,8 +56,11 @@ standard TC39 decorators, `@leyyo/core` imported first.
 - Elasticsearch and OpenSearch share their query DSL: `searchQueryDsl` of the base turns a search
   into the query, the sort and the facet aggregations, and an index shape into the mapping, as
   plain JSON; each driver only casts it to its client's types and makes the calls.
-- When the application has imported `@leyyo/app-infra`, `SearchHost` registers a non-critical
-  health check per engine (`search-<name>`, running `ping()`); the package never loads it itself.
+- `SearchHost` registers a non-critical health check per engine (`search-<name>`, running
+  `ping()`) with `healthChecks` of `@leyyo/core`, and `searchMetrics` creates its metrics through
+  `metricFactory` at their first use; `@leyyo/app-infra` plugs into both when the application
+  imports it. The package never depends on it or loads it. Tests read them from
+  `testTool.infra()` of `@leyyo/core/testing` (`infra: true` in the contract suite).
 - The base sends the hooks of `searches.hook(...)` (`docs/hooks.md` of leyyo/common-mono):
   `connect()` calls `sourceHookTool.opened` after a successful open and `close()` calls
   `sourceHookTool.closed`, with the settings and the `.native(...)` the base keeps; drivers, the

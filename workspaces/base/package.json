@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/search",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "description": "The search base of the Leyyo platform for Node.js: named engines, indexes, documents, full-text search with filters, sorts and pages, one set of errors, a memory engine and the shared driver tests",
   "keywords": [
     "leyyo",
@@ -60,19 +60,14 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.0",
-    "vitest": "^5.0.0",
-    "@leyyo/app-infra": "^2.0.0"
+    "@leyyo/core": "^2.0.4",
+    "vitest": "^5.0.0"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.0",
-    "@leyyo/app-infra": "^2.0.0"
+    "@leyyo/core": "^2.0.4"
   },
   "peerDependenciesMeta": {
     "vitest": {
-      "optional": true
-    },
-    "@leyyo/app-infra": {
       "optional": true
     }
   }

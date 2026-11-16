@@ -47,11 +47,6 @@ export interface SearchPool {
 
 /** The pool with the methods the package uses itself; not exported from the package. */
 export class SearchPoolImpl implements SearchPool {
-  /**
-   * Names of the health checks the host registered so far; a check is registered once per
-   * process, and `$testReset` forgets them with the connections.
-   */
-  readonly checked = new Set<string>();
   private readonly _engines = new Map<string, SearchBase>();
   private readonly _pending = new Set<object>();
 
@@ -102,7 +97,6 @@ export class SearchPoolImpl implements SearchPool {
   }
 
   $testReset(): void {
-    this.checked.clear();
     this._engines.clear();
     this._pending.clear();
     searchHooks.$testReset();

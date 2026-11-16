@@ -223,9 +223,9 @@ classes that inject it (`@InjectSearch`).
 
 ## Health and metrics
 
-When the application has imported `@leyyo/app-infra`, `SearchHost` gives every engine a
-non-critical health check, `search-<name>` (`ping()`), and `searchMetrics` measures the operations
-on the metrics endpoint, in the base, so every driver is covered:
+`SearchHost` gives every engine a non-critical health check, `search-<name>` (`ping()`), through
+`healthChecks` of `@leyyo/core`, and `searchMetrics` measures the operations through
+`metricFactory` of `@leyyo/core`, in the base, so every driver is covered:
 
 | Metric                              | Labels                       |
 | ----------------------------------- | ---------------------------- |
@@ -234,7 +234,8 @@ on the metrics endpoint, in the base, so every driver is covered:
 
 `op` is `ensure-index`, `has-index`, `drop-index`, `upsert`, `get`, `delete`, `count`, `search`
 or `ping`; `result` is `ok` or `error`. Index names, document ids and query text are never labels.
-Without `@leyyo/app-infra` nothing is measured.
+The checks run and the metrics reach the metrics endpoint once the application imports
+`@leyyo/app-infra`, which plugs into these contracts; without it nothing is checked or measured.
 
 <!-- lists:start -->
 

@@ -3,12 +3,11 @@ import {
   logger,
   Injectable,
   type Connection,
+  healthChecks,
   OnBootstrap,
   OnShutdown,
-  packageGuard,
 } from '@leyyo/core';
 import { SearchUnavailableError } from './search-unavailable.error.ts';
-import { searchMetrics } from './metrics.ts';
 import { searches, type SearchPoolImpl } from './pool.ts';
 
 const log = logger.named('leyyo.search');
@@ -18,9 +17,10 @@ const enginePool = searches as SearchPoolImpl;
 
 /**
  * Puts the search engines into the lifecycle: they open at bootstrap and close at shutdown.
- * When the application has imported `@leyyo/app-infra`, every connection gets a non-critical
- * health check, `search-<name>`, and `searchMetrics` measures the operations. Joins the application when the package is imported; never
- * call it yourself.
+ * Every connection gets a non-critical health check, `search-<name>`, in `healthChecks` of
+ * `@leyyo/core`, and `searchMetrics` measures the operations; they run once the application has
+ * plugged a health and metrics package into the core. Joins the application when the
+ * package is imported; never call it yourself.
  */
 @Injectable()
 export class SearchHost {
@@ -42,7 +42,7 @@ export class SearchHost {
         }),
       ),
     );
-    await this._attachInfra();
+    this._registerChecks();
   }
 
   /**
@@ -62,26 +62,17 @@ export class SearchHost {
     });
   }
 
-  /**
-   * A check per connection and the metrics of `searchMetrics`, when the application has imported `@leyyo/app-infra`; it is never
-   * loaded from here, so an application without it gets no infra endpoints.
-   */
-  private async _attachInfra(): Promise<void> {
-    if (!packageGuard.has('@leyyo/app-infra')) {
-      return;
-    }
-    const infra = await import('@leyyo/app-infra');
-    searchMetrics.attach(infra.metrics);
+  /** A non-critical check per connection, registered once per process. */
+  private _registerChecks(): void {
     for (const connection of enginePool.list()) {
       const name = `search-${connection.name}`;
-      if (!enginePool.checked.has(name)) {
-        infra.health.register({
+      if (!healthChecks.has(name)) {
+        healthChecks.register({
           name,
           critical: false,
           ...this._connectionOf(connection.name),
           check: () => connection.ping(),
         });
-        enginePool.checked.add(name);
       }
     }
   }
