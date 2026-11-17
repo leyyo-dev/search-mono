@@ -37,9 +37,9 @@ export interface SearchAzureOptions extends SearchAzureConf {
 @Config(SEARCH_AZURE_CONFIG, { prefix: 'SEARCH_AZURE', onDemand: true })
 export class SearchAzureConfig implements SearchAzureConf {
   /** `SEARCH_AZURE_ENDPOINT`: the endpoint of the search service. */
-  @Field('text') @Sealed() endpoint!: string;
+  @Field('leyyo.core.PlainText') @Sealed() endpoint!: string;
   /** `SEARCH_AZURE_API_KEY`: an admin key of the service. */
-  @Field('text') @Secret() @Sealed() apiKey!: string;
+  @Field('leyyo.core.PlainText') @Secret() @Sealed() apiKey!: string;
   /** `SEARCH_AZURE_TIMEOUT_MS`: how long a call may take; 5 minutes when missing, `0` for no limit. */
-  @Field('integer | undefined') timeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined') timeoutMs: number | undefined;
 }

@@ -30,9 +30,9 @@ export class SearchMinisearchConfig implements SearchMinisearchOptions {
   /** `SEARCH_MINISEARCH_FUZZY`: how far a word may be off; no fuzzy matching when missing. */
   @Field('number | undefined') fuzzy: number | undefined;
   /** `SEARCH_MINISEARCH_MAX_FUZZY`: the most edits `fuzzy` allows. */
-  @Field('integer | undefined') maxFuzzy: number | undefined;
+  @Field('leyyo.core.Integer | undefined') maxFuzzy: number | undefined;
   /** `SEARCH_MINISEARCH_PREFIX`: every word a prefix, or none; the last only when missing. */
   @Field('boolean | undefined') prefix: boolean | undefined;
   /** `SEARCH_MINISEARCH_TIMEOUT_MS`: how long a call may take; 5 minutes when missing, `0` for no limit. */
-  @Field('integer | undefined') timeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined') timeoutMs: number | undefined;
 }

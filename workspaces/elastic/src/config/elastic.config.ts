@@ -27,13 +27,13 @@ export interface SearchElasticOptions extends SearchOptions {
 @Config(SEARCH_ELASTIC_CONFIG, { prefix: 'SEARCH_ELASTIC', onDemand: true })
 export class SearchElasticConfig implements SearchElasticOptions {
   /** `SEARCH_ELASTIC_NODES`: the addresses of the nodes, separated by `;`. */
-  @Field('List<text>') @Sealed() nodes!: string[];
+  @Field('List<leyyo.core.PlainText>') @Sealed() nodes!: string[];
   /** `SEARCH_ELASTIC_API_KEY`: the API key; wins over the user. */
-  @Field('text | undefined') @Secret() @Sealed() apiKey: string | undefined;
+  @Field('leyyo.core.PlainText | undefined') @Secret() @Sealed() apiKey: string | undefined;
   /** `SEARCH_ELASTIC_USERNAME`: the user of Basic auth; missing without security. */
-  @Field('text | undefined') @Sealed() username: string | undefined;
+  @Field('leyyo.core.PlainText | undefined') @Sealed() username: string | undefined;
   /** `SEARCH_ELASTIC_PASSWORD`: the password of the user. */
-  @Field('text | undefined') @Secret() @Sealed() password: string | undefined;
+  @Field('leyyo.core.PlainText | undefined') @Secret() @Sealed() password: string | undefined;
   /** `SEARCH_ELASTIC_TIMEOUT_MS`: how long a call may take; 5 minutes when missing, `0` for no limit. */
-  @Field('integer | undefined') timeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined') timeoutMs: number | undefined;
 }

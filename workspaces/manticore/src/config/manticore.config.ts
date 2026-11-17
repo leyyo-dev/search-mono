@@ -27,13 +27,13 @@ export interface SearchManticoreOptions extends SearchOptions {
 @Config(SEARCH_MANTICORE_CONFIG, { prefix: 'SEARCH_MANTICORE', onDemand: true })
 export class SearchManticoreConfig implements SearchManticoreOptions {
   /** `SEARCH_MANTICORE_URL`: the address of the HTTP endpoint. */
-  @Field('text') @Sealed() url!: string;
+  @Field('leyyo.core.PlainText') @Sealed() url!: string;
   /** `SEARCH_MANTICORE_USERNAME`: the user of Basic auth; missing without auth. */
-  @Field('text | undefined') @Sealed() username: string | undefined;
+  @Field('leyyo.core.PlainText | undefined') @Sealed() username: string | undefined;
   /** `SEARCH_MANTICORE_PASSWORD`: the password of the user. */
-  @Field('text | undefined') @Secret() @Sealed() password: string | undefined;
+  @Field('leyyo.core.PlainText | undefined') @Secret() @Sealed() password: string | undefined;
   /** `SEARCH_MANTICORE_TOKEN`: the bearer token; missing without auth. */
-  @Field('text | undefined') @Secret() @Sealed() token: string | undefined;
+  @Field('leyyo.core.PlainText | undefined') @Secret() @Sealed() token: string | undefined;
   /** `SEARCH_MANTICORE_TIMEOUT_MS`: how long a call may take; 5 minutes when missing, `0` for no limit. */
-  @Field('integer | undefined') timeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined') timeoutMs: number | undefined;
 }

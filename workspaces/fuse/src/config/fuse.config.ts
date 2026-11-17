@@ -35,9 +35,9 @@ export class SearchFuseConfig implements SearchFuseOptions {
   /** `SEARCH_FUSE_THRESHOLD`: how far a word may be off, `0` to `1`; `0.2` when missing. */
   @Field('number | undefined') threshold: number | undefined;
   /** `SEARCH_FUSE_DISTANCE`: how far from `location` a match may be. */
-  @Field('integer | undefined') distance: number | undefined;
+  @Field('leyyo.core.Integer | undefined') distance: number | undefined;
   /** `SEARCH_FUSE_LOCATION`: where in a text a match is expected. */
-  @Field('integer | undefined') location: number | undefined;
+  @Field('leyyo.core.Integer | undefined') location: number | undefined;
   /** `SEARCH_FUSE_IGNORE_LOCATION`: whether a match counts wherever it stands; `true` when missing. */
   @Field('boolean | undefined') ignoreLocation: boolean | undefined;
   /** `SEARCH_FUSE_IS_CASE_SENSITIVE`: whether the case of letters counts. */
@@ -45,7 +45,7 @@ export class SearchFuseConfig implements SearchFuseOptions {
   /** `SEARCH_FUSE_IGNORE_DIACRITICS`: whether accents are ignored. */
   @Field('boolean | undefined') ignoreDiacritics: boolean | undefined;
   /** `SEARCH_FUSE_MIN_MATCH_CHAR_LENGTH`: the fewest letters a match has. */
-  @Field('integer | undefined') minMatchCharLength: number | undefined;
+  @Field('leyyo.core.Integer | undefined') minMatchCharLength: number | undefined;
   /** `SEARCH_FUSE_TIMEOUT_MS`: how long a call may take; 5 minutes when missing, `0` for no limit. */
-  @Field('integer | undefined') timeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined') timeoutMs: number | undefined;
 }

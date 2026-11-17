@@ -27,7 +27,7 @@ export interface SearchPostgresOptions extends SqlPostgresOptions, SearchOptions
 })
 export class SearchPostgresConfig extends SqlPostgresConfig implements SearchPostgresOptions {
   /** `SEARCH_POSTGRES_SCHEMA`: the schema of the index tables; `public` when missing. */
-  @Field('text | undefined') @Sealed() schema: string | undefined;
+  @Field('leyyo.core.PlainText | undefined') @Sealed() schema: string | undefined;
   /** `SEARCH_POSTGRES_TIMEOUT_MS`: how long a call may take; 5 minutes when missing, `0` for no limit. */
-  @Field('integer | undefined') timeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined') timeoutMs: number | undefined;
 }

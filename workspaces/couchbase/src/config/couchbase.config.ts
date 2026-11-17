@@ -34,7 +34,7 @@ export class SearchCouchbaseConfig
   implements SearchCouchbaseOptions
 {
   /** `SEARCH_COUCHBASE_WAIT_MS`: how long the engine waits for the Search service; 60 s when missing. */
-  @Field('integer | undefined') waitMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined') waitMs: number | undefined;
   /** `SEARCH_COUCHBASE_TIMEOUT_MS`: how long a call may take; 5 minutes when missing, `0` for no limit. */
-  @Field('integer | undefined') timeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined') timeoutMs: number | undefined;
 }

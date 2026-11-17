@@ -23,9 +23,9 @@ export interface SearchTypesenseOptions extends SearchOptions {
 @Config(SEARCH_TYPESENSE_CONFIG, { prefix: 'SEARCH_TYPESENSE', onDemand: true })
 export class SearchTypesenseConfig implements SearchTypesenseOptions {
   /** `SEARCH_TYPESENSE_NODES`: the addresses of the nodes, separated by `;`. */
-  @Field('List<text>') @Sealed() nodes!: string[];
+  @Field('List<leyyo.core.PlainText>') @Sealed() nodes!: string[];
   /** `SEARCH_TYPESENSE_API_KEY`: the API key. */
-  @Field('text') @Secret() @Sealed() apiKey!: string;
+  @Field('leyyo.core.PlainText') @Secret() @Sealed() apiKey!: string;
   /** `SEARCH_TYPESENSE_TIMEOUT_MS`: how long a call may take; 5 minutes when missing, `0` for no limit. */
-  @Field('integer | undefined') timeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined') timeoutMs: number | undefined;
 }
