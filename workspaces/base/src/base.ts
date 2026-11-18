@@ -1239,12 +1239,14 @@ export abstract class SearchBase<
         // A call that fails late opened nothing; a client that fails to close is logged.
         pending.then(
           (value) =>
-            late(value).catch((f: unknown) => {
-              log.warn('a client that opened after the timeout failed to close', f, {
-                engine: this.name,
-                op,
-              });
-            }),
+            Promise.resolve()
+              .then(() => late(value))
+              .catch((f: unknown) => {
+                log.warn('a client that opened after the timeout failed to close', f, {
+                  engine: this.name,
+                  op,
+                });
+              }),
           () => undefined,
         );
       }
