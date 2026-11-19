@@ -378,7 +378,7 @@ export interface SearchBaseLeyyo<O> {
   readonly library: unknown;
 }
 
-const log = logger.named('leyyo.search');
+const log = logger.named('leyyo.search.SearchBase');
 
 /**
  * The values of options as plain data, to compare them: no class, no `undefined` field and no
@@ -637,6 +637,7 @@ export abstract class SearchBase<
     if (shared !== undefined) {
       log.info('a search engine shares a connection', {
         engine: this.name,
+        driver: this.tech,
         connection: shared.name,
       });
     }
@@ -1244,6 +1245,7 @@ export abstract class SearchBase<
               .catch((f: unknown) => {
                 log.warn('a client that opened after the timeout failed to close', f, {
                   engine: this.name,
+                  driver: this.tech,
                   op,
                 });
               }),

@@ -57,7 +57,7 @@ export class SearchMinisearchSetup extends SearchSetup<
   SearchMinisearchNative
 > {}
 
-const log = logger.named('leyyo.search.minisearch');
+const log = logger.named('leyyo.search.SearchMinisearch');
 
 /** An index of the MiniSearch engine: its shape, its documents and the MiniSearch instance. */
 export interface MiniSearchIndex {

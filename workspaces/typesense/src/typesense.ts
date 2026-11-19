@@ -61,7 +61,7 @@ export class SearchTypesenseSetup extends SearchSetup<
   SearchTypesenseNative
 > {}
 
-const log = logger.named('leyyo.search.typesense');
+const log = logger.named('leyyo.search.SearchTypesense');
 
 /** The keys of the client's options that the options of the engine set. */
 const OWN_KEYS = ['apiKey', 'nodes', 'masterNode', 'readReplicaNodes'] as const;

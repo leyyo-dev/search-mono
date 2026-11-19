@@ -54,7 +54,7 @@ export class SearchSolrSetup extends SearchSetup<
   SearchSolrNative
 > {}
 
-const log = logger.named('leyyo.search.solr');
+const log = logger.named('leyyo.search.SearchSolr');
 
 /** The documents part of an answer of Solr. */
 interface SolrDocuments {

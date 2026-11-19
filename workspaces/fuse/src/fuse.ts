@@ -47,7 +47,7 @@ export class SearchFuseSetup extends SearchSetup<
   SearchFuseNative
 > {}
 
-const log = logger.named('leyyo.search.fuse');
+const log = logger.named('leyyo.search.SearchFuse');
 
 /** An index of the Fuse.js engine: its shape, its documents and the Fuse instance over them. */
 export interface FuseSearchIndex {

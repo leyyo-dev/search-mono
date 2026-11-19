@@ -48,7 +48,7 @@ export class SearchOramaSetup extends SearchSetup<
 /** The keys of Orama's options that the options of the engine set. */
 const OWN_KEYS = ['language', 'tolerance'] as const;
 
-const log = logger.named('leyyo.search.orama');
+const log = logger.named('leyyo.search.SearchOrama');
 
 /** The edits a word of a query may be away when typos are on: none below 5 letters, 2 from 9. */
 const typoEdits = (word: string): number => (word.length < 5 ? 0 : word.length < 9 ? 1 : 2);

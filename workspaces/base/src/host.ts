@@ -10,7 +10,7 @@ import {
 import { SearchUnavailableError } from './search-unavailable.error.ts';
 import { searches, type SearchPoolImpl } from './pool.ts';
 
-const log = logger.named('leyyo.search');
+const log = logger.named('leyyo.search.SearchHost');
 
 // The pool with the methods the package uses itself.
 const enginePool = searches as SearchPoolImpl;

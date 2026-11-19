@@ -39,7 +39,7 @@ export class SearchOpenSetup extends SearchSetup<
   SearchOpenNative
 > {}
 
-const log = logger.named('leyyo.search.open');
+const log = logger.named('leyyo.search.SearchOpen');
 
 /** The keys of the client's options that the options of the engine set. */
 const OWN_KEYS = ['node', 'nodes', 'auth'] as const;

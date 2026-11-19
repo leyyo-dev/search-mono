@@ -37,7 +37,7 @@ export class SearchFlexSetup extends SearchSetup<
   SearchFlexNative
 > {}
 
-const log = logger.named('leyyo.search.flex');
+const log = logger.named('leyyo.search.SearchFlex');
 
 /** The language packs FlexSearch bundles: a stemmer, stop words and contractions each. */
 const LANGUAGE_PACKS: Readonly<Partial<Record<SearchLanguage, EncoderOptions>>> = {

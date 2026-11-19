@@ -54,7 +54,7 @@ export class SearchMeiliSetup extends SearchSetup<
   SearchMeiliNative
 > {}
 
-const log = logger.named('leyyo.search.meili');
+const log = logger.named('leyyo.search.SearchMeili');
 
 /** The keys of the client's options that the options of the engine set. */
 const OWN_KEYS = ['host', 'apiKey'] as const;

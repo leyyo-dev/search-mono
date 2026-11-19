@@ -39,7 +39,7 @@ export class SearchElasticSetup extends SearchSetup<
   SearchElasticNative
 > {}
 
-const log = logger.named('leyyo.search.elastic');
+const log = logger.named('leyyo.search.SearchElastic');
 
 /** The keys of the client's options that the options of the engine set. */
 const OWN_KEYS = ['node', 'nodes', 'auth', 'cloud'] as const;
