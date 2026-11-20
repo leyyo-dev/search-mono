@@ -138,6 +138,15 @@ statement `SearchQueryError`, and the SQLSTATE classes `53` (insufficient resour
 
 <!-- lists:start -->
 
+## Records
+
+`getRecord` and `setRecordIf` (see `@leyyo/search`) keep their records in the table
+`leyyo_search_records (key text PRIMARY KEY, value text NOT NULL)` of the schema, made with
+`CREATE TABLE IF NOT EXISTS` before the first record. A create is `INSERT ... ON CONFLICT DO
+NOTHING`, which the primary key lets only one taker win; a change or a removal is an `UPDATE` /
+`DELETE` on the key and the value expected. Each answers by its row count; a statement that waited
+for another's row lock checks the value again, so it writes nothing when the value changed.
+
 ## Environment variables
 
 | Key                                    | Type                 | Default                                              | Secret | Aliases      |

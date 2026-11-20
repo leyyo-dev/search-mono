@@ -119,6 +119,18 @@ A timeout is `SearchTimeoutError`, no answer `SearchUnavailableError`; 401 and 4
 without it, it is skipped. A fake server checks the status mapping either way. Solr makes a
 collection in seconds (tens of seconds on a slow Docker), so the tests have long timeouts.
 
+## Records
+
+`getRecord` and `setRecordIf` (`hasRecords` is true) keep small keyed texts for leases and locks
+across processes in the collection `leyyo_search_records`, made at the first use like an index (one
+shard, one replica, no field guessing) with `value` a stored `string` that is not indexed: one
+document `{ id, value }` per key. A read is the real-time get (`/get?id=...`, as XML, so the 64-bit
+`_version_` keeps its digits), which sees the latest write without a commit. A write uses Solr's
+optimistic concurrency: a new record is added with `_version_: -1` (the id must not exist), a
+change names the `_version_` it read, a removal deletes the id with `_version_` as a request
+parameter; a 409 (another process wrote first) answers `false`, so of two processes that read the
+same value only one writes.
+
 <!-- lists:start -->
 
 ## Environment variables

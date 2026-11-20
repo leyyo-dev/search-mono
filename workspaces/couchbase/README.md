@@ -122,6 +122,15 @@ index is built again after a change of its fields, the wait tries again until it
 
 <!-- lists:start -->
 
+## Records
+
+`getRecord` and `setRecordIf` (see `@leyyo/search`) keep their records as documents `{ value }` in
+the collection `leyyo_search_records` of the store's scope, made with the first record when it is missing.
+They are read by key from the data service, never through the Search service. A create is
+`insert` (`DocumentExistsError` is `false`); a change or a removal reads the document with its CAS
+and `replace`s or `remove`s it with that CAS, which the server refuses when another write came in
+between (`CasMismatchError`, `DocumentNotFoundError`: `false`).
+
 ## Environment variables
 
 | Key                           | Type                 | Default    | Secret | Aliases |

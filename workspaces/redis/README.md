@@ -127,6 +127,13 @@ fails with `SearchQueryError` instead of touching keys.
 
 <!-- lists:start -->
 
+## Records
+
+`getRecord` and `setRecordIf` (see `@leyyo/search`) keep their records as string keys
+`{keyPrefix}leyyo_search_records:{key}` (`search:leyyo_search_records:lease:migrate` by default), beside the
+indexes and outside them. A create is `SET NX`; a change or a removal runs one Lua script (`EVAL`)
+that compares the value and sets or deletes it, which Redis runs with no other command in between.
+
 ## Environment variables
 
 | Key                       | Type                 | Default                               | Secret | Aliases |

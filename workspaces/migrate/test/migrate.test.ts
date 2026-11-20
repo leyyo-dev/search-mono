@@ -1,0 +1,165 @@
+import { afterEach, beforeEach, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { config, tasks, type DeveloperError, type HookSet } from '@leyyo/core';
+import { testMatch, testTool } from '@leyyo/core/testing';
+import {
+  searches,
+  type SearchBase,
+  type SearchHook,
+  type SearchOptions,
+  type SearchSettings,
+} from '@leyyo/search';
+import { SearchMemory, SearchMemorySetup } from '@leyyo/search/testing';
+import { MigrateLockTimeoutError } from '@leyyo/migrate';
+import {
+  SEARCH_MIGRATE_HISTORY_KEY,
+  SEARCH_MIGRATE_INDEX,
+  SEARCH_MIGRATE_LEASE_KEY,
+  searchMigrate,
+  searchMigrations,
+  searchSeeds,
+} from '@leyyo/search-migrate';
+
+/** A memory engine without records, as Meilisearch or Typesense are. */
+class PlainMemory extends SearchMemory {
+  protected override readonly keepsRecordsInProcess: boolean = false;
+
+  static override create(name?: string): SearchMemorySetup {
+    return new SearchMemorySetup(
+      name,
+      (settings, n, _library, hooks) => new PlainMemory(n, settings, hooks),
+      undefined,
+    );
+  }
+
+  protected constructor(
+    name: string,
+    settings: SearchSettings<SearchOptions, SearchOptions>,
+    hooks: HookSet<SearchHook> | undefined,
+  ) {
+    super(name, settings, hooks);
+  }
+}
+
+/** An open memory engine: the catalog search of Velo. */
+async function catalog(name?: string, plain = false): Promise<SearchBase> {
+  const engine = (plain ? PlainMemory : SearchMemory).create(name).configure({}).attach();
+  await engine.connect();
+  return engine;
+}
+
+/** A migration that makes the products index and notes it ran. */
+function productsMigration(ran: string[], version = 1): void {
+  searchMigrations.define({
+    connection: 'main',
+    version,
+    name: `products-${String(version)}`,
+    up: async (engine) => {
+      await engine.ensureIndex(`products_v${String(version)}`, {
+        fields: { name: 'text', brand: 'keyword' },
+      });
+      ran.push(String(version));
+    },
+  });
+}
+
+beforeEach(() => {
+  config.load({ sources: [testTool.source({ DEPLOY_ENV: 'test' }, 'env')] });
+});
+
+afterEach(async () => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  await Promise.allSettled(searches.list().map((e) => e.close()));
+  searches.$testReset();
+  searchMigrations.$testReset();
+  searchSeeds.$testReset();
+  config.$testReset();
+});
+
+describe('[1.1] an engine with records', () => {
+  test('[1.1.1] steps run once, by version, recorded in the history record', async () => {
+    const engine = await catalog();
+    const ran: string[] = [];
+    productsMigration(ran, 2);
+    productsMigration(ran, 1);
+    const [report] = await searchMigrate.migrate();
+    assert.equal(report?.area, 'search');
+    testMatch.same(ran, ['1', '2']);
+    testMatch.same((await searchMigrate.migrate())[0]?.applied, []);
+    assert.equal(await engine.hasIndex('products_v2'), true);
+    const history = JSON.parse(
+      (await engine.getRecord(SEARCH_MIGRATE_HISTORY_KEY)) ?? '{}',
+    ) as Record<string, { name: string }>;
+    testMatch.same(Object.keys(history).sort(), ['migration:1', 'migration:2']);
+    assert.equal(await engine.getRecord(SEARCH_MIGRATE_LEASE_KEY), undefined);
+  });
+
+  test('[1.1.2] the lease of a process that died is taken once its time is up; a long wait fails', async () => {
+    vi.useFakeTimers();
+    const engine = await catalog();
+    await engine.setRecordIf(
+      SEARCH_MIGRATE_LEASE_KEY,
+      undefined,
+      `dead-pod|${String(Date.now() + 90_000)}`,
+    );
+    const ran: string[] = [];
+    productsMigration(ran);
+    const run = searchMigrate.migrate();
+    await vi.advanceTimersByTimeAsync(91_000);
+    await run;
+    testMatch.same(ran, ['1']);
+    await engine.setRecordIf(
+      SEARCH_MIGRATE_LEASE_KEY,
+      undefined,
+      `busy-pod|${String(Date.now() + 600_000)}`,
+    );
+    productsMigration(ran, 2);
+    const waiting = testTool.rejectionOf(searchMigrate.migrate());
+    await vi.advanceTimersByTimeAsync(301_000);
+    assert.ok((await waiting) instanceof MigrateLockTimeoutError);
+  });
+
+  test('[1.1.3] seeds of DEPLOY_ENV on the engines named, and the tasks of the area', async () => {
+    await catalog();
+    await catalog('reviews');
+    const seeded: string[] = [];
+    searchSeeds.define({
+      connection: 'reviews',
+      environments: ['test'],
+      version: 1,
+      name: 'demo-reviews',
+      run: (engine) => {
+        seeded.push(engine.name);
+        return Promise.resolve();
+      },
+    });
+    const reports = await searchMigrate.seed(['--memory', 'reviews']);
+    assert.equal(reports.length, 1);
+    testMatch.same(seeded, ['reviews']);
+    assert.ok(tasks.find('search.migrate') !== undefined);
+    assert.ok(tasks.find('search.seed') !== undefined);
+  });
+});
+
+describe('[1.2] an engine without records', () => {
+  test('[1.2.1] runs only from a task; the history is a document of leyyo_migrations', async () => {
+    const engine = await catalog(undefined, true);
+    assert.equal(engine.hasRecords, false);
+    const ran: string[] = [];
+    productsMigration(ran);
+    const refused = await testTool.rejectionOf(searchMigrate.migrate());
+    assert.equal((refused as DeveloperError).code, 'leyyo.search.migrate.task-only');
+    testMatch.same(ran, []);
+    vi.spyOn(tasks, 'isTask', 'get').mockReturnValue(true);
+    const [report] = await searchMigrate.migrate();
+    testMatch.same(
+      report?.applied.map((a) => a.name),
+      ['products-1'],
+    );
+    testMatch.same((await searchMigrate.migrate())[0]?.applied, []);
+    const [history] = await engine.get(SEARCH_MIGRATE_INDEX, ['history']);
+    assert.ok(typeof history?.['steps'] === 'string');
+    assert.ok(history['steps'].includes('"migration:1"'));
+  });
+});

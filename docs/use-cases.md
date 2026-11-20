@@ -254,6 +254,35 @@ HMAC digests.
 
 - Every driver is measured and reported the same way with no code of its own.
 
+## Migrations of a search engine, one pod at a time or one job (2026-11-20)
+
+**Situation.** Velo's catalog search gets a `brand` facet: a new index with the field, the
+products copied into it and the alias switched. Three pods start at once after the deploy.
+
+**In NestJS.** There is no migration tool for search indexes; teams write a script per change and
+run it by hand or in CI, with no history of what ran where.
+
+**What Leyyo offers.** `@leyyo/search-migrate`, on the engine of the other areas: steps in code by
+version, once each, with a history in the engine. Where the engine can write a document
+conditionally (Elasticsearch, OpenSearch, Solr, MongoDB, Couchbase, Redis, PostgreSQL) a lease
+record keeps the pods apart; where it cannot (Meilisearch, Typesense, Algolia, Azure AI Search,
+Manticore) the migrations run only as a task of a deploy job, and a start that asks for them
+fails as a developer error.
+
+```ts
+searchMigrations.define({ connection: 'main', version: 2, name: 'products-with-brand', up });
+// leyyo migrate search --elastic   or   SEARCH_MIGRATE_ON_START=true
+```
+
+**What it brings.**
+
+- A reindex runs once per deploy, recorded beside the indexes.
+- An engine that cannot lock says so instead of running a step twice.
+
+**Why it is shaped this way.** A lease kept in another data source would tie the search engine to
+a SQL or Redis connection the application may not have; one process of a deploy job is the plain
+way to run once where the engine cannot help.
+
 ## At parity with NestJS
 
 - **The engine's own client.** `native` gives the library's client, as `@nestjs/elasticsearch`

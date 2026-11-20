@@ -38,7 +38,8 @@
     "workspaces/solr",
     "workspaces/orama",
     "workspaces/minisearch",
-    "workspaces/azure"
+    "workspaces/azure",
+    "workspaces/migrate"
   ],
   "engines": {
     "node": ">=26"

@@ -115,6 +115,18 @@ interface StoredDocument {
   readonly [field: string]: SearchValue | undefined;
 }
 
+/** The collection of the records (`getRecord`, `setRecordIf`), beside the indexes. */
+const RECORDS = 'leyyo_search_records';
+
+/** The error code of MongoDB for a key that is taken (a unique index, `_id` included). */
+const DUPLICATE_KEY = 11000;
+
+/** A record: its key in `_id`, its value. */
+interface StoredRecord {
+  readonly _id: string;
+  readonly value: string;
+}
+
 /** The mapping of a field in the definition of a search index. */
 interface FieldMapping {
   readonly type: string;
@@ -476,6 +488,55 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
         ]),
       ),
     };
+  }
+
+  /** Reads the record by its `_id` from the collection, never through the search index. */
+  protected override async readRecord(
+    native: mongodb.Db,
+    key: string,
+  ): Promise<string | undefined> {
+    const found = await native
+      .collection<StoredRecord>(RECORDS)
+      .findOne({ _id: key }, this._limit());
+    return found?.value;
+  }
+
+  /**
+   * Writes a record in one operation of a single document, which MongoDB applies atomically:
+   * a create is `insertOne`, where the unique `_id` lets only one of the takers in (the others get
+   * a duplicate key, `false`); a change or a removal filters on `_id` and the value expected, so
+   * it matches only while the document still holds it, and its count says whether it was written.
+   */
+  protected override async writeRecordIf(
+    native: mongodb.Db,
+    key: string,
+    expected: string | undefined,
+    next: string | undefined,
+  ): Promise<boolean> {
+    const target = native.collection<StoredRecord>(RECORDS);
+    if (expected === undefined) {
+      if (next === undefined) {
+        return (await target.countDocuments({ _id: key }, { limit: 1 })) === 0;
+      }
+      try {
+        await target.insertOne({ _id: key, value: next });
+        return true;
+      } catch (e) {
+        if ((e as { code?: unknown } | undefined)?.code === DUPLICATE_KEY) {
+          return false;
+        }
+        throw e;
+      }
+    }
+    if (next === undefined) {
+      const { deletedCount } = await target.deleteOne({ _id: key, value: expected });
+      return deletedCount === 1;
+    }
+    const { matchedCount } = await target.updateOne(
+      { _id: key, value: expected },
+      { $set: { value: next } },
+    );
+    return matchedCount === 1;
   }
 
   protected errorClassOf(e: unknown): SearchErrorClass | undefined {

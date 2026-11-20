@@ -43,6 +43,15 @@ const log = logger.named('leyyo.search.SearchElastic');
 
 /** The keys of the client's options that the options of the engine set. */
 const OWN_KEYS = ['node', 'nodes', 'auth', 'cloud'] as const;
+/** The index of the records (`getRecord`, `setRecordIf`): documents `{ value }` by the key. */
+const RECORDS = 'leyyo_search_records';
+
+/** A record as the realtime get reads it: its value and the version a conditional write names. */
+interface ElasticRecord {
+  readonly value: string;
+  readonly seqNo: number;
+  readonly primaryTerm: number;
+}
 
 /**
  * An Elasticsearch engine: `SearchElastic.create().configure(SEARCH_ELASTIC_CONFIG).attach()`
@@ -238,6 +247,83 @@ export class SearchElastic extends SearchBase<Client, SearchElasticOptions> {
     };
   }
 
+  /**
+   * Creates the index of the records when it is missing: one shard, `value` a keyword that is kept
+   * but never indexed (a record is only read by its id). Another process that made it at the same
+   * time is no failure.
+   */
+  protected override async prepareRecords(native: Client): Promise<void> {
+    if (await native.indices.exists({ index: RECORDS }, this._request())) {
+      return;
+    }
+    try {
+      await native.indices.create(
+        {
+          index: RECORDS,
+          settings: { number_of_shards: 1, auto_expand_replicas: '0-1' },
+          mappings: {
+            dynamic: false,
+            properties: { value: { type: 'keyword', index: false, doc_values: false } },
+          },
+        },
+        this._request(),
+      );
+    } catch (e) {
+      if (!this._isAlreadyMade(e)) {
+        throw e;
+      }
+    }
+  }
+
+  /** The value of a record, read by a realtime get, so it sees the latest write without a refresh. */
+  protected override async readRecord(native: Client, key: string): Promise<string | undefined> {
+    return (await this._recordOf(native, key))?.value;
+  }
+
+  /**
+   * Writes a record only while it holds `expected`. Atomic through the version Elasticsearch keeps
+   * per document: a new record is created with `op_type: create`, which fails with 409 when another
+   * process made it first; a change or a removal names the `_seq_no` and `_primary_term` it read,
+   * which fail with 409 when another write came in between. A failed condition is `false`.
+   */
+  protected override async writeRecordIf(
+    native: Client,
+    key: string,
+    expected: string | undefined,
+    next: string | undefined,
+  ): Promise<boolean> {
+    const current = await this._recordOf(native, key);
+    if (current?.value !== expected) {
+      return false;
+    }
+    try {
+      if (current === undefined) {
+        if (next !== undefined) {
+          await native.index({
+            index: RECORDS,
+            id: key,
+            document: { value: next },
+            op_type: 'create',
+          });
+        }
+      } else {
+        const version = { if_seq_no: current.seqNo, if_primary_term: current.primaryTerm };
+        if (next === undefined) {
+          await native.delete({ index: RECORDS, id: key, ...version });
+        } else {
+          await native.index({ index: RECORDS, id: key, document: { value: next }, ...version });
+        }
+      }
+      return true;
+    } catch (e) {
+      // 409: another write won; 404: another process removed the record in between.
+      if (this._statusOf(e) === 409 || this._statusOf(e) === 404) {
+        return false;
+      }
+      throw e;
+    }
+  }
+
   protected errorClassOf(e: unknown): SearchErrorClass | undefined {
     if (e instanceof errors.ResponseError) {
       return this.classOfStatus(e.meta.statusCode ?? 0);
@@ -258,6 +344,45 @@ export class SearchElastic extends SearchBase<Client, SearchElasticOptions> {
   private _request(): { signal?: AbortSignal } {
     const signal = this.callSignal;
     return signal === undefined ? {} : { signal };
+  }
+
+  /** A record with its version by a realtime get; `undefined` when there is none. */
+  private async _recordOf(native: Client, key: string): Promise<ElasticRecord | undefined> {
+    try {
+      const result = await native.get<{ value?: unknown }>(
+        { index: RECORDS, id: key, realtime: true },
+        this._request(),
+      );
+      const value = result._source?.value;
+      if (
+        !result.found ||
+        typeof value !== 'string' ||
+        result._seq_no === undefined ||
+        result._primary_term === undefined
+      ) {
+        return undefined;
+      }
+      return { value, seqNo: result._seq_no, primaryTerm: result._primary_term };
+    } catch (e) {
+      if (this._statusOf(e) === 404) {
+        return undefined;
+      }
+      throw e;
+    }
+  }
+
+  /** The HTTP status of a response error of the client; `undefined` for any other error. */
+  private _statusOf(e: unknown): number | undefined {
+    return e instanceof errors.ResponseError ? e.meta.statusCode : undefined;
+  }
+
+  /** Whether an error says the index exists already (another process made it at the same time). */
+  private _isAlreadyMade(e: unknown): boolean {
+    if (!(e instanceof errors.ResponseError) || e.meta.statusCode !== 400) {
+      return false;
+    }
+    const body = e.meta.body as { error?: { type?: unknown } } | undefined;
+    return body?.error?.type === 'resource_already_exists_exception';
   }
 
   /**

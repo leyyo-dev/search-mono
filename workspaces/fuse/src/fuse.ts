@@ -88,6 +88,8 @@ const DEFAULTS: FuseOptions = {
 export class SearchFuse extends SearchBase<FuseSearchData, SearchFuseOptions> {
   /** Counts facets in the process (`searchMatcher`). */
   override readonly hasFacets: boolean = true;
+  /** Keeps its records in the process, like its documents. */
+  protected override readonly keepsRecordsInProcess: boolean = true;
   /** Gives each text field its weight as the `weight` of its Fuse key. */
   override readonly hasFieldWeights: boolean = true;
   /** Searches the synonyms of every word of a query too. */

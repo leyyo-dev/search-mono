@@ -90,6 +90,24 @@ const SEPARATOR = '\u001f';
 /** The query dialect of every search. */
 const DIALECT = '2';
 
+/** The part of the key of a record after the key prefix (`getRecord`, `setRecordIf`). */
+const RECORDS = 'leyyo_search_records';
+
+/**
+ * Compares and writes a record in one script, which Redis runs without any other command in
+ * between: `KEYS[1]` the record, `ARGV[1]` the value expected, `ARGV[2]` the next one (none: the
+ * record is removed). Answers 1 when it wrote, 0 when the record held another value or none.
+ */
+const COMPARE_AND_SET = `if redis.call('GET', KEYS[1]) ~= ARGV[1] then
+  return 0
+end
+if #ARGV == 1 then
+  redis.call('DEL', KEYS[1])
+else
+  redis.call('SET', KEYS[1], ARGV[2])
+end
+return 1`;
+
 /** The shortest prefix the query engine expands (`MINPREFIX`). */
 const MIN_PREFIX = 2;
 
@@ -582,6 +600,44 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
     return reply;
   }
 
+  /** Reads the record's string key; Redis answers every read with the latest write. */
+  protected override async readRecord(
+    native: RedisSearchClient,
+    key: string,
+  ): Promise<string | undefined> {
+    const value = await native.sendCommand<string | null>(['GET', this._recordKeyOf(key)]);
+    return value ?? undefined;
+  }
+
+  /**
+   * Writes a record atomically: a create is `SET NX`, which only one taker of a key wins; a change
+   * or a removal runs `COMPARE_AND_SET`, a Lua script Redis runs as one command, so no other write
+   * comes between its read and its write.
+   */
+  protected override async writeRecordIf(
+    native: RedisSearchClient,
+    key: string,
+    expected: string | undefined,
+    next: string | undefined,
+  ): Promise<boolean> {
+    const name = this._recordKeyOf(key);
+    if (expected === undefined) {
+      if (next === undefined) {
+        return (await native.sendCommand<number>(['EXISTS', name])) === 0;
+      }
+      return (await native.sendCommand<string | null>(['SET', name, next, 'NX'])) !== null;
+    }
+    const written = await native.sendCommand<number>([
+      'EVAL',
+      COMPARE_AND_SET,
+      '1',
+      name,
+      expected,
+      ...(next === undefined ? [] : [next]),
+    ]);
+    return written === 1;
+  }
+
   protected errorClassOf(e: unknown): SearchErrorClass | undefined {
     if (!(e instanceof Error)) {
       return undefined;
@@ -623,6 +679,11 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
   /** The query engine index of an index. */
   private _indexOf(index: string): string {
     return `${this.resolved().keyPrefix ?? 'search:'}${index}`;
+  }
+
+  /** The key of a record, beside the indexes under the key prefix. */
+  private _recordKeyOf(key: string): string {
+    return `${this.resolved().keyPrefix ?? 'search:'}${RECORDS}:${key}`;
   }
 
   /** The key of a document. */

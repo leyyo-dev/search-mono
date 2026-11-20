@@ -168,6 +168,29 @@ sorts and pages documents in the process for the drivers that keep them there.
 query, the sort, the facet aggregations and their counts) and an index shape into its mapping, as
 plain JSON, for the drivers of both.
 
+## Records
+
+A record is a small keyed text the driver keeps beside the indexes (`leyyo_search_records`), for leases
+and locks across processes; `@leyyo/search-migrate` keeps its lease and its history in two of them.
+
+```ts
+if (catalog.hasRecords) {
+  const taken = await catalog.setRecordIf('lease:reindex', undefined, `${pod}|${until}`);
+}
+```
+
+- `setRecordIf(key, expected, next)` writes only while the record holds `expected` (`undefined`:
+  while it is missing), atomically; `next` `undefined` removes it. A write that lost to another is
+  `false`, as a value that differs is.
+- Each engine writes atomically in its own way: a version (`op_type: create`, `if_seq_no` on
+  Elasticsearch and OpenSearch, `_version_` on Solr), a duplicate key or a matched count (MongoDB,
+  PostgreSQL), a CAS (Couchbase), one script (Redis); the engines in the process (memory,
+  FlexSearch, Fuse.js, MiniSearch, Orama) keep them in the connection's memory.
+- Meilisearch, Typesense, Algolia, Azure AI Search and Manticore have no conditional write:
+  `hasRecords` is `false` and the records are refused (`leyyo.search.no-compare-and-set`).
+- Keys are letters, digits and `:._-`, at most 200 characters (`leyyo.search.invalid-record-key`).
+- The shared suite checks them (`[n.20] records`, skipped on an engine without).
+
 ## Hooks
 
 `searches.hook(...)` attaches a hook, so an application that comes later (a registry, a server of
@@ -272,9 +295,11 @@ The codes of the `DeveloperError`s the package throws: a mistake in the code or 
 | `leyyo.search.invalid-id`         | An id is 1 to 200 letters, digits, - or _                                   |
 | `leyyo.search.invalid-index`      | An index name is snake_case, 3 to 63 characters                             |
 | `leyyo.search.invalid-name`       | A search engine name is kebab-case                                          |
+| `leyyo.search.invalid-record-key` | Invalid record key: ${key}                                                  |
 | `leyyo.search.invalid-spec`       | Invalid index spec: ${reason}                                               |
 | `leyyo.search.invalid-write`      | A batch size is a whole number from 1 to 10000                              |
 | `leyyo.search.missing-options`    | A search setup needs .configure(...) before .attach()                       |
+| `leyyo.search.no-compare-and-set` | ${tech} (${name}) cannot write a record atomically                          |
 | `leyyo.search.not-found`          | No search engine of this name                                               |
 | `leyyo.search.not-open`           | The native client exists once the connection is open                        |
 | `leyyo.search.repeated-option`    | .${method}() can be called once on a search setup                           |

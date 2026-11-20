@@ -86,6 +86,17 @@ typos `true` as `fuzziness: 'AUTO'` (`best_fields`, so the words of one chunk mu
 field), `false` and none as exact words. The analyzer of a mapped text field never changes: a
 later language of an existing field is ignored (make a new index to change it).
 
+## Records
+
+`getRecord` and `setRecordIf` (`hasRecords` is true) keep small keyed texts for leases and locks
+across processes in the index `leyyo_search_records`, made at the first use (one shard, `dynamic: false`,
+`value` a `keyword` that is stored but not indexed): one document `{ value }` per key, the key
+being its `_id`. A read is a realtime GET by id, so it sees the latest write without a refresh. A
+write is conditional on the version OpenSearch keeps per document: a new record is created with
+`op_type: create`, a change or a removal names the `_seq_no` and `_primary_term` it read; a 409
+(another process wrote first) answers `false`, so of two processes that read the same value only
+one writes.
+
 <!-- lists:start -->
 
 ## Environment variables

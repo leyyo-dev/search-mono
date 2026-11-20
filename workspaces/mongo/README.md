@@ -137,6 +137,15 @@ memory and disk limits (146, 292, 14031) `SearchQuotaError`, other server errors
 
 <!-- lists:start -->
 
+## Records
+
+`getRecord` and `setRecordIf` (see `@leyyo/search`) keep their records in the collection
+`leyyo_search_records` of the database (`_id` the key, `value`), read by `_id`, never through Atlas
+Search. A create is `insertOne`, which the unique `_id` lets only one taker win (a duplicate key is
+`false`); a change or a removal is `updateOne` / `deleteOne` filtered on the key and the value
+expected, written when it matched. Each is one write of one document, which MongoDB applies
+atomically.
+
 ## Environment variables
 
 | Key                          | Type                 | Default                                        | Secret | Aliases |

@@ -1088,4 +1088,92 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       testMatch.same(await ofT1({ name: 'code', op: 'contains', values: ['\\'] }), ['v1']);
     });
   });
+
+  describe(`[${n}.20] records`, () => {
+    // The lease of a reindex of Velo's catalog, under a key of this run only.
+    const key = (name: string): string => `suite:${suffix}:${name}`;
+    /** A test of an engine with records; skipped on one without (`hasRecords`). */
+    const withRecords =
+      (id: string) =>
+      (title: string, body: () => Promise<void>): void => {
+        (target.gaps?.[id] === undefined ? vitestTest : vitestTest.skip)(
+          title,
+          async (context) => {
+            if (!engine.hasRecords) {
+              context.skip('the engine keeps no records');
+            }
+            await body();
+          },
+          TIMEOUT_MS,
+        );
+      };
+
+    withRecords('20.1')(
+      `[${n}.20.1] a missing record is written once; a second taker is refused`,
+      async () => {
+        const lease = key('lease-1');
+        assert.equal(await engine.getRecord(lease), undefined);
+        assert.equal(await engine.setRecordIf(lease, undefined, 'pod-a'), true);
+        assert.equal(await engine.setRecordIf(lease, undefined, 'pod-b'), false);
+        assert.equal(await engine.getRecord(lease), 'pod-a');
+        assert.equal(await engine.setRecordIf(lease, 'pod-a', undefined), true);
+      },
+    );
+
+    withRecords('20.2')(
+      `[${n}.20.2] a record is written from the value read; a stale value is refused`,
+      async () => {
+        const lease = key('lease-2');
+        await engine.setRecordIf(lease, undefined, 'pod-a|100');
+        assert.equal(await engine.setRecordIf(lease, 'pod-a|100', 'pod-b|200'), true);
+        assert.equal(await engine.setRecordIf(lease, 'pod-a|100', 'pod-c|300'), false);
+        assert.equal(await engine.getRecord(lease), 'pod-b|200');
+        assert.equal(await engine.setRecordIf(lease, 'pod-b|200', undefined), true);
+      },
+    );
+
+    withRecords('20.3')(
+      `[${n}.20.3] a record is removed only while it holds the value`,
+      async () => {
+        const lease = key('lease-3');
+        await engine.setRecordIf(lease, undefined, 'pod-a');
+        assert.equal(await engine.setRecordIf(lease, 'pod-b', undefined), false);
+        assert.equal(await engine.getRecord(lease), 'pod-a');
+        assert.equal(await engine.setRecordIf(lease, 'pod-a', undefined), true);
+        assert.equal(await engine.getRecord(lease), undefined);
+        assert.equal(await engine.setRecordIf(lease, 'pod-a', undefined), false);
+        assert.equal(await engine.setRecordIf(lease, undefined, 'pod-c'), true);
+        assert.equal(await engine.getRecord(lease), 'pod-c');
+        await engine.setRecordIf(lease, 'pod-c', undefined);
+      },
+    );
+
+    withRecords('20.4')(`[${n}.20.4] of many takers at once, one wins`, async () => {
+      const lease = key('lease-4');
+      const won = await Promise.all(
+        ['pod-a', 'pod-b', 'pod-c', 'pod-d'].map((pod) =>
+          engine.setRecordIf(lease, undefined, pod),
+        ),
+      );
+      assert.equal(won.filter((w) => w).length, 1);
+      const holder = await engine.getRecord(lease);
+      assert.ok(holder !== undefined);
+      await engine.setRecordIf(lease, holder, undefined);
+    });
+
+    test('20.5')(
+      `[${n}.20.5] a key that is no plain text, or an engine without records, is a developer error`,
+      async () => {
+        await assert.rejects(
+          engine.getRecord('lease 1'),
+          (e: unknown) =>
+            e instanceof DeveloperError &&
+            e.code ===
+              (engine.hasRecords
+                ? 'leyyo.search.invalid-record-key'
+                : 'leyyo.search.no-compare-and-set'),
+        );
+      },
+    );
+  });
 }

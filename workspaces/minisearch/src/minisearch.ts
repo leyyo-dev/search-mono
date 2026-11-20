@@ -83,6 +83,8 @@ export type MiniSearchData = Map<string, MiniSearchIndex>;
 export class SearchMinisearch extends SearchBase<MiniSearchData, SearchMinisearchOptions> {
   /** Counts facets in the process (`searchMatcher`). */
   override readonly hasFacets: boolean = true;
+  /** Keeps its records in the process, like its documents. */
+  protected override readonly keepsRecordsInProcess: boolean = true;
   /** Boosts the text fields by their weight (`boost` of a search). */
   override readonly hasFieldWeights: boolean = true;
   /** Searches the synonyms of every word of a query too (a query tree of `OR` groups). */

@@ -194,3 +194,10 @@ driver written so far.
     out as HMAC digests; nothing is built without a hook; a hook never fails the work. The drivers
     on other repos give `shareOf` the root's area; a shared root connection goes out as
     `sharedWith`.
+13. **Records and migrations** (2026-11-20). `getRecord` / `setRecordIf` write a small keyed text
+    atomically where the engine can (a version, a CAS, a duplicate key, one script; the memory of
+    the connection for the engines in the process); `hasRecords` says so. `@leyyo/search-migrate`
+    keeps its lease and history in them. Meilisearch, Typesense, Algolia, Azure AI Search and
+    Manticore have none: their migrations run only from a task of a deploy job (the user's choice
+    over refusing them or a lease in another data source), with the history a document of
+    `leyyo_migrations`.

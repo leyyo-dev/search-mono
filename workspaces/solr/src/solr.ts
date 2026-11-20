@@ -96,6 +96,33 @@ const GET_BATCH = 200;
 const WORDY = /[\p{L}\p{N}]/u;
 /** JSON in both directions. */
 const JSON_HEADERS = { Accept: 'application/json' };
+/** The collection of the records (`getRecord`, `setRecordIf`): documents `{ id, value }`. */
+const RECORDS = 'leyyo_search_records';
+/** The stored, not indexed field of a record's value. */
+const RECORD_VALUE: SolrField = {
+  name: 'value',
+  type: 'string',
+  indexed: false,
+  stored: true,
+  docValues: false,
+};
+/** The characters the XML writer of Solr escapes, by their entity. */
+const XML_ENTITIES: Readonly<Record<string, string>> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+};
+
+/**
+ * A record as the realtime get reads it: its value and its `_version_`, kept as the digits Solr
+ * sent: a version is a 64-bit number, past the integers a JavaScript number keeps exactly.
+ */
+interface SolrRecord {
+  readonly value: string;
+  readonly version: string;
+}
 
 /**
  * Apache Solr in SolrCloud mode, through the `HttpClient` of `@leyyo/http`:
@@ -116,6 +143,8 @@ export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
   /** Fuzzy terms (`word~1`, `word~2`) besides the exact words, or none. */
   override readonly hasTypoSettings: boolean = true;
   private readonly _library: SearchSolrNative;
+  /** The preparation of the records' collection per client, shared by the calls that need it. */
+  private readonly _recordsPrepared = new WeakMap<HttpClient, Promise<void>>();
 
   /** The setup of a Solr engine. */
   static create(name?: string): SearchSolrSetup {
@@ -358,6 +387,81 @@ export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
     };
   }
 
+  /**
+   * Creates the collection of the records when it is missing, like an index (one shard, one
+   * replica, no field guessing), with `value` a stored string that is not indexed (a record is only
+   * read by its id). The calls of one client share one preparation; another process that made the
+   * collection or the field at the same time is no failure.
+   */
+  protected override prepareRecords(native: HttpClient): Promise<void> {
+    let prepared = this._recordsPrepared.get(native);
+    if (prepared === undefined) {
+      prepared = this._prepareRecordsOnce(native);
+      prepared.catch(() => {
+        this._recordsPrepared.delete(native);
+      });
+      this._recordsPrepared.set(native, prepared);
+    }
+    return prepared;
+  }
+
+  /** The value of a record, read by a realtime get, so it sees the latest write without a commit. */
+  protected override async readRecord(
+    native: HttpClient,
+    key: string,
+  ): Promise<string | undefined> {
+    return (await this._recordOf(native, key))?.value;
+  }
+
+  /**
+   * Writes a record only while it holds `expected`. Atomic through the optimistic concurrency of
+   * Solr: a new record is added with `_version_: -1`, which fails with 409 when the id exists (another
+   * process made it first); a change names the `_version_` it read, and a removal deletes the id
+   * with that `_version_`, which fail with 409 when another write came in between. A failed
+   * condition is `false`.
+   */
+  protected override async writeRecordIf(
+    native: HttpClient,
+    key: string,
+    expected: string | undefined,
+    next: string | undefined,
+  ): Promise<boolean> {
+    const current = await this._recordOf(native, key);
+    if (current?.value !== expected) {
+      return false;
+    }
+    if (current === undefined && next === undefined) {
+      return true;
+    }
+    try {
+      if (next === undefined) {
+        // The version as a request parameter: a JSON body cannot carry a 64-bit number exactly.
+        await native.post(
+          `${RECORDS}/update`,
+          { delete: { id: key } },
+          {
+            ...this._signal(),
+            headers: JSON_HEADERS,
+            query: { _version_: current?.version ?? '' },
+          },
+        );
+      } else {
+        // Solr reads a `_version_` given as text as the number: the digits stay exact.
+        await native.post(
+          `${RECORDS}/update`,
+          [{ [ID]: key, [RECORD_VALUE.name]: next, _version_: current?.version ?? -1 }],
+          { ...this._signal(), headers: JSON_HEADERS },
+        );
+      }
+      return true;
+    } catch (e) {
+      if (e instanceof BaseError && e.params['status'] === 409) {
+        return false;
+      }
+      throw e;
+    }
+  }
+
   protected errorClassOf(e: unknown): SearchErrorClass | undefined {
     if (e instanceof HttpClientTimeoutError) {
       return SearchTimeoutError;
@@ -403,6 +507,82 @@ export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
       throw new SearchEngineError({ engine: this.name, op, action: query['action'] });
     }
     return response;
+  }
+
+  /**
+   * Creates the collection of the records and its field when they are missing.
+   * @throws {SearchEngineError} when Solr fails to make them and they are still missing.
+   */
+  private async _prepareRecordsOnce(native: HttpClient): Promise<void> {
+    if (!(await this.existsIndex(native, RECORDS))) {
+      try {
+        await this._collections(native, 'prepare-records', {
+          action: 'CREATE',
+          name: RECORDS,
+          numShards: 1,
+          replicationFactor: 1,
+          waitForFinalState: true,
+          'property.update.autoCreateFields': false,
+        });
+      } catch (e) {
+        if (!(await this.existsIndex(native, RECORDS))) {
+          throw e;
+        }
+      }
+    }
+    const hasValue = async (): Promise<boolean> => {
+      const response = await native.get<{ fields?: readonly SolrField[] }>(
+        `${RECORDS}/schema/fields`,
+        { ...this._signal(), headers: JSON_HEADERS },
+      );
+      return (response.body.fields ?? []).some((f) => f.name === RECORD_VALUE.name);
+    };
+    if (!(await hasValue())) {
+      try {
+        await this._addFields(native, RECORDS, [RECORD_VALUE]);
+      } catch (e) {
+        if (!(await hasValue())) {
+          throw e;
+        }
+      }
+    }
+  }
+
+  /**
+   * A record with its version by a realtime get; `undefined` when there is none. Read as XML: the
+   * JSON parser would round the 64-bit `_version_`, while XML keeps its digits as text.
+   */
+  private async _recordOf(native: HttpClient, key: string): Promise<SolrRecord | undefined> {
+    const response = await native.get(`${RECORDS}/get`, {
+      ...this._signal(),
+      headers: { Accept: 'application/xml' },
+      query: { id: key, fl: `${RECORD_VALUE.name},_version_`, wt: 'xml' },
+    });
+    const body = response.body;
+    const xml =
+      typeof body === 'string'
+        ? body
+        : body instanceof Uint8Array
+          ? new TextDecoder().decode(body)
+          : '';
+    const value = /<str name="value">([^<]*)<\/str>/.exec(xml)?.[1];
+    const version = /<long name="_version_">(-?\d+)<\/long>/.exec(xml)?.[1];
+    return value === undefined || version === undefined
+      ? undefined
+      : { value: this._unescapedXml(value), version };
+  }
+
+  /** The text of an XML element with its entities resolved. */
+  private _unescapedXml(text: string): string {
+    return text.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-z]+);/g, (entity, name: string) => {
+      if (name.startsWith('#x')) {
+        return String.fromCodePoint(Number.parseInt(name.slice(2), 16));
+      }
+      if (name.startsWith('#')) {
+        return String.fromCodePoint(Number.parseInt(name.slice(1), 10));
+      }
+      return XML_ENTITIES[name] ?? entity;
+    });
   }
 
   /** Adds fields with the Schema API; nothing for none. */

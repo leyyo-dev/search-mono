@@ -70,6 +70,8 @@ export type FlexSearchData = Map<string, FlexSearchIndex>;
 export class SearchFlex extends SearchBase<FlexSearchData, SearchFlexOptions> {
   /** Counts facets in the process (`searchMatcher`). */
   override readonly hasFacets: boolean = true;
+  /** Keeps its records in the process, like its documents. */
+  protected override readonly keepsRecordsInProcess: boolean = true;
   /** One FlexSearch index holds every text field of a document, so one language per index. */
   override readonly hasFieldLanguages: boolean = false;
   /** Searches the synonyms of every word of a query too. */

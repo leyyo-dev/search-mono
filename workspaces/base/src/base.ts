@@ -524,6 +524,10 @@ export abstract class SearchBase<
   /** The driver, e.g. `meili`. */
   readonly tech: string;
   private _native: N | undefined;
+  /** The preparation of the store of records, and the client it is for. */
+  private _recordsReady: { readonly native: N; readonly ready: Promise<void> } | undefined;
+  /** The records of an engine in the process. */
+  private readonly _processRecords = new Map<string, string>();
   /** The open in flight, so a second `connect` shares it and `close` waits for it. */
   private _connecting: Promise<void> | undefined;
   private readonly _searchSettings: SearchSettings<O, C>;
@@ -756,6 +760,114 @@ export abstract class SearchBase<
    */
   async ping(): Promise<void> {
     await this._call('ping', (n) => this.check(n));
+  }
+
+  /**
+   * Whether the engine keeps records (`getRecord`, `setRecordIf`): a write it can make
+   * conditionally (a version, a CAS, a compare in one script), or the process's own memory for an
+   * engine in the process. Meilisearch, Typesense, Algolia, Azure AI Search and Manticore have none.
+   */
+  get hasRecords(): boolean {
+    return (
+      this.keepsRecordsInProcess ||
+      (this.readRecord !== undefined && this.writeRecordIf !== undefined)
+    );
+  }
+
+  /**
+   * The value of a record: a small keyed text the driver keeps beside the indexes
+   * (`leyyo_search_records`), for leases and locks across processes (`@leyyo/search-migrate`);
+   * `undefined` when there is none.
+   * @throws {DeveloperError} `leyyo.search.invalid-record-key`, `leyyo.search.no-compare-and-set`
+   * for an engine without records (`hasRecords`).
+   * @throws {SearchUnavailableError} when the engine is not open, and the other error classes,
+   * mapped from the library's error.
+   */
+  async getRecord(key: string): Promise<string | undefined> {
+    this._checkRecords(key);
+    if (this.keepsRecordsInProcess) {
+      return this._processRecords.get(key);
+    }
+    return this._call('get-record', async (n) => {
+      await this._prepareRecords(n);
+      return this.readRecord?.(n, key);
+    });
+  }
+
+  /**
+   * Writes a record only while it holds `expected` (`undefined`: while it is missing), atomically:
+   * two processes that read the same value never both write. `next` `undefined` removes it. A
+   * write another process made at the same time is `false`, as a value that differs is.
+   * @returns Whether it was written.
+   * @throws {DeveloperError} `leyyo.search.invalid-record-key`, `leyyo.search.no-compare-and-set`.
+   * @throws {SearchUnavailableError} when the engine is not open, and the other error classes,
+   * mapped from the library's error.
+   */
+  async setRecordIf(
+    key: string,
+    expected: string | undefined,
+    next: string | undefined,
+  ): Promise<boolean> {
+    this._checkRecords(key);
+    if (this.keepsRecordsInProcess) {
+      if (this._processRecords.get(key) !== expected) {
+        return false;
+      }
+      if (next === undefined) {
+        this._processRecords.delete(key);
+      } else {
+        this._processRecords.set(key, next);
+      }
+      return true;
+    }
+    return this._call('set-record', async (n) => {
+      await this._prepareRecords(n);
+      return (await this.writeRecordIf?.(n, key, expected, next)) === true;
+    });
+  }
+
+  /**
+   * Creates the store of the records once per client; calls at the same time share the one
+   * preparation, and a failed one is tried again by the next call.
+   */
+  private async _prepareRecords(native: N): Promise<void> {
+    if (this._recordsReady?.native !== native) {
+      const ready = Promise.resolve(this.prepareRecords?.(native));
+      this._recordsReady = { native, ready };
+      ready.catch(() => {
+        if (this._recordsReady?.ready === ready) {
+          this._recordsReady = undefined;
+        }
+      });
+    }
+    await this._recordsReady.ready;
+  }
+
+  /**
+   * A record key: letters, digits and `:._-`, at most 200 characters; an engine with records.
+   * @throws {DeveloperError} `leyyo.search.invalid-record-key`, `leyyo.search.no-compare-and-set`.
+   */
+  private _checkRecords(key: string): void {
+    if (!this.hasRecords) {
+      throw new DeveloperError(
+        'leyyo.search.no-compare-and-set',
+        `${this.tech} (${this.name}) cannot write a record atomically`,
+        {
+          engine: this.name,
+          tech: this.tech,
+          hint: `${this.tech} has no conditional write (a version or a compare-and-set of a document), so two processes could both take the same lease.`,
+          fix: 'Run what needs the lease from one process: `leyyo run search.migrate` in a deploy job, not at the start of every pod.\nCheck .hasRecords in code that runs on several engines.',
+        },
+      );
+    }
+    if (!/^[A-Za-z0-9:._-]{1,200}$/.test(key)) {
+      throw new DeveloperError('leyyo.search.invalid-record-key', `Invalid record key: ${key}`, {
+        engine: this.name,
+        key,
+        hint: 'A record key is a document id in every engine, kept plain so it reads the same in each: letters, digits and :._- only.',
+        fix: "Give a key such as 'lease:migrate' or 'history'.",
+      });
+    }
   }
 
   /**
@@ -1122,6 +1234,32 @@ export abstract class SearchBase<
   ): Promise<SearchPage>;
   /** The error class of a library error; `undefined` for `SearchEngineError`. */
   protected abstract errorClassOf(e: unknown): SearchErrorClass | undefined;
+
+  /**
+   * Whether the records live in the connection's own memory: an engine in the process (memory,
+   * FlexSearch, Fuse.js, MiniSearch, Orama), which no other process shares.
+   */
+  protected readonly keepsRecordsInProcess: boolean = false;
+  /**
+   * Creates the store of the records when it is missing (an index, a collection, a table
+   * `leyyo_search_records`); once per client, before the first record is read or written. Optional.
+   */
+  protected prepareRecords?(native: N): Promise<void>;
+  /**
+   * The value of a record, `undefined` when there is none. A driver without it (and without
+   * `writeRecordIf`) has no records: `hasRecords` is false.
+   */
+  protected readRecord?(native: N, key: string): Promise<string | undefined>;
+  /**
+   * Writes a record only while it holds `expected` (`undefined`: missing), atomically; `next`
+   * `undefined` removes it. A write that lost to another (a version conflict) answers `false`.
+   */
+  protected writeRecordIf?(
+    native: N,
+    key: string,
+    expected: string | undefined,
+    next: string | undefined,
+  ): Promise<boolean>;
 
   /**
    * The error class of an HTTP status of the engine, for the drivers that talk HTTP: 401 and 403

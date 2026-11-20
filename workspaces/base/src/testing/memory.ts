@@ -38,6 +38,8 @@ export class SearchMemorySetup extends SearchSetup<SearchMemory, SearchOptions> 
 export class SearchMemory extends SearchBase<MemorySearchData> {
   /** Counts facets in the process (`searchMatcher`). */
   override readonly hasFacets: boolean = true;
+  /** Keeps its records in the process, like its documents. */
+  protected override readonly keepsRecordsInProcess: boolean = true;
   /** The setup of a memory engine. */
   static create(name?: string): SearchMemorySetup {
     return new SearchMemorySetup(

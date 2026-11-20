@@ -142,6 +142,14 @@ const QUERY = [
 /** The scope every bucket has. */
 const DEFAULT_SCOPE = '_default';
 
+/** The collection of the records (`getRecord`, `setRecordIf`), in the scope of the indexes. */
+const RECORDS = 'leyyo_search_records';
+
+/** A record's document: its value; the key is the document's key. */
+interface StoredRecord {
+  readonly value: string;
+}
+
 /** How long the engine waits between two tries of a new search index or collection. */
 const RETRY_MS = 250;
 
@@ -287,26 +295,7 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
     index: string,
     shape: SearchIndexShape,
   ): Promise<void> {
-    const manager = native.bucket.collections();
-    try {
-      // The default scope always exists, and Couchbase refuses to create it.
-      if (native.name !== DEFAULT_SCOPE) {
-        await manager.createScope(native.name);
-      }
-    } catch (e) {
-      if (!(e instanceof couchbase.ScopeExistsError)) {
-        throw e;
-      }
-    }
-    try {
-      await manager.createCollection(index, native.name);
-    } catch (e) {
-      if (!(e instanceof couchbase.CollectionExistsError)) {
-        throw e;
-      }
-    }
-    // A new collection takes requests after a moment.
-    await this._retry(index, 'ensure-index', () => native.collection(index).exists('leyyo_probe'));
+    await this._ensureCollection(native, index, 'ensure-index');
     // The Search service learns of a new collection after the data service: until then it refuses
     // the index, which is tried again.
     await this._retry(
@@ -494,6 +483,100 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
         ];
       }),
     );
+  }
+
+  /** Makes the collection of the records in the scope when it is missing, as an index's is made. */
+  protected override async prepareRecords(native: couchbase.Scope): Promise<void> {
+    await this._ensureCollection(native, RECORDS, 'prepare-records');
+  }
+
+  /** Reads the record by its key from the data service, which always has the latest write. */
+  protected override async readRecord(
+    native: couchbase.Scope,
+    key: string,
+  ): Promise<string | undefined> {
+    try {
+      return ((await native.collection(RECORDS).get(key)).content as StoredRecord).value;
+    } catch (e) {
+      if (e instanceof couchbase.DocumentNotFoundError) {
+        return undefined;
+      }
+      throw e;
+    }
+  }
+
+  /**
+   * Writes a record with the atomic operations of the data service: a create is `insert`, which
+   * only one taker of a key wins (the others get `DocumentExistsError`); a change or a removal reads
+   * the document with its CAS and `replace`s or `remove`s it with that CAS, which the server
+   * refuses (`CasMismatchError`, `DocumentNotFoundError`) when another write came in between.
+   */
+  protected override async writeRecordIf(
+    native: couchbase.Scope,
+    key: string,
+    expected: string | undefined,
+    next: string | undefined,
+  ): Promise<boolean> {
+    const collection = native.collection(RECORDS);
+    try {
+      if (expected === undefined) {
+        if (next === undefined) {
+          return !(await collection.exists(key)).exists;
+        }
+        await collection.insert(key, { value: next } satisfies StoredRecord);
+        return true;
+      }
+      const current = await collection.get(key);
+      if ((current.content as StoredRecord).value !== expected) {
+        return false;
+      }
+      if (next === undefined) {
+        await collection.remove(key, { cas: current.cas });
+      } else {
+        await collection.replace(key, { value: next } satisfies StoredRecord, { cas: current.cas });
+      }
+      return true;
+    } catch (e) {
+      if (
+        e instanceof couchbase.DocumentExistsError ||
+        e instanceof couchbase.CasMismatchError ||
+        e instanceof couchbase.DocumentNotFoundError
+      ) {
+        return false;
+      }
+      throw e;
+    }
+  }
+
+  /**
+   * Makes a collection of the store's scope (and the scope) when it is missing, and waits until it
+   * takes requests.
+   */
+  private async _ensureCollection(
+    native: couchbase.Scope,
+    name: string,
+    op: string,
+  ): Promise<void> {
+    const manager = native.bucket.collections();
+    try {
+      // The default scope always exists, and Couchbase refuses to create it.
+      if (native.name !== DEFAULT_SCOPE) {
+        await manager.createScope(native.name);
+      }
+    } catch (e) {
+      if (!(e instanceof couchbase.ScopeExistsError)) {
+        throw e;
+      }
+    }
+    try {
+      await manager.createCollection(name, native.name);
+    } catch (e) {
+      if (!(e instanceof couchbase.CollectionExistsError)) {
+        throw e;
+      }
+    }
+    // A new collection takes requests after a moment.
+    await this._retry(name, op, () => native.collection(name).exists('leyyo_probe'));
   }
 
   protected errorClassOf(e: unknown): SearchErrorClass | undefined {

@@ -77,6 +77,8 @@ export type OramaSearchData = Map<string, OramaSearchIndex>;
 export class SearchOrama extends SearchBase<OramaSearchData, SearchOramaOptions> {
   /** Counts facets in the process (`searchMatcher`). */
   override readonly hasFacets: boolean = true;
+  /** Keeps its records in the process, like its documents. */
+  protected override readonly keepsRecordsInProcess: boolean = true;
   /** The tokenizer of an index stems in one language; one language per index. */
   override readonly hasFieldLanguages: boolean = false;
   /** Boosts the text fields by their weight (`boost` of a search). */

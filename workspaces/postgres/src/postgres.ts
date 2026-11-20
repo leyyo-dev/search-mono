@@ -82,6 +82,15 @@ const TIMEOUT_STATES = new Set(['57014', '55P03']);
 /** SQLSTATE of a relation that already exists. */
 const DUPLICATE_TABLE = '42P07';
 
+/**
+ * The SQLSTATE of a unique violation: two `CREATE TABLE IF NOT EXISTS` at once may both pass the
+ * check, and the slower one fails on the catalog's unique type name.
+ */
+const UNIQUE_VIOLATION = '23505';
+
+/** The table of the records (`getRecord`, `setRecordIf`), in the schema of the index tables. */
+const RECORDS = 'leyyo_search_records';
+
 const RANGES = { gt: '>', gte: '>=', lt: '<', lte: '<=' } as const;
 
 /** The text search configuration of each language. */
@@ -421,6 +430,64 @@ export class SearchPostgres extends SearchBase<PgPool, SearchPostgresOptions> {
       }
     }
     return facets;
+  }
+
+  /** Makes the table of the records when it is missing; another process making it too is fine. */
+  protected override async prepareRecords(native: PgPool): Promise<void> {
+    try {
+      await native.query(
+        `CREATE TABLE IF NOT EXISTS ${this._table(RECORDS)} (key text PRIMARY KEY, value text NOT NULL)`,
+      );
+    } catch (e) {
+      const code = this._codeOf(e);
+      if (code !== DUPLICATE_TABLE && code !== UNIQUE_VIOLATION) {
+        throw e;
+      }
+    }
+  }
+
+  /** Reads the record's row by its primary key; a committed write is seen at once. */
+  protected override async readRecord(native: PgPool, key: string): Promise<string | undefined> {
+    const result = await native.query<{ value: string }>(
+      `SELECT value FROM ${this._table(RECORDS)} WHERE key = $1`,
+      [key],
+    );
+    return result.rows[0]?.value;
+  }
+
+  /**
+   * Writes a record in one statement, by its row count: a create is `INSERT ... ON CONFLICT DO
+   * NOTHING`, which the primary key lets only one taker win; a change or a removal is an `UPDATE` /
+   * `DELETE` on the key and the value expected. Such a statement locks the row, and one that waited
+   * for another's lock checks the value again on the row that one left, so it writes nothing when
+   * the value changed meanwhile.
+   */
+  protected override async writeRecordIf(
+    native: PgPool,
+    key: string,
+    expected: string | undefined,
+    next: string | undefined,
+  ): Promise<boolean> {
+    const table = this._table(RECORDS);
+    if (expected === undefined) {
+      if (next === undefined) {
+        return (await this.readRecord(native, key)) === undefined;
+      }
+      const result = await native.query(
+        `INSERT INTO ${table} (key, value) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING`,
+        [key, next],
+      );
+      return result.rowCount === 1;
+    }
+    const result =
+      next === undefined
+        ? await native.query(`DELETE FROM ${table} WHERE key = $1 AND value = $2`, [key, expected])
+        : await native.query(`UPDATE ${table} SET value = $3 WHERE key = $1 AND value = $2`, [
+            key,
+            expected,
+            next,
+          ]);
+    return result.rowCount === 1;
   }
 
   /** The class of `@leyyo/sql-postgres`'s mapping, as a class of this package. */
