@@ -1,4 +1,4 @@
-import { DeveloperError, networkErrors, type HookSet } from '@leyyo/core';
+import { DeveloperError, type HookSet } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
 import {
   CacheRedis,
@@ -30,6 +30,7 @@ import {
   SearchUnavailableError,
 } from '@leyyo/search';
 import { SearchRedisConfig, type SearchRedisOptions } from './config/redis.config.ts';
+import { redisErrors } from '@leyyo/util-redis';
 
 /** The options of node-redis's `createClient`, as `@leyyo/cache-redis` takes them. */
 export type RedisClientOptions = Parameters<CacheRedisSetup['native']>[0];
@@ -47,14 +48,6 @@ export class SearchRedisSetup extends SearchSetup<
   SearchRedisOptions,
   RedisClientOptions
 > {}
-
-/** The classes of node-redis for a reply of an error; a pipeline's is MultiErrorReply. */
-const REPLY_ERRORS: ReadonlySet<string> = new Set([
-  'ErrorReply',
-  'SimpleError',
-  'BlobError',
-  'MultiErrorReply',
-]);
 
 /** A reply of FT.SEARCH and FT.AGGREGATE (RESP3). */
 interface SearchReply {
@@ -639,41 +632,14 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
   }
 
   protected errorClassOf(e: unknown): SearchErrorClass | undefined {
-    if (!(e instanceof Error)) {
-      return undefined;
-    }
-    // A pipeline (`multi().exec()`) fails with a MultiErrorReply; its first failed reply says why.
-    const replies = 'replies' in e && Array.isArray(e.replies) ? (e.replies as unknown[]) : [];
-    const failed = replies.find((r) => r instanceof Error);
-    const reply = failed instanceof Error ? failed : e;
-    if (/^(WRONGPASS|NOAUTH|NOPERM)/.test(reply.message)) {
-      return SearchAuthenticationError;
-    }
-    if (reply.message.startsWith('OOM')) {
-      return SearchQuotaError;
-    }
-    // node-redis gives the replies of errors as SimpleError and BlobError, a pipeline's as
-    // MultiErrorReply.
-    const kind = e.constructor.name;
-    if (REPLY_ERRORS.has(reply.constructor.name) || REPLY_ERRORS.has(kind)) {
-      return SearchQueryError;
-    }
-    // node-redis's own errors keep the name `Error`; their class tells them apart. A command that
-    // ran out of time; a socket or a connection that timed out is a broken connection.
-    if (kind === 'TimeoutError' || kind === 'CommandTimeoutDuringMaintenanceError') {
-      return SearchTimeoutError;
-    }
-    const code = (e as { code?: unknown }).code;
-    return [e.name, kind].some(
-      (n) =>
-        n.includes('Socket') ||
-        n.includes('Timeout') ||
-        n === 'ClientClosedError' ||
-        n === 'ClientOfflineError',
-    ) ||
-      (typeof code === 'string' && networkErrors.codes.has(code))
-      ? SearchUnavailableError
-      : undefined;
+    // One classification of node-redis's failures for every driver on Redis (@leyyo/util-redis).
+    return redisErrors.classOf<SearchErrorClass>(e, {
+      authentication: SearchAuthenticationError,
+      quota: SearchQuotaError,
+      query: SearchQueryError,
+      timeout: SearchTimeoutError,
+      unavailable: SearchUnavailableError,
+    });
   }
 
   /** The query engine index of an index. */
