@@ -112,7 +112,10 @@ export class SearchMeili extends SearchBase<Meilisearch, SearchMeiliOptions> {
     const { url, apiKey } = this.resolved();
     for (const key of OWN_KEYS) {
       if ((this._library as Config)[key] !== undefined) {
-        log.warn(`${key} of .native(...) is overridden by the options`, { engine: this.name });
+        log.warn('an option of .native(...) is overridden by the options', {
+          option: key,
+          engine: this.name,
+        });
       }
     }
     const library = Object.fromEntries(

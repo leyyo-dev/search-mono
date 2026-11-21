@@ -128,7 +128,10 @@ export class SearchFuse extends SearchBase<FuseSearchData, SearchFuseOptions> {
         continue;
       }
       if ((this._library as FuseOptions)[key] !== undefined) {
-        log.warn(`${key} of .native(...) is overridden by the options`, { engine: this.name });
+        log.warn('an option of .native(...) is overridden by the options', {
+          option: key,
+          engine: this.name,
+        });
       }
       Object.assign(own, { [key]: value });
     }

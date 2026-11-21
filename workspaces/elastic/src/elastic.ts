@@ -99,7 +99,10 @@ export class SearchElastic extends SearchBase<Client, SearchElasticOptions> {
     const { nodes, apiKey, username, password } = this.resolved();
     for (const key of OWN_KEYS) {
       if ((this._library as ClientOptions)[key] !== undefined) {
-        log.warn(`${key} of .native(...) is overridden by the options`, { engine: this.name });
+        log.warn('an option of .native(...) is overridden by the options', {
+          option: key,
+          engine: this.name,
+        });
       }
     }
     const library = Object.fromEntries(

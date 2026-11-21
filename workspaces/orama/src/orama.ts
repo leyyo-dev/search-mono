@@ -121,7 +121,10 @@ export class SearchOrama extends SearchBase<OramaSearchData, SearchOramaOptions>
         options[key] !== undefined &&
         (this._library as Record<string, unknown>)[key] !== undefined
       ) {
-        log.warn(`${key} of .native(...) is overridden by the options`, { engine: this.name });
+        log.warn('an option of .native(...) is overridden by the options', {
+          option: key,
+          engine: this.name,
+        });
       }
     }
     this._newDb({ fields: {}, synonyms: [] });

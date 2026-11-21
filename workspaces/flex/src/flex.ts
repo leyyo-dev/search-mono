@@ -113,7 +113,10 @@ export class SearchFlex extends SearchBase<FlexSearchData, SearchFlexOptions> {
         continue;
       }
       if ((this._library as IndexOptions)[key] !== undefined) {
-        log.warn(`${key} of .native(...) is overridden by the options`, { engine: this.name });
+        log.warn('an option of .native(...) is overridden by the options', {
+          option: key,
+          engine: this.name,
+        });
       }
       Object.assign(own, { [key]: value });
     }

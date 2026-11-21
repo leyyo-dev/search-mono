@@ -127,7 +127,8 @@ export class SearchMinisearch extends SearchBase<MiniSearchData, SearchMinisearc
         continue;
       }
       if (given[key] !== undefined) {
-        log.warn(`searchOptions.${key} of .native(...) is overridden by the options`, {
+        log.warn('an option of .native(...) is overridden by the options', {
+          option: `searchOptions.${key}`,
           engine: this.name,
         });
       }
