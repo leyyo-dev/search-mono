@@ -286,26 +286,26 @@ The error classes the package defines.
 
 The codes of the `DeveloperError`s the package throws: a mistake in the code or its setup, never a runtime failure.
 
-| Code                              | Message                                                                     |
-| --------------------------------- | --------------------------------------------------------------------------- |
-| `leyyo.search.ambiguous-share`    | Several connections have the parameters of this search engine               |
-| `leyyo.search.attached`           | This search setup is already attached; create a new one                     |
-| `leyyo.search.duplicate-name`     | A search engine of this name is already attached                            |
-| `leyyo.search.invalid-document`   | A document id is given twice                                                |
-| `leyyo.search.invalid-id`         | An id is 1 to 200 letters, digits, - or _                                   |
-| `leyyo.search.invalid-index`      | An index name is snake_case, 3 to 63 characters                             |
-| `leyyo.search.invalid-name`       | A search engine name is kebab-case                                          |
-| `leyyo.search.invalid-record-key` | Invalid record key: ${key}                                                  |
-| `leyyo.search.invalid-spec`       | Invalid index spec: ${reason}                                               |
-| `leyyo.search.invalid-write`      | A batch size is a whole number from 1 to 10000                              |
-| `leyyo.search.missing-options`    | A search setup needs .configure(...) before .attach()                       |
-| `leyyo.search.no-compare-and-set` | ${tech} (${name}) cannot write a record atomically                          |
-| `leyyo.search.not-found`          | No search engine of this name                                               |
-| `leyyo.search.not-open`           | The native client exists once the connection is open                        |
-| `leyyo.search.repeated-option`    | .${method}() can be called once on a search setup                           |
-| `leyyo.search.unsupported-filter` | The engine has no such group or operator                                    |
-| `leyyo.search.unknown-index`      | The index is not declared in this process; call ensureIndex or define first |
-| `leyyo.search.wrong-class`        | The search engine of this name is of another class                          |
+| Code                               | Message                                                                     |
+| ---------------------------------- | --------------------------------------------------------------------------- |
+| `leyyo.search.ambiguous-share`     | Several connections have the parameters of this search engine               |
+| `leyyo.core.setup.attached`        | This search setup is already attached; create a new one                     |
+| `leyyo.search.duplicate-name`      | A search engine of this name is already attached                            |
+| `leyyo.search.invalid-document`    | A document id is given twice                                                |
+| `leyyo.search.invalid-id`          | An id is 1 to 200 letters, digits, - or _                                   |
+| `leyyo.search.invalid-index`       | An index name is snake_case, 3 to 63 characters                             |
+| `leyyo.search.invalid-name`        | A search engine name is kebab-case                                          |
+| `leyyo.search.invalid-record-key`  | Invalid record key: ${key}                                                  |
+| `leyyo.search.invalid-spec`        | Invalid index spec: ${reason}                                               |
+| `leyyo.search.invalid-write`       | A batch size is a whole number from 1 to 10000                              |
+| `leyyo.search.missing-options`     | A search setup needs .configure(...) before .attach()                       |
+| `leyyo.search.no-compare-and-set`  | ${tech} (${name}) cannot write a record atomically                          |
+| `leyyo.search.not-found`           | No search engine of this name                                               |
+| `leyyo.search.not-open`            | The native client exists once the connection is open                        |
+| `leyyo.core.setup.repeated-option` | .${method}() can be called once on a search setup                           |
+| `leyyo.search.unsupported-filter`  | The engine has no such group or operator                                    |
+| `leyyo.search.unknown-index`       | The index is not declared in this process; call ensureIndex or define first |
+| `leyyo.search.wrong-class`         | The search engine of this name is of another class                          |
 
 ## Literals
 

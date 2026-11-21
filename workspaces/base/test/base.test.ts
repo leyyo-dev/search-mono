@@ -59,7 +59,7 @@ describe('[3.2] setup', () => {
   test('[3.2.2] .configure() is called once and is required', () => {
     assert.equal(
       testTool.codeOf(() => FakeEngine.create('a').configure({}).configure({})),
-      'leyyo.search.repeated-option',
+      'leyyo.core.setup.repeated-option',
     );
     assert.equal(
       testTool.codeOf(() => FakeEngine.create('b').attach()),
