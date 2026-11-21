@@ -29,6 +29,7 @@ import {
   SearchFilterOpItems,
   type SearchFilterOp,
 } from '@leyyo/search';
+import { azureCredentials } from '@leyyo/cloud-azure';
 import {
   SearchAzureConfig,
   type SearchAzureConf,
@@ -97,7 +98,8 @@ const SEPARATORS = [',', '|', ';', '~', '^', '\t'];
 /**
  * An Azure AI Search engine: `SearchAzure.create().configure(SEARCH_AZURE_CONFIG).attach()` reads
  * `SEARCH_AZURE_*`, `.configure({ endpoint, apiKey })` or `.configure({ endpoint, credential })`
- * takes the options. An index is an Azure index, named with `-` for `_`: `id` its key, the `text`
+ * takes the options; without a key or a credential the Entra ID options of `@leyyo/cloud-azure`
+ * (or `DefaultAzureCredential`) authenticate. An index is an Azure index, named with `-` for `_`: `id` its key, the `text`
  * fields searchable, the others filterable and (when not arrays) sortable, dates as `Edm.Int64`
  * epoch milliseconds. A query finds the documents with every word of it, the last also as a
  * prefix (Lucene syntax). Azure indexes in near real time: a write shows in reads and searches
@@ -144,37 +146,39 @@ export class SearchAzure extends SearchBase<
   }
 
   /**
-   * Creates the client with the endpoint and the credential of the options and `.native(...)`.
-   * @throws {DeveloperError} `leyyo.search.azure.missing-credential` without `apiKey` and
-   * `credential`, `leyyo.search.azure.repeated-credential` with both.
+   * Creates the client with the endpoint and the credential of the options and `.native(...)`:
+   * the `credential` of the code, else the admin key `apiKey`, else the Entra ID credentials of
+   * `@leyyo/cloud-azure` (`DefaultAzureCredential` without a source).
+   * @throws {DeveloperError} `leyyo.search.azure.repeated-credential` with more than one of
+   * `credential`, `apiKey` and an Entra ID source; `leyyo.cloud.azure.*` when the Entra ID options
+   * don't fit together.
    */
   protected async open(): Promise<SearchIndexClient> {
-    const { endpoint, apiKey, credential } = this.resolved();
-    if (apiKey === undefined && credential === undefined) {
-      throw new DeveloperError(
-        'leyyo.search.azure.missing-credential',
-        'An Azure AI Search engine needs apiKey or credential',
-        {
-          engine: this.name,
-          hint: 'Azure AI Search accepts every call only with an admin key or a token credential; the engine has neither.',
-          fix: `Give the "${this.name}" engine one of the two: SEARCH_AZURE_API_KEY in the config (or .configure({ endpoint, apiKey })), or .configure({ endpoint, credential: new DefaultAzureCredential() }) in code.`,
-        },
-      );
-    }
-    if (apiKey !== undefined && credential !== undefined) {
+    const options = this.resolved();
+    const { endpoint, apiKey, credential } = options;
+    const given = [
+      credential === undefined ? undefined : 'credential',
+      apiKey === undefined ? undefined : 'apiKey',
+      azureCredentials.hasSource(options) ? 'entra-id' : undefined,
+    ].filter((i) => i !== undefined);
+    if (given.length > 1) {
       throw new DeveloperError(
         'leyyo.search.azure.repeated-credential',
-        'An Azure AI Search engine takes apiKey or credential, not both',
+        'An Azure AI Search engine takes one credential: credential, apiKey or Entra ID options',
         {
           engine: this.name,
-          hint: 'The client authenticates one way; with both it would be unclear which one the calls use.',
-          fix: `Keep one on the "${this.name}" engine: remove apiKey (and SEARCH_AZURE_API_KEY) to use the credential, or remove credential from .configure(...) to use the key.`,
+          given,
+          hint: 'The client authenticates one way; with more it would be unclear which one the calls use.',
+          fix: `Keep one on the "${this.name}" engine: credential in .configure(...), SEARCH_AZURE_API_KEY, or the Entra ID options (SEARCH_AZURE_CLIENT_SECRET, _CLIENT_CERTIFICATE_PATH, _FEDERATED_TOKEN_FILE, _MANAGED_IDENTITY_CLIENT_ID).`,
         },
       );
     }
     const client = new SearchIndexClient(
       endpoint,
-      credential ?? new AzureKeyCredential(apiKey ?? ''),
+      credential ??
+        (apiKey === undefined
+          ? azureCredentials.credentialOf(options)
+          : new AzureKeyCredential(apiKey)),
       this._library,
     );
     await client.getServiceStatistics();

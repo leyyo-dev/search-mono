@@ -39,6 +39,8 @@ import { SEARCH_AZURE_CONFIG, SearchAzure } from '@leyyo/search-azure';
 
 SearchAzure.configure(SEARCH_AZURE_CONFIG); // reads SEARCH_AZURE_*
 SearchAzure.named('docs').configure({ endpoint, apiKey: adminKey });
+// or the Entra ID options of @leyyo/cloud-azure (DefaultAzureCredential without any)
+SearchAzure.named('logs').configure({ endpoint, managedIdentityClientId });
 // or a token credential of @azure/identity, with the options of the clients
 SearchAzure.create('docs')
   .configure({ endpoint, credential: new DefaultAzureCredential() })
@@ -46,17 +48,21 @@ SearchAzure.create('docs')
   .attach();
 ```
 
-| Key                       | Field       | Notes                       |
-| ------------------------- | ----------- | --------------------------- |
-| `SEARCH_AZURE_ENDPOINT`   | `endpoint`  | required                    |
-| `SEARCH_AZURE_API_KEY`    | `apiKey`    | required, secret; admin key |
-| `SEARCH_AZURE_TIMEOUT_MS` | `timeoutMs` | how long a call may take    |
+| Key                       | Field       | Notes                    |
+| ------------------------- | ----------- | ------------------------ |
+| `SEARCH_AZURE_ENDPOINT`   | `endpoint`  | required                 |
+| `SEARCH_AZURE_API_KEY`    | `apiKey`    | secret; admin key        |
+| `SEARCH_AZURE_TIMEOUT_MS` | `timeoutMs` | how long a call may take |
 
 An engine named other than `main` reads `SEARCH_AZURE_<NAME>_*`. The Azure library reads no
-environment variable of its own, so there are no aliases. A credential object (`credential`, a
-token credential of `@azure/identity` or a key credential) comes only from code, instead of
-`apiKey`: the options take one of the two, never both (`SearchAzureConf` is what the config
-carries, `SearchAzureOptions` adds `credential`). `.native(...)` takes the options of the clients
+environment variable of its own, so there are no aliases. The engine authenticates one way: a
+credential object (`credential`, a token credential of `@azure/identity` or a key credential,
+from code only), the admin key `apiKey`, or the Entra ID options of `@leyyo/cloud-azure`
+(`SEARCH_AZURE_TENANT_ID`, `_CLIENT_ID`, `_CLIENT_SECRET`, `_CLIENT_CERTIFICATE_PATH`,
+`_CLIENT_CERTIFICATE_PASSWORD`, `_FEDERATED_TOKEN_FILE`, `_MANAGED_IDENTITY_CLIENT_ID`,
+`_AUTHORITY_HOST`); without any of them `DefaultAzureCredential`. More than one is
+`leyyo.search.azure.repeated-credential` (`SearchAzureConf` is what the config carries,
+`SearchAzureOptions` adds `credential`). `.native(...)` takes the options of the clients
 (retries, proxy, user agent, the API version, an HTTP client of its own).
 
 The credential needs the rights to read the service statistics, make, change and delete indexes,
@@ -122,11 +128,19 @@ client of the SDK.
 
 ## Environment variables
 
-| Key                       | Type                 | Default    | Secret | Aliases |
-| ------------------------- | -------------------- | ---------- | ------ | ------- |
-| `SEARCH_AZURE_ENDPOINT`   | text                 | (required) |        |         |
-| `SEARCH_AZURE_API_KEY`    | text                 | (required) | secret |         |
-| `SEARCH_AZURE_TIMEOUT_MS` | integer \| undefined | (optional) |        |         |
+| Key                                        | Type                 | Default    | Secret | Aliases |
+| ------------------------------------------ | -------------------- | ---------- | ------ | ------- |
+| `SEARCH_AZURE_ENDPOINT`                    | text                 | (required) |        |         |
+| `SEARCH_AZURE_API_KEY`                     | text \| undefined    | (optional) | secret |         |
+| `SEARCH_AZURE_TENANT_ID`                   | text \| undefined    | (optional) |        |         |
+| `SEARCH_AZURE_CLIENT_ID`                   | text \| undefined    | (optional) |        |         |
+| `SEARCH_AZURE_CLIENT_SECRET`               | text \| undefined    | (optional) | secret |         |
+| `SEARCH_AZURE_CLIENT_CERTIFICATE_PATH`     | text \| undefined    | (optional) |        |         |
+| `SEARCH_AZURE_CLIENT_CERTIFICATE_PASSWORD` | text \| undefined    | (optional) | secret |         |
+| `SEARCH_AZURE_FEDERATED_TOKEN_FILE`        | text \| undefined    | (optional) |        |         |
+| `SEARCH_AZURE_MANAGED_IDENTITY_CLIENT_ID`  | text \| undefined    | (optional) |        |         |
+| `SEARCH_AZURE_AUTHORITY_HOST`              | text \| undefined    | (optional) |        |         |
+| `SEARCH_AZURE_TIMEOUT_MS`                  | integer \| undefined | (optional) |        |         |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
 
@@ -138,10 +152,9 @@ The package defines no error classes.
 
 The codes of the `DeveloperError`s the package throws: a mistake in the code or its setup, never a runtime failure.
 
-| Code                                     | Message                                                        |
-| ---------------------------------------- | -------------------------------------------------------------- |
-| `leyyo.search.azure.missing-credential`  | An Azure AI Search engine needs apiKey or credential           |
-| `leyyo.search.azure.repeated-credential` | An Azure AI Search engine takes apiKey or credential, not both |
+| Code                                     | Message                                                                                |
+| ---------------------------------------- | -------------------------------------------------------------------------------------- |
+| `leyyo.search.azure.repeated-credential` | An Azure AI Search engine takes one credential: credential, apiKey or Entra ID options |
 
 ## Literals
 

@@ -1,6 +1,6 @@
 import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { config, ConfigLoadError, DeveloperError, envSource, registry, Sealed } from '@leyyo/core';
+import { config, DeveloperError, envSource, registry, Sealed } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   SearchAuthenticationError,
@@ -12,6 +12,7 @@ import {
   searches,
 } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing';
+import { azureCredentials } from '@leyyo/cloud-azure';
 import {
   azure,
   SEARCH_AZURE_CONFIG,
@@ -593,12 +594,50 @@ describe('[3.2] config', () => {
     });
   });
 
-  test('[3.2.2] a missing API key stops connect with the config error', async () => {
+  test('[3.2.2] without an API key the Entra ID credential of @leyyo/cloud-azure signs the calls', async () => {
     vi.stubEnv('SEARCH_AZURE_ENDPOINT', 'https://test.search.windows.net');
     vi.stubEnv('SEARCH_AZURE_API_KEY', undefined);
-    const engine = SearchAzure.create().configure(SEARCH_AZURE_CONFIG).attach();
-    config.load({ sources: [envSource()] });
-    await assert.rejects(engine.connect(), ConfigLoadError);
+    vi.stubEnv('SEARCH_AZURE_MANAGED_IDENTITY_CLIENT_ID', 'search-identity');
+    const asked: unknown[] = [];
+    const credentialOf = vi.spyOn(azureCredentials, 'credentialOf').mockImplementation((o) => {
+      asked.push(o.managedIdentityClientId);
+      return {
+        getToken: () =>
+          Promise.resolve({ token: 'entra-token', expiresOnTimestamp: Date.now() + 3_600_000 }),
+      };
+    });
+    const authorizations: (string | undefined)[] = [];
+    const engine = SearchAzure.create()
+      .configure(SEARCH_AZURE_CONFIG)
+      .native({
+        retryOptions: { maxRetries: 0 },
+        httpClient: {
+          sendRequest: (request: HttpRequest) => {
+            authorizations.push(request.headers.get('authorization'));
+            const [status, body] = defaults({
+              method: request.method,
+              path: new URL(request.url).pathname,
+              body: undefined,
+            });
+            return Promise.resolve({
+              request,
+              status,
+              headers: jsonHeaders(),
+              bodyAsText: body === undefined ? '' : JSON.stringify(body),
+            });
+          },
+        },
+      })
+      .attach();
+    try {
+      config.load({ sources: [envSource()] });
+      await engine.connect();
+      assert.deepEqual(asked, ['search-identity']);
+      assert.equal(authorizations[0], 'Bearer entra-token');
+      await engine.close();
+    } finally {
+      credentialOf.mockRestore();
+    }
   });
 
   test('[3.2.3] a named engine reads SEARCH_AZURE_<NAME>_*', () => {
@@ -612,15 +651,17 @@ describe('[3.2] config', () => {
     });
   });
 
-  test('[3.2.4] options need the API key or a credential, not both', async () => {
-    const neither = SearchAzure.create('neither')
-      .configure({ endpoint: 'https://test.search.windows.net' })
+  test('[3.2.4] options take one of the API key, a credential and the Entra ID options', async () => {
+    const keyAndEntra = SearchAzure.create('key-and-entra')
+      .configure({
+        endpoint: 'https://test.search.windows.net',
+        apiKey: 'key',
+        managedIdentityClientId: 'search-identity',
+      })
       .attach();
     await assert.rejects(
-      neither.connect(),
-      testMatch.error({
-        code: 'leyyo.search.azure.missing-credential',
-      }),
+      keyAndEntra.connect(),
+      testMatch.error({ code: 'leyyo.search.azure.repeated-credential' }),
     );
     const both = SearchAzure.create('both')
       .configure({
@@ -653,5 +694,20 @@ describe('[3.2] config', () => {
       fields.filter((f) => registry.has(SearchAzureConfig, sealed, f)),
       ['endpoint', 'apiKey'],
     );
+  });
+
+  test('[3.2.7] the Entra ID fields of @leyyo/cloud-azure are read under SEARCH_AZURE_*', () => {
+    vi.stubEnv('SEARCH_AZURE_ENDPOINT', 'https://test.search.windows.net');
+    vi.stubEnv('SEARCH_AZURE_TENANT_ID', 'tenant');
+    vi.stubEnv('SEARCH_AZURE_CLIENT_ID', 'app');
+    vi.stubEnv('SEARCH_AZURE_CLIENT_SECRET', 'secret');
+    const engine = SearchAzure.create().configure(SEARCH_AZURE_CONFIG).attach();
+    config.load({ sources: [envSource()] });
+    testMatch.like(engine.$leyyo.options(), {
+      tenantId: 'tenant',
+      clientId: 'app',
+      clientSecret: 'secret',
+    });
+    assert.equal(registry.has(SearchAzureConfig, registry.get(Sealed), 'clientSecret'), true);
   });
 });
