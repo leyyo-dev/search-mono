@@ -8,12 +8,11 @@ import {
   OnShutdown,
 } from '@leyyo/core';
 import { SearchUnavailableError } from './search-unavailable.error.ts';
-import { searches, type SearchPoolImpl } from './pool.ts';
+import { searches } from './pool.ts';
 
 const log = logger.named('leyyo.search.SearchHost');
 
 // The pool with the methods the package uses itself.
-const enginePool = searches as SearchPoolImpl;
 
 /**
  * Puts the search engines into the lifecycle: they open at bootstrap and close at shutdown.
@@ -30,9 +29,9 @@ export class SearchHost {
    */
   @OnBootstrap()
   async connect(): Promise<void> {
-    enginePool.verify();
+    searches.$leyyo.verify();
     await Promise.all(
-      enginePool.list().map((d) =>
+      searches.list().map((d) =>
         connections.open({
           area: 'search',
           name: d.name,
@@ -52,7 +51,7 @@ export class SearchHost {
   @OnShutdown()
   async close(): Promise<void> {
     connections.stop('search');
-    const list = enginePool.list();
+    const list = searches.list();
     const results = await Promise.allSettled(list.map((d) => d.close()));
     // A failed close may lose data (a store that writes on close); it is never silent.
     results.forEach((r, index) => {
@@ -64,7 +63,7 @@ export class SearchHost {
 
   /** A non-critical check per connection, registered once per process. */
   private _registerChecks(): void {
-    for (const connection of enginePool.list()) {
+    for (const connection of searches.list()) {
       const name = `search-${connection.name}`;
       if (!healthChecks.has(name)) {
         healthChecks.register({

@@ -11,10 +11,9 @@ import {
 } from '@leyyo/core';
 import { SEARCH_DEFAULT_NAME, type SearchBase, type SearchSettings } from './base.ts';
 import type { SearchHook } from './hooks.ts';
-import { searches, type SearchPoolImpl } from './pool.ts';
+import { searches } from './pool.ts';
 
 // The pool with the methods the package uses itself.
-const enginePool = searches as SearchPoolImpl;
 
 /**
  * Creates a search engine from where its settings come from, its name, `.native(...)` and its
@@ -75,7 +74,7 @@ export class SearchSetup<D extends SearchBase, O extends object, C extends objec
       owner: '@leyyo/search',
       skipCreator: true,
     });
-    enginePool.track(this);
+    searches.$leyyo.track(this);
   }
 
   /**
@@ -150,7 +149,7 @@ export class SearchSetup<D extends SearchBase, O extends object, C extends objec
       owner: '@leyyo/search',
     });
     const engine = this._build();
-    enginePool.add(this, engine);
+    searches.$leyyo.add(this, engine);
     return engine;
   }
 
@@ -163,7 +162,7 @@ export class SearchSetup<D extends SearchBase, O extends object, C extends objec
       build: () => {
         this._assertOpen();
         const engine = this._build();
-        enginePool.untrack(this);
+        searches.$leyyo.untrack(this);
         return engine;
       },
     };

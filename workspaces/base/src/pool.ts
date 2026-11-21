@@ -43,10 +43,63 @@ export interface SearchPool {
   hook(hook: SearchHook | HookTransport, options?: HookAddOptions): void;
   /** Only for tests: forgets every connection, setup and hook without closing them. */
   $testReset(): void;
+  /**
+   * Members only leyyo packages use.
+   * @internal
+   */
+  readonly $leyyo: SearchPoolLeyyo;
+}
+
+/**
+ * The members of `SearchPool` only leyyo packages use: its `$leyyo` view.
+ * @internal
+ */
+interface SearchPoolLeyyo {
+  /** Remembers a setup until it is attached. */
+  track(setup: object): void;
+
+  /** Forgets a setup that was built outside the pool (`SearchSetup.$leyyo.build()`). */
+  untrack(setup: object): void;
+
+  /**
+   * Adds an attached connection.
+   * @throws {DeveloperError} `leyyo.search.duplicate-name`.
+   */
+  add(setup: object, engine: SearchBase): void;
+
+  /**
+   * Attaches every setup left without `.attach()`, in the order they were created; the host calls
+   * it before it opens the connections.
+   */
+  verify(): void;
 }
 
 /** The pool with the methods the package uses itself; not exported from the package. */
-export class SearchPoolImpl implements SearchPool {
+class SearchPoolImpl implements SearchPool {
+  private _view: SearchPoolLeyyo | undefined;
+
+  /**
+   * Members only leyyo packages use.
+   * @internal
+   */
+  get $leyyo(): SearchPoolLeyyo {
+    this._view ??= {
+      track: (setup) => {
+        this._track(setup);
+      },
+      untrack: (setup) => {
+        this._untrack(setup);
+      },
+      add: (setup, engine) => {
+        this._add(setup, engine);
+      },
+      verify: () => {
+        this._verify();
+      },
+    };
+    return this._view;
+  }
+
   private readonly _engines = new Map<string, SearchBase>();
   private readonly _pending = new Set<object>();
 
@@ -103,12 +156,12 @@ export class SearchPoolImpl implements SearchPool {
   }
 
   /** Remembers a setup until it is attached. */
-  track(setup: object): void {
+  private _track(setup: object): void {
     this._pending.add(setup);
   }
 
   /** Forgets a setup that was built outside the pool (`SearchSetup.$leyyo.build()`). */
-  untrack(setup: object): void {
+  private _untrack(setup: object): void {
     this._pending.delete(setup);
   }
 
@@ -116,7 +169,7 @@ export class SearchPoolImpl implements SearchPool {
    * Adds an attached connection.
    * @throws {DeveloperError} `leyyo.search.duplicate-name`.
    */
-  add(setup: object, engine: SearchBase): void {
+  private _add(setup: object, engine: SearchBase): void {
     this._pending.delete(setup);
     if (this._engines.has(engine.name)) {
       throw new DeveloperError(
@@ -136,7 +189,7 @@ export class SearchPoolImpl implements SearchPool {
    * Attaches every setup left without `.attach()`, in the order they were created; the host calls
    * it before it opens the connections.
    */
-  verify(): void {
+  private _verify(): void {
     for (const setup of [...this._pending]) {
       (setup as { attach(): unknown }).attach();
     }
