@@ -22,6 +22,18 @@
 <!-- banner:end -->
 <!-- prettier-ignore-end -->
 
+🟩 leyyo
+🟩 search
+🟩 database
+🟩 migration
+🟩 seed
+🟩 reindex
+
+🟦 typescript
+
+🟥 x-be-component
+🟥 x-mr-child
+
 # @leyyo/search-migrate
 
 Versioned changes (migrations) and starting data (seeds) of the search engines of
