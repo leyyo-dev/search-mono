@@ -1,4 +1,4 @@
-// samet-define:literal
+// leyyo-define:literal
 const ITEMS = ['text', 'keyword', 'number', 'boolean', 'date'] as const;
 /**
  * The type of an index field: `text` is searched by the query of a search; `keyword`, `number`,
