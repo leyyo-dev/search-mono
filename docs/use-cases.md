@@ -84,7 +84,7 @@ const result = await catalog.search('products', {
   where: [
     {
       or: [
-        { name: 'brand', op: 'eq', values: ['acme'] },
+        { name: 'brand', op: 'eq', values: ['corvelli'] },
         { name: 'price', op: 'lt', values: [10] },
       ],
     },
