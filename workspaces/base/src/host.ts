@@ -37,7 +37,7 @@ export class SearchHost {
           area: 'search',
           name: d.name,
           open: () => d.connect(),
-          probe: () => (d.isConnected ? d.ping() : d.connect()),
+          probe: () => connections.probe(d),
           unavailable: () => new SearchUnavailableError({ engine: d.name, op: 'down' }),
         }),
       ),
