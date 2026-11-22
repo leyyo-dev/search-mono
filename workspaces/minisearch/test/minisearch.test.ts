@@ -9,7 +9,7 @@ import { MiniSearch, SEARCH_MINISEARCH_CONFIG, SearchMinisearch } from '@leyyo/s
 // MiniSearch runs in the process, so the shared suite always runs.
 searchSuite(2, { attach: (name) => SearchMinisearch.create(name).configure({}).attach() });
 
-describe('[3.1] MiniSearch', () => {
+describe('MiniSearch', () => {
   afterEach(() => {
     searches.$testReset();
   });
@@ -28,7 +28,7 @@ describe('[3.1] MiniSearch', () => {
   const ids = async (engine: SearchMinisearch, query: string): Promise<string[]> =>
     (await engine.search('docs', { query })).items.map((d) => d.id);
 
-  test('[3.1.1] matches the words of a query across the text fields and array items', async () => {
+  test('[search-t244] matches the words of a query across the text fields and array items', async () => {
     const engine = await open('across');
     await engine.upsert('docs', [
       { id: 'a', title: 'Harbor', notes: ['old town', 'sea walls'] },
@@ -40,7 +40,7 @@ describe('[3.1] MiniSearch', () => {
     await engine.close();
   });
 
-  test('[3.1.2] only the last word of a query is a prefix', async () => {
+  test('[search-t245] only the last word of a query is a prefix', async () => {
     const engine = await open('prefix');
     await engine.upsert('docs', [{ id: 'a', title: 'Lighthouse keeper' }]);
     testMatch.same(await ids(engine, 'lighthouse kee'), ['a']);
@@ -48,7 +48,7 @@ describe('[3.1] MiniSearch', () => {
     await engine.close();
   });
 
-  test('[3.1.3] an upsert and a delete change what queries find', async () => {
+  test('[search-t246] an upsert and a delete change what queries find', async () => {
     const engine = await open('changes');
     await engine.upsert('docs', [
       { id: 'a', title: 'Mountain cabin' },
@@ -64,7 +64,7 @@ describe('[3.1] MiniSearch', () => {
     await engine.close();
   });
 
-  test('[3.1.4] a new text field is indexed for the documents already there', async () => {
+  test('[search-t247] a new text field is indexed for the documents already there', async () => {
     const engine = await open('rebuilt');
     await engine.upsert('docs', [{ id: 'a', title: 'Harbor', summary: 'lighthouse keeper' }]);
     testMatch.same(await ids(engine, 'keeper'), []);
@@ -73,7 +73,7 @@ describe('[3.1] MiniSearch', () => {
     await engine.close();
   });
 
-  test('[3.1.5] takes the search options of MiniSearch, but always every word', async () => {
+  test('[search-t248] takes the search options of MiniSearch, but always every word', async () => {
     const engine = SearchMinisearch.create('fuzzy')
       .configure({ fuzzy: 0.2 })
       .native({ searchOptions: { combineWith: 'OR' } })
@@ -89,7 +89,7 @@ describe('[3.1] MiniSearch', () => {
     await engine.close();
   });
 
-  test('[3.1.6] documents are gone after close', async () => {
+  test('[search-t249] documents are gone after close', async () => {
     const engine = await open('gone');
     await engine.upsert('docs', [{ id: 'a', title: 'x' }]);
     await engine.close();
@@ -99,7 +99,7 @@ describe('[3.1] MiniSearch', () => {
     await engine.close();
   });
 
-  test('[3.1.7] a query on an index without text fields finds nothing', async () => {
+  test('[search-t250] a query on an index without text fields finds nothing', async () => {
     const engine = SearchMinisearch.create('textless').configure({}).attach();
     await engine.connect();
     await engine.ensureIndex('codes', { fields: { code: 'keyword' } });
@@ -114,7 +114,7 @@ describe('[3.1] MiniSearch', () => {
     await engine.close();
   });
 
-  test('[3.1.8] synonyms of a second ensureIndex apply in place; the last word stays a prefix', async () => {
+  test('[search-t251] synonyms of a second ensureIndex apply in place; the last word stays a prefix', async () => {
     const engine = SearchMinisearch.create('same').configure({}).attach();
     await engine.connect();
     await engine.ensureIndex('rooms', { fields: { name: 'text' } });
@@ -139,14 +139,14 @@ describe('[3.1] MiniSearch', () => {
   });
 });
 
-describe('[3.2] config', () => {
+describe('config', () => {
   afterEach(() => {
     searches.$testReset();
     config.$testReset();
     vi.unstubAllEnvs();
   });
 
-  test('[3.2.1] reads SEARCH_MINISEARCH_*', () => {
+  test('[search-t252] reads SEARCH_MINISEARCH_*', () => {
     vi.stubEnv('SEARCH_MINISEARCH_FUZZY', '0.2');
     vi.stubEnv('SEARCH_MINISEARCH_MAX_FUZZY', '2');
     vi.stubEnv('SEARCH_MINISEARCH_PREFIX', 'true');
@@ -161,7 +161,7 @@ describe('[3.2] config', () => {
     });
   });
 
-  test('[3.2.2] a named engine reads SEARCH_MINISEARCH_<NAME>_*', () => {
+  test('[search-t253] a named engine reads SEARCH_MINISEARCH_<NAME>_*', () => {
     vi.stubEnv('SEARCH_MINISEARCH_FUZZY', '0.4');
     vi.stubEnv('SEARCH_MINISEARCH_DOCS_FUZZY', '0.1');
     const engine = SearchMinisearch.create('docs').configure(SEARCH_MINISEARCH_CONFIG).attach();
@@ -169,7 +169,7 @@ describe('[3.2] config', () => {
     testMatch.like(engine.$leyyo.options(), { fuzzy: 0.1 });
   });
 
-  test('[3.2.3] prefix true makes every word a prefix; the options win over .native(...)', async () => {
+  test('[search-t254] prefix true makes every word a prefix; the options win over .native(...)', async () => {
     const engine = SearchMinisearch.create('prefix')
       .configure({ prefix: true })
       // prefix is no option of .native(...); given anyway, the one of the options wins.

@@ -9,7 +9,7 @@ import { orama, SEARCH_ORAMA_CONFIG, SearchOrama, SearchOramaConfig } from '@ley
 // Orama runs in the process, so the shared suite always runs.
 searchSuite(2, { attach: (name) => SearchOrama.create(name).configure({}).attach() });
 
-describe('[3.1] Orama', () => {
+describe('Orama', () => {
   afterEach(() => {
     searches.$testReset();
   });
@@ -28,7 +28,7 @@ describe('[3.1] Orama', () => {
   const ids = async (engine: SearchOrama, query: string): Promise<string[]> =>
     (await engine.search('docs', { query })).items.map((d) => d.id);
 
-  test('[3.1.1] matches the words of a query across the text fields and array items', async () => {
+  test('[search-t278] matches the words of a query across the text fields and array items', async () => {
     const engine = await open('across');
     await engine.upsert('docs', [
       { id: 'a', title: 'Harbor', notes: ['old town', 'sea walls'] },
@@ -40,7 +40,7 @@ describe('[3.1] Orama', () => {
     await engine.close();
   });
 
-  test('[3.1.2] an upsert and a delete change what queries find', async () => {
+  test('[search-t279] an upsert and a delete change what queries find', async () => {
     const engine = await open('changes');
     await engine.upsert('docs', [
       { id: 'a', title: 'Mountain cabin' },
@@ -56,7 +56,7 @@ describe('[3.1] Orama', () => {
     await engine.close();
   });
 
-  test('[3.1.3] a new text field is indexed for the documents already there', async () => {
+  test('[search-t280] a new text field is indexed for the documents already there', async () => {
     const engine = await open('rebuilt');
     await engine.upsert('docs', [{ id: 'a', title: 'Harbor', summary: 'lighthouse keeper' }]);
     testMatch.same(await ids(engine, 'keeper'), []);
@@ -65,7 +65,7 @@ describe('[3.1] Orama', () => {
     await engine.close();
   });
 
-  test('[3.1.4] ranks by score without a sort, and takes the tolerance of Orama', async () => {
+  test('[search-t281] ranks by score without a sort, and takes the tolerance of Orama', async () => {
     const engine = await open('ranked');
     await engine.upsert('docs', [
       { id: 'a', title: 'A quiet harbor between hills, fields and long forgotten roads' },
@@ -82,7 +82,7 @@ describe('[3.1] Orama', () => {
     await tolerant.close();
   });
 
-  test('[3.1.5] stop words of the tokenizer drop out of the query', async () => {
+  test('[search-t282] stop words of the tokenizer drop out of the query', async () => {
     const engine = SearchOrama.create('stops')
       .configure({})
       .native({ components: { tokenizer: { stopWords: ['the'] } } })
@@ -98,7 +98,7 @@ describe('[3.1] Orama', () => {
     await engine.close();
   });
 
-  test('[3.1.6] documents are gone after close, and the database is Orama', async () => {
+  test('[search-t283] documents are gone after close, and the database is Orama', async () => {
     const engine = await open('gone');
     await engine.upsert('docs', [{ id: 'a', title: 'x' }]);
     assert.equal(orama.count(engine.native.get('docs')?.db ?? orama.create({ schema: {} })), 1);
@@ -109,7 +109,7 @@ describe('[3.1] Orama', () => {
     await engine.close();
   });
 
-  test('[3.1.7] a query on an index without text fields finds nothing', async () => {
+  test('[search-t284] a query on an index without text fields finds nothing', async () => {
     const engine = SearchOrama.create('textless').configure({}).attach();
     await engine.connect();
     await engine.ensureIndex('codes', { fields: { code: 'keyword' } });
@@ -124,7 +124,7 @@ describe('[3.1] Orama', () => {
     await engine.close();
   });
 
-  test('[3.1.8] synonyms of a second ensureIndex apply in place; the last word stays a prefix', async () => {
+  test('[search-t285] synonyms of a second ensureIndex apply in place; the last word stays a prefix', async () => {
     const engine = SearchOrama.create('same').configure({}).attach();
     await engine.connect();
     await engine.ensureIndex('rooms', { fields: { name: 'text' } });
@@ -149,14 +149,14 @@ describe('[3.1] Orama', () => {
   });
 });
 
-describe('[3.2] config', () => {
+describe('config', () => {
   afterEach(() => {
     searches.$testReset();
     config.$testReset();
     vi.unstubAllEnvs();
   });
 
-  test('[3.2.1] reads SEARCH_ORAMA_*', () => {
+  test('[search-t286] reads SEARCH_ORAMA_*', () => {
     vi.stubEnv('SEARCH_ORAMA_LANGUAGE', 'turkish');
     vi.stubEnv('SEARCH_ORAMA_TOLERANCE', '1');
     vi.stubEnv('SEARCH_ORAMA_TIMEOUT_MS', '500');
@@ -169,7 +169,7 @@ describe('[3.2] config', () => {
     });
   });
 
-  test('[3.2.2] a named engine reads SEARCH_ORAMA_<NAME>_*', () => {
+  test('[search-t287] a named engine reads SEARCH_ORAMA_<NAME>_*', () => {
     vi.stubEnv('SEARCH_ORAMA_TOLERANCE', '2');
     vi.stubEnv('SEARCH_ORAMA_DOCS_TOLERANCE', '1');
     const engine = SearchOrama.create('docs').configure(SEARCH_ORAMA_CONFIG).attach();
@@ -177,13 +177,13 @@ describe('[3.2] config', () => {
     testMatch.like(engine.$leyyo.options(), { tolerance: 1 });
   });
 
-  test('[3.2.3] a language Orama does not know stops connect', async () => {
+  test('[search-t288] a language Orama does not know stops connect', async () => {
     const engine = SearchOrama.create('klingon').configure({ language: 'klingon' }).attach();
     await assert.rejects(engine.connect(), SearchEngineError);
     assert.equal(engine.isConnected, false);
   });
 
-  test('[3.2.4] the tolerance of the options wins over one of .native(...)', async () => {
+  test('[search-t289] the tolerance of the options wins over one of .native(...)', async () => {
     const engine = SearchOrama.create('native')
       .configure({ tolerance: 0 })
       // tolerance is no option of .native(...); given anyway, the one of the options wins.
@@ -196,7 +196,7 @@ describe('[3.2] config', () => {
     await engine.close();
   });
 
-  test('[3.2.5] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
+  test('[search-t290] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
     const sealed = registry.get(Sealed);
     const fields: (keyof SearchOramaConfig)[] = ['language', 'tolerance', 'timeoutMs'];
     testMatch.same(

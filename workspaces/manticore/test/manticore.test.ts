@@ -26,16 +26,16 @@ const attach = (name: string): SearchManticore =>
     .configure({ url: url ?? '' })
     .attach();
 
-describe.skipIf(url === undefined)('[2] the shared suite on Manticore Search', () => {
+describe.skipIf(url === undefined)('the shared suite on Manticore Search', () => {
   searchSuite(2, { attach });
 });
 
-describe('[3.1] Manticore Search', { timeout: 60_000 }, () => {
+describe('Manticore Search', { timeout: 60_000 }, () => {
   afterEach(() => {
     searches.$testReset();
   });
 
-  test('[3.1.1] a server that cannot be reached stops connect', async () => {
+  test('[search-t221] a server that cannot be reached stops connect', async () => {
     const engine = SearchManticore.create('missing')
       .configure({ url: 'http://127.0.0.1:1' })
       .native({ timeout: 1000 })
@@ -45,7 +45,7 @@ describe('[3.1] Manticore Search', { timeout: 60_000 }, () => {
   });
 
   test.skipIf(url === undefined)(
-    '[3.1.2] keeps quotes, backslashes and the case of keywords and ids exact',
+    '[search-t222] keeps quotes, backslashes and the case of keywords and ids exact',
     async () => {
       const engine = attach('quoting');
       await engine.connect();
@@ -92,7 +92,7 @@ describe('[3.1] Manticore Search', { timeout: 60_000 }, () => {
   );
 
   test.skipIf(url === undefined)(
-    '[3.1.3] a document without a field meets the negations and sorts last',
+    '[search-t223] a document without a field meets the negations and sorts last',
     async () => {
       const engine = attach('missing-fields');
       await engine.connect();
@@ -138,7 +138,7 @@ describe('[3.1] Manticore Search', { timeout: 60_000 }, () => {
   );
 
   test.skipIf(url === undefined)(
-    '[3.1.4] a write to a missing index fails instead of making it',
+    '[search-t224] a write to a missing index fails instead of making it',
     async () => {
       const engine = attach('no-index');
       await engine.connect();
@@ -156,7 +156,7 @@ describe('[3.1] Manticore Search', { timeout: 60_000 }, () => {
   );
 
   test.skipIf(url === undefined)(
-    '[3.1.5] synonyms of a second ensureIndex apply in place; the last word stays a prefix',
+    '[search-t225] synonyms of a second ensureIndex apply in place; the last word stays a prefix',
     async () => {
       const engine = attach('same');
       await engine.connect();
@@ -185,14 +185,14 @@ describe('[3.1] Manticore Search', { timeout: 60_000 }, () => {
   );
 });
 
-describe('[3.2] config', () => {
+describe('config', () => {
   afterEach(() => {
     searches.$testReset();
     config.$testReset();
     vi.unstubAllEnvs();
   });
 
-  test('[3.2.1] reads SEARCH_MANTICORE_*, and SEARCH_MANTICORE_<NAME>_* for a named engine', () => {
+  test('[search-t226] reads SEARCH_MANTICORE_*, and SEARCH_MANTICORE_<NAME>_* for a named engine', () => {
     vi.stubEnv('SEARCH_MANTICORE_URL', 'http://manticore:9308');
     vi.stubEnv('SEARCH_MANTICORE_USERNAME', 'user');
     vi.stubEnv('SEARCH_MANTICORE_PASSWORD', 'secret');
@@ -212,14 +212,14 @@ describe('[3.2] config', () => {
     testMatch.like(docs.$leyyo.options(), { url: 'http://docs:9308' });
   });
 
-  test('[3.2.2] a missing config stops connect with the config error', async () => {
+  test('[search-t227] a missing config stops connect with the config error', async () => {
     vi.stubEnv('SEARCH_MANTICORE_URL', undefined);
     const engine = SearchManticore.create().configure(SEARCH_MANTICORE_CONFIG).attach();
     config.load({ sources: [envSource()] });
     await assert.rejects(engine.connect(), ConfigLoadError);
   });
 
-  test('[3.2.3] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
+  test('[search-t228] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
     const sealed = registry.get(Sealed);
     const fields: (keyof SearchManticoreConfig)[] = [
       'url',
@@ -235,12 +235,12 @@ describe('[3.2] config', () => {
   });
 });
 
-describe('[3.3] errors without a server', () => {
+describe('errors without a server', () => {
   afterEach(() => {
     searches.$testReset();
   });
 
-  test('[3.3.1] a request without an answer: a timeout fails the call, a broken network is unavailable', () => {
+  test('[search-t229] a request without an answer: a timeout fails the call, a broken network is unavailable', () => {
     const engine = SearchManticore.create().configure({ url: 'http://manticore:9308' }).attach();
     const failed = (error: object): object => ({ error });
     const timedOut = Object.assign(new Error('Timeout of 60000ms exceeded'), {

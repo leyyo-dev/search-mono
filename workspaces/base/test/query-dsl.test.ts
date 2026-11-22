@@ -29,8 +29,8 @@ const queryOf = (over: Partial<SearchQuery>): SearchQuery => ({
   ...over,
 });
 
-describe('[9.1] the query DSL of Elasticsearch and OpenSearch', () => {
-  test('[9.1.1] maps the fields with id as a keyword and a language as its analyzer', () => {
+describe('the query DSL of Elasticsearch and OpenSearch', () => {
+  test('[search-t169] maps the fields with id as a keyword and a language as its analyzer', () => {
     testMatch.same(searchQueryDsl.properties(shape), {
       id: { type: 'keyword' },
       title: { type: 'text', analyzer: 'turkish' },
@@ -41,7 +41,7 @@ describe('[9.1] the query DSL of Elasticsearch and OpenSearch', () => {
     });
   });
 
-  test('[9.1.2] matches the chunks in the weighted text fields, the last one as a prefix, a synonym as alternatives', () => {
+  test('[search-t170] matches the chunks in the weighted text fields, the last one as a prefix, a synonym as alternatives', () => {
     testMatch.same(searchQueryDsl.query(queryOf({ query: 'red car' })), {
       bool: {
         must: [
@@ -72,7 +72,7 @@ describe('[9.1] the query DSL of Elasticsearch and OpenSearch', () => {
     });
   });
 
-  test('[9.1.3] folds the clauses and groups into filters, a negation as must_not', () => {
+  test('[search-t171] folds the clauses and groups into filters, a negation as must_not', () => {
     const dsl = searchQueryDsl.query(
       queryOf({
         where: [
@@ -108,7 +108,7 @@ describe('[9.1] the query DSL of Elasticsearch and OpenSearch', () => {
     });
   });
 
-  test('[9.1.4] sorts by relevance and the id without a sort, a missing value last with one', () => {
+  test('[search-t172] sorts by relevance and the id without a sort, a missing value last with one', () => {
     testMatch.same(searchQueryDsl.sort(queryOf({})), [
       { _score: { order: 'desc' } },
       { id: { order: 'asc' } },
@@ -119,7 +119,7 @@ describe('[9.1] the query DSL of Elasticsearch and OpenSearch', () => {
     );
   });
 
-  test('[9.1.5] asks a terms aggregation per facet and reads its buckets', () => {
+  test('[search-t173] asks a terms aggregation per facet and reads its buckets', () => {
     const query = queryOf({ facets: ['lang', 'isNew'] });
     testMatch.same(searchQueryDsl.aggs(query), {
       lang: { terms: { field: 'lang', size: SEARCH_FACET_VALUES } },

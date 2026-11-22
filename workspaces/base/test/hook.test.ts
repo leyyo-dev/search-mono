@@ -34,8 +34,8 @@ afterEach(() => {
   sourceHooks.$testReset();
 });
 
-describe('[8.1] hooks (docs/hooks.md)', () => {
-  test('[8.1.1] a hook object and a transport get opened and closed', async () => {
+describe('hooks (docs/hooks.md)', () => {
+  test('[search-t159] a hook object and a transport get opened and closed', async () => {
     const opened: SourceOpened[] = [];
     const closed: SourceClosed[] = [];
     const sent: { channel: string; data: object }[] = [];
@@ -68,7 +68,7 @@ describe('[8.1] hooks (docs/hooks.md)', () => {
     testMatch.same(sent[0]?.data, opened[0]);
   });
 
-  test('[8.1.4] a driver that shares a connection names it in sharedWith', async () => {
+  test('[search-t160] a driver that shares a connection names it in sharedWith', async () => {
     const opened: SourceOpened[] = [];
     searches.hook({ opened: (e) => void opened.push(e) });
     FakeEngine.create('store').configure({ timeoutMs: 5 }).attach();

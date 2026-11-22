@@ -8,12 +8,12 @@ import {
   searches,
   searchMatcher,
 } from '@leyyo/search';
-describe('[6.8] memory engine', () => {
+describe('memory engine', () => {
   afterEach(() => {
     searches.$testReset();
   });
 
-  test('[6.8.1] ranks documents with more whole words of the query first', async () => {
+  test('[search-t161] ranks documents with more whole words of the query first', async () => {
     const engine = SearchMemory.create('rank').configure({}).attach();
     await engine.connect();
     await engine.ensureIndex('docs', {
@@ -32,7 +32,7 @@ describe('[6.8] memory engine', () => {
     await engine.close();
   });
 
-  test('[6.8.2] a missing index is SearchQueryError, and documents are gone after close', async () => {
+  test('[search-t162] a missing index is SearchQueryError, and documents are gone after close', async () => {
     const engine = SearchMemory.create('gone').configure({}).attach();
     await engine.connect();
     await engine.ensureIndex('docs', { fields: { title: 'text' } });
@@ -47,8 +47,8 @@ describe('[6.8] memory engine', () => {
   });
 });
 
-describe('[6.9] matcher', () => {
-  test('[6.9.1] a document without the field meets only the negations, and sorts last', () => {
+describe('matcher', () => {
+  test('[search-t163] a document without the field meets only the negations, and sorts last', () => {
     const clause = (op: 'eq' | 'not-eq' | 'gt' | 'in' | 'not-in' | 'between') => ({
       name: 'year',
       op,
@@ -80,12 +80,12 @@ describe('[6.9] matcher', () => {
   });
 });
 
-describe('[6.10] highlights', () => {
+describe('highlights', () => {
   afterEach(() => {
     searches.$testReset();
   });
 
-  test('[6.10.1] escapes the text as HTML unless told not to; marks every item of an array', async () => {
+  test('[search-t164] escapes the text as HTML unless told not to; marks every item of an array', async () => {
     const engine = SearchMemory.create('marks').configure({}).attach();
     await engine.connect();
     await engine.ensureIndex('notes', {
@@ -109,12 +109,12 @@ describe('[6.10] highlights', () => {
   });
 });
 
-describe('[6.11] nested fields', () => {
+describe('nested fields', () => {
   afterEach(() => {
     searches.$testReset();
   });
 
-  test('[6.11.1] refuses names with __, too deep a nesting and arrays of objects', async () => {
+  test('[search-t165] refuses names with __, too deep a nesting and arrays of objects', async () => {
     const engine = SearchMemory.create('deep').configure({}).attach();
     await engine.connect();
     assert.equal(
@@ -154,12 +154,12 @@ describe('[6.11] nested fields', () => {
   });
 });
 
-describe('[6.12] wildcard patterns', () => {
+describe('wildcard patterns', () => {
   afterEach(() => {
     searches.$testReset();
   });
 
-  test('[6.12.1] a pattern with many stars runs in linear time on a text that nearly matches', async () => {
+  test('[search-t166] a pattern with many stars runs in linear time on a text that nearly matches', async () => {
     const engine = SearchMemory.create('like').configure({}).attach();
     await engine.connect();
     await engine.ensureIndex('codes', { fields: { code: 'keyword' } });
@@ -179,7 +179,7 @@ describe('[6.12] wildcard patterns', () => {
     await engine.close();
   });
 
-  test('[6.12.2] * and ? are the only wildcards; ? is one character, also a newline or an emoji', () => {
+  test('[search-t167] * and ? are the only wildcards; ? is one character, also a newline or an emoji', () => {
     const like = (code: string, pattern: string): boolean =>
       searchMatcher.matches({ id: 'x', code }, [
         { name: 'code', op: 'matches', values: [pattern], type: 'keyword', isArray: false },

@@ -17,7 +17,7 @@ import en from '../src/assets/i18n/en.json' with { type: 'json' };
 // FlexSearch runs in the process, so the shared suite always runs.
 searchSuite(2, { attach: (name) => SearchFlex.create(name).configure({}).attach() });
 
-describe('[3.1] FlexSearch', () => {
+describe('FlexSearch', () => {
   afterEach(() => {
     searches.$testReset();
   });
@@ -36,7 +36,7 @@ describe('[3.1] FlexSearch', () => {
   const ids = async (engine: SearchFlex, query: string): Promise<string[]> =>
     (await engine.search('docs', { query })).items.map((d) => d.id);
 
-  test('[3.1.1] matches the words of a query across the text fields and array items', async () => {
+  test('[search-t197] matches the words of a query across the text fields and array items', async () => {
     const engine = await open('across');
     await engine.upsert('docs', [
       { id: 'a', title: 'Harbor', notes: ['old town', 'sea walls'] },
@@ -48,7 +48,7 @@ describe('[3.1] FlexSearch', () => {
     await engine.close();
   });
 
-  test('[3.1.2] an upsert and a delete change what queries find', async () => {
+  test('[search-t198] an upsert and a delete change what queries find', async () => {
     const engine = await open('changes');
     await engine.upsert('docs', [
       { id: 'a', title: 'Mountain cabin' },
@@ -64,7 +64,7 @@ describe('[3.1] FlexSearch', () => {
     await engine.close();
   });
 
-  test('[3.1.3] a new text field is indexed for the documents already there', async () => {
+  test('[search-t199] a new text field is indexed for the documents already there', async () => {
     const engine = await open('rebuilt');
     await engine.upsert('docs', [{ id: 'a', title: 'Harbor', summary: 'lighthouse keeper' }]);
     testMatch.same(await ids(engine, 'keeper'), []);
@@ -73,7 +73,7 @@ describe('[3.1] FlexSearch', () => {
     await engine.close();
   });
 
-  test('[3.1.4] takes the options of FlexSearch: strict words match no prefixes', async () => {
+  test('[search-t200] takes the options of FlexSearch: strict words match no prefixes', async () => {
     const engine = SearchFlex.create('strict').configure({ tokenize: 'strict' }).attach();
     await engine.connect();
     await engine.ensureIndex('docs', { fields: { title: 'text' } });
@@ -84,7 +84,7 @@ describe('[3.1] FlexSearch', () => {
     await engine.close();
   });
 
-  test('[3.1.5] documents are gone after close', async () => {
+  test('[search-t201] documents are gone after close', async () => {
     const engine = await open('gone');
     await engine.upsert('docs', [{ id: 'a', title: 'x' }]);
     await engine.close();
@@ -94,7 +94,7 @@ describe('[3.1] FlexSearch', () => {
     await engine.close();
   });
 
-  test('[3.1.6] a query on an index without text fields finds nothing', async () => {
+  test('[search-t202] a query on an index without text fields finds nothing', async () => {
     const engine = SearchFlex.create('textless').configure({}).attach();
     await engine.connect();
     await engine.ensureIndex('codes', { fields: { code: 'keyword' } });
@@ -109,7 +109,7 @@ describe('[3.1] FlexSearch', () => {
     await engine.close();
   });
 
-  test('[3.1.7] synonyms of a second ensureIndex apply in place; the last word stays a prefix', async () => {
+  test('[search-t203] synonyms of a second ensureIndex apply in place; the last word stays a prefix', async () => {
     const engine = SearchFlex.create('same').configure({}).attach();
     await engine.connect();
     await engine.ensureIndex('rooms', { fields: { name: 'text' } });
@@ -134,14 +134,14 @@ describe('[3.1] FlexSearch', () => {
   });
 });
 
-describe('[3.2] config', () => {
+describe('config', () => {
   afterEach(() => {
     searches.$testReset();
     config.$testReset();
     vi.unstubAllEnvs();
   });
 
-  test('[3.2.1] reads SEARCH_FLEX_*', () => {
+  test('[search-t204] reads SEARCH_FLEX_*', () => {
     vi.stubEnv('SEARCH_FLEX_PRESET', 'match');
     vi.stubEnv('SEARCH_FLEX_TOKENIZE', 'full');
     vi.stubEnv('SEARCH_FLEX_RESOLUTION', '5');
@@ -158,7 +158,7 @@ describe('[3.2] config', () => {
     });
   });
 
-  test('[3.2.2] a named engine reads SEARCH_FLEX_<NAME>_*', () => {
+  test('[search-t205] a named engine reads SEARCH_FLEX_<NAME>_*', () => {
     vi.stubEnv('SEARCH_FLEX_TOKENIZE', 'full');
     vi.stubEnv('SEARCH_FLEX_DOCS_TOKENIZE', 'strict');
     const engine = SearchFlex.create('docs').configure(SEARCH_FLEX_CONFIG).attach();
@@ -166,7 +166,7 @@ describe('[3.2] config', () => {
     testMatch.like(engine.$leyyo.options(), { tokenize: 'strict' });
   });
 
-  test('[3.2.3] a tokenizer FlexSearch does not know stops connect with the config error', async () => {
+  test('[search-t206] a tokenizer FlexSearch does not know stops connect with the config error', async () => {
     vi.stubEnv('SEARCH_FLEX_TOKENIZE', 'sideways');
     const engine = SearchFlex.create().configure(SEARCH_FLEX_CONFIG).attach();
     config.load({ sources: [envSource()] });
@@ -174,7 +174,7 @@ describe('[3.2] config', () => {
     assert.equal(engine.isConnected, false);
   });
 
-  test('[3.2.4] takes the encoder from .native(...); the options win over it', async () => {
+  test('[search-t207] takes the encoder from .native(...); the options win over it', async () => {
     // tokenize is no option of .native(...); given anyway, the one of the options wins.
     const engine = SearchFlex.create('native')
       .configure({ tokenize: 'strict' })
@@ -191,7 +191,7 @@ describe('[3.2] config', () => {
     await engine.close();
   });
 
-  test('[3.2.5] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
+  test('[search-t208] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
     const sealed = registry.get(Sealed);
     const fields: (keyof SearchFlexConfig)[] = [
       'preset',
@@ -207,10 +207,10 @@ describe('[3.2] config', () => {
   });
 });
 
-describe('[3.3] en texts', () => {
+describe('en texts', () => {
   const texts = en as Record<string, Record<string, string> | undefined>;
 
-  test('[3.3.1] every value of every literal has a text', () => {
+  test('[search-t209] every value of every literal has a text', () => {
     testMatch.same(
       Object.keys(texts['leyyo.search.flex.FlexPreset'] ?? {}).sort(),
       [...FlexPresetItems].sort(),

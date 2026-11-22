@@ -19,13 +19,13 @@ afterEach(async () => {
   await testResets.$testRun();
 });
 
-describe('[5.1] health checks', () => {
-  test('[5.1.2] ping fails on a closed engine', async () => {
+describe('health checks', () => {
+  test('[search-t156] ping fails on a closed engine', async () => {
     const engine = FakeEngine.create('closed').configure({}).attach();
     await assert.rejects(engine.ping(), SearchUnavailableError);
   });
 
-  test('[5.1.6] refused credentials or a timed-out call fail that call only; the connection stays up', async () => {
+  test('[search-t157] refused credentials or a timed-out call fail that call only; the connection stays up', async () => {
     config.load({ sources: [testTool.source()] });
     const cache = FakeEngine.create('cache').configure({}).optional().attach();
     const host = new SearchHost();
@@ -44,7 +44,7 @@ describe('[5.1] health checks', () => {
     await host.close();
   });
 
-  test('[5.1.7] the HTTP status of an engine gives the error class', () => {
+  test('[search-t158] the HTTP status of an engine gives the error class', () => {
     const engine = FakeEngine.create('statuses').configure({}).attach();
     const classOf = (status: number): unknown =>
       (engine as unknown as { classOfStatus: (status: number) => unknown }).classOfStatus(status);

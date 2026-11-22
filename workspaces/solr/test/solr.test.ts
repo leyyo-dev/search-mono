@@ -28,7 +28,7 @@ const attach = (name: string): SearchSolr =>
     .configure({ url: url ?? '' })
     .attach();
 
-describe.skipIf(url === undefined)('[2] the shared suite on Solr', () => {
+describe.skipIf(url === undefined)('the shared suite on Solr', () => {
   beforeAll(() => {
     // Solr makes a collection slowly.
     AxiosProvider.create().client({ timeoutMs: 120_000 }).attach();
@@ -42,7 +42,7 @@ describe.skipIf(url === undefined)('[2] the shared suite on Solr', () => {
 });
 
 // Collections are made slowly, more so when every workspace runs at once.
-describe('[3.1] Solr', { timeout: 120_000 }, () => {
+describe('Solr', { timeout: 120_000 }, () => {
   beforeAll(() => {
     AxiosProvider.create().client({ timeoutMs: 120_000 }).attach();
   });
@@ -55,7 +55,7 @@ describe('[3.1] Solr', { timeout: 120_000 }, () => {
     searches.$testReset();
   });
 
-  test('[3.1.1] a server that cannot be reached stops connect', async () => {
+  test('[search-t331] a server that cannot be reached stops connect', async () => {
     const engine = SearchSolr.create('missing')
       .configure({ url: 'http://127.0.0.1:1/solr', timeoutMs: 1000 })
       .attach();
@@ -64,7 +64,7 @@ describe('[3.1] Solr', { timeout: 120_000 }, () => {
   });
 
   test.skipIf(url === undefined)(
-    '[3.1.2] escapes quotes, backslashes and the syntax of Lucene in queries and filters',
+    '[search-t332] escapes quotes, backslashes and the syntax of Lucene in queries and filters',
     async () => {
       const engine = attach('quoting');
       await engine.connect();
@@ -105,7 +105,7 @@ describe('[3.1] Solr', { timeout: 120_000 }, () => {
   );
 
   test.skipIf(url === undefined)(
-    '[3.1.3] a write to a missing collection fails instead of making it',
+    '[search-t333] a write to a missing collection fails instead of making it',
     async () => {
       const engine = attach('no-index');
       await engine.connect();
@@ -122,7 +122,7 @@ describe('[3.1] Solr', { timeout: 120_000 }, () => {
     },
   );
   test.skipIf(url === undefined)(
-    '[3.1.4] the collection guesses no field: one it does not know is refused',
+    '[search-t334] the collection guesses no field: one it does not know is refused',
     async () => {
       const engine = attach('no-guess');
       await engine.connect();
@@ -144,7 +144,7 @@ describe('[3.1] Solr', { timeout: 120_000 }, () => {
   );
 
   test.skipIf(url === undefined)(
-    '[3.1.5] a text field keeps its field type when the spec changes; typos match a single word',
+    '[search-t335] a text field keeps its field type when the spec changes; typos match a single word',
     async () => {
       const engine = attach('settings');
       await engine.connect();
@@ -175,7 +175,7 @@ describe('[3.1] Solr', { timeout: 120_000 }, () => {
   );
 });
 
-describe('[3.2] Solr on a fake server', () => {
+describe('Solr on a fake server', () => {
   let server: FakeSolrServer;
 
   beforeAll(() => {
@@ -190,7 +190,7 @@ describe('[3.2] Solr on a fake server', () => {
     searches.$testReset();
   });
 
-  test('[3.2.1] maps the HTTP status of an answer', async () => {
+  test('[search-t336] maps the HTTP status of an answer', async () => {
     const engine = SearchSolr.create('statuses')
       .configure({ url: 'http://solr:8983/solr' })
       .attach();
@@ -210,7 +210,7 @@ describe('[3.2] Solr on a fake server', () => {
     }
   });
 
-  test('[3.2.2] sends no correlation id and asks the collections by the Collections API', async () => {
+  test('[search-t337] sends no correlation id and asks the collections by the Collections API', async () => {
     const engine = SearchSolr.create('requests')
       .configure({ url: 'http://solr:8983/solr' })
       .attach();
@@ -222,7 +222,7 @@ describe('[3.2] Solr on a fake server', () => {
     assert.ok(!headers.includes('correlation-id'));
   });
 
-  test('[3.2.3] the credentials of the options win over those of .native(...)', async () => {
+  test('[search-t338] the credentials of the options win over those of .native(...)', async () => {
     const basic = SearchSolr.create('basic')
       .configure({ url: 'http://solr:8983/solr', username: 'user', password: 'secret' })
       .native({ tokenProvider: () => 'native', headers: { 'Request-Source': 'tests' } })
@@ -243,7 +243,7 @@ describe('[3.2] Solr on a fake server', () => {
     assert.equal(sentBearer['Authorization'] ?? sentBearer['authorization'], 'Bearer token');
   });
 
-  test('[3.2.4] a search that runs out of its time aborts its request', async () => {
+  test('[search-t339] a search that runs out of its time aborts its request', async () => {
     const engine = SearchSolr.create('hung')
       .configure({ url: 'http://solr:8983/solr', timeoutMs: 50 })
       .attach();
@@ -259,14 +259,14 @@ describe('[3.2] Solr on a fake server', () => {
   });
 });
 
-describe('[3.3] config', () => {
+describe('config', () => {
   afterEach(() => {
     searches.$testReset();
     config.$testReset();
     vi.unstubAllEnvs();
   });
 
-  test('[3.3.1] reads SEARCH_SOLR_*, and SEARCH_SOLR_<NAME>_* for a named engine', () => {
+  test('[search-t340] reads SEARCH_SOLR_*, and SEARCH_SOLR_<NAME>_* for a named engine', () => {
     vi.stubEnv('SEARCH_SOLR_URL', 'http://solr:8983/solr');
     vi.stubEnv('SEARCH_SOLR_USERNAME', 'user');
     vi.stubEnv('SEARCH_SOLR_PASSWORD', 'secret');
@@ -286,14 +286,14 @@ describe('[3.3] config', () => {
     testMatch.like(docs.$leyyo.options(), { url: 'http://docs:8983/solr' });
   });
 
-  test('[3.3.2] a missing config stops connect with the config error', async () => {
+  test('[search-t341] a missing config stops connect with the config error', async () => {
     vi.stubEnv('SEARCH_SOLR_URL', undefined);
     const engine = SearchSolr.create().configure(SEARCH_SOLR_CONFIG).attach();
     config.load({ sources: [envSource()] });
     await assert.rejects(engine.connect(), ConfigLoadError);
   });
 
-  test('[3.3.3] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
+  test('[search-t342] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
     const sealed = registry.get(Sealed);
     const fields: (keyof SearchSolrConfig)[] = [
       'url',

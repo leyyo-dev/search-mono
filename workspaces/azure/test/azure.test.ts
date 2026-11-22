@@ -28,7 +28,7 @@ const endpoint = env['endpoint'];
 const key = env['apiKey'];
 
 describe.skipIf(endpoint === undefined || key === undefined)(
-  '[2] the shared suite on Azure AI Search',
+  'the shared suite on Azure AI Search',
   () => {
     searchSuite(2, {
       attach: (name) =>
@@ -169,12 +169,12 @@ const SPEC = {
 /** The name of the hidden field of the kept fields. */
 const KEPT = 'leyyo_kept_fields_of_the_document_that_the_index_does_not_declare_as_json';
 
-describe('[3.1] Azure AI Search', () => {
+describe('Azure AI Search', () => {
   afterEach(() => {
     searches.$testReset();
   });
 
-  test('[3.1.1] an endpoint that cannot be reached stops connect', async () => {
+  test('[search-t42] an endpoint that cannot be reached stops connect', async () => {
     const engine = SearchAzure.create('missing')
       .configure({
         endpoint: 'http://127.0.0.1:1',
@@ -189,13 +189,13 @@ describe('[3.1] Azure AI Search', () => {
     assert.equal(engine.isConnected, false);
   });
 
-  test('[3.1.2] refused credentials stop connect', async () => {
+  test('[search-t43] refused credentials stop connect', async () => {
     const { options } = fake(() => [403, { error: { code: '', message: 'Forbidden' } }]);
     const engine = attach('refused', options);
     await assert.rejects(engine.connect(), SearchAuthenticationError);
   });
 
-  test('[3.1.3] makes an index with a dashed name, the key, the fields and the hidden field', async () => {
+  test('[search-t44] makes an index with a dashed name, the key, the fields and the hidden field', async () => {
     const { options, received } = fake(() => undefined);
     const engine = attach('make', options);
     await engine.connect();
@@ -231,7 +231,7 @@ describe('[3.1] Azure AI Search', () => {
     await engine.close();
   });
 
-  test('[3.1.4] an existing index keeps its fields and gets the new ones', async () => {
+  test('[search-t45] an existing index keeps its fields and gets the new ones', async () => {
     const old = { name: 'legacy', type: 'Edm.String', filterable: true };
     const { options, received } = fake(({ method, path }) =>
       method === 'GET' && path === "/indexes('docs')"
@@ -248,7 +248,7 @@ describe('[3.1] Azure AI Search', () => {
     await engine.close();
   });
 
-  test('[3.1.5] uploads documents whole, undeclared fields and empty arrays in the hidden one', async () => {
+  test('[search-t46] uploads documents whole, undeclared fields and empty arrays in the hidden one', async () => {
     const { options, received } = fake(() => undefined);
     const engine = attach('write', options);
     await engine.connect();
@@ -276,7 +276,7 @@ describe('[3.1] Azure AI Search', () => {
     await engine.close();
   });
 
-  test('[3.1.6] searches with every word, OData filters, the sort and the page', async () => {
+  test('[search-t47] searches with every word, OData filters, the sort and the page', async () => {
     const hit = {
       '@search.score': 2.5,
       id: 'a',
@@ -347,7 +347,7 @@ describe('[3.1] Azure AI Search', () => {
     await engine.close();
   });
 
-  test('[3.1.7] without a query searches every document, relevance without a sort', async () => {
+  test('[search-t48] without a query searches every document, relevance without a sort', async () => {
     const { options, received } = fake(() => undefined);
     const engine = attach('all', options);
     await engine.connect();
@@ -369,7 +369,7 @@ describe('[3.1] Azure AI Search', () => {
     await engine.close();
   });
 
-  test('[3.1.8] gets documents through a filter on their ids', async () => {
+  test('[search-t49] gets documents through a filter on their ids', async () => {
     const { options, received } = fake(({ path }) =>
       path.endsWith('/docs/search.post.search')
         ? [200, { value: [{ id: 'c', title: 'Dawn', lang: null }] }]
@@ -387,7 +387,7 @@ describe('[3.1] Azure AI Search', () => {
     await engine.close();
   });
 
-  test('[3.1.9] maps the statuses of Azure to the error classes', async () => {
+  test('[search-t50] maps the statuses of Azure to the error classes', async () => {
     const { options } = fake(({ path }) =>
       path.includes('/docs/') ? [404, { error: { code: '', message: 'No index' } }] : undefined,
     );
@@ -407,7 +407,7 @@ describe('[3.1] Azure AI Search', () => {
     await engine.close();
   });
 
-  test('[3.1.10] makes an index with analyzers, a weights profile and a synonym map first', async () => {
+  test('[search-t51] makes an index with analyzers, a weights profile and a synonym map first', async () => {
     const { options, received } = fake(({ method, path, body }) =>
       method === 'PUT' && path.startsWith('/synonymmaps(') ? [201, body] : undefined,
     );
@@ -457,7 +457,7 @@ describe('[3.1] Azure AI Search', () => {
     await engine.close();
   });
 
-  test('[3.1.11] an existing index keeps its analyzers, drops the weights and the synonym map', async () => {
+  test('[search-t52] an existing index keeps its analyzers, drops the weights and the synonym map', async () => {
     const existing = {
       name: 'docs',
       fields: [
@@ -510,7 +510,7 @@ describe('[3.1] Azure AI Search', () => {
     await engine.close();
   });
 
-  test('[3.1.12] with typos on gives the words fuzzy terms; with a language the last word whole', async () => {
+  test('[search-t53] with typos on gives the words fuzzy terms; with a language the last word whole', async () => {
     const { options, received } = fake(() => undefined);
     const engine = attach('typos', options);
     await engine.connect();
@@ -528,7 +528,7 @@ describe('[3.1] Azure AI Search', () => {
     await engine.close();
   });
 
-  test('[3.1.13] a request without an answer is unavailable only when the network broke', () => {
+  test('[search-t54] a request without an answer is unavailable only when the network broke', () => {
     const engine = attach('unanswered', fake(() => undefined).options);
     const rest = (code: string): Error =>
       Object.assign(new Error(code), { name: 'RestError', code });
@@ -544,7 +544,7 @@ describe('[3.1] Azure AI Search', () => {
     );
   });
 
-  test('[3.1.14] a search that runs out of its time aborts its request', async () => {
+  test('[search-t55] a search that runs out of its time aborts its request', async () => {
     const signals: { readonly aborted: boolean }[] = [];
     const { options } = fake(() => undefined);
     const hung: Pick<SearchAzureNative, 'httpClient'> = {
@@ -574,14 +574,14 @@ describe('[3.1] Azure AI Search', () => {
   });
 });
 
-describe('[3.2] config', () => {
+describe('config', () => {
   afterEach(() => {
     searches.$testReset();
     config.$testReset();
     vi.unstubAllEnvs();
   });
 
-  test('[3.2.1] reads SEARCH_AZURE_*', () => {
+  test('[search-t56] reads SEARCH_AZURE_*', () => {
     vi.stubEnv('SEARCH_AZURE_ENDPOINT', 'https://test.search.windows.net');
     vi.stubEnv('SEARCH_AZURE_API_KEY', 'secret');
     vi.stubEnv('SEARCH_AZURE_TIMEOUT_MS', '5000');
@@ -594,7 +594,7 @@ describe('[3.2] config', () => {
     });
   });
 
-  test('[3.2.2] without an API key the Entra ID credential of @leyyo/cloud-azure signs the calls', async () => {
+  test('[search-t57] without an API key the Entra ID credential of @leyyo/cloud-azure signs the calls', async () => {
     vi.stubEnv('SEARCH_AZURE_ENDPOINT', 'https://test.search.windows.net');
     vi.stubEnv('SEARCH_AZURE_API_KEY', undefined);
     vi.stubEnv('SEARCH_AZURE_MANAGED_IDENTITY_CLIENT_ID', 'search-identity');
@@ -640,7 +640,7 @@ describe('[3.2] config', () => {
     }
   });
 
-  test('[3.2.3] a named engine reads SEARCH_AZURE_<NAME>_*', () => {
+  test('[search-t58] a named engine reads SEARCH_AZURE_<NAME>_*', () => {
     vi.stubEnv('SEARCH_AZURE_DOCS_ENDPOINT', 'https://docs.search.windows.net');
     vi.stubEnv('SEARCH_AZURE_DOCS_API_KEY', 'docs-secret');
     const engine = SearchAzure.create('docs').configure(SEARCH_AZURE_CONFIG).attach();
@@ -651,7 +651,7 @@ describe('[3.2] config', () => {
     });
   });
 
-  test('[3.2.4] options take one of the API key, a credential and the Entra ID options', async () => {
+  test('[search-t59] options take one of the API key, a credential and the Entra ID options', async () => {
     const keyAndEntra = SearchAzure.create('key-and-entra')
       .configure({
         endpoint: 'https://test.search.windows.net',
@@ -673,7 +673,7 @@ describe('[3.2] config', () => {
     await assert.rejects(both.connect(), DeveloperError);
   });
 
-  test('[3.2.5] a credential object of the options signs the calls', async () => {
+  test('[search-t60] a credential object of the options signs the calls', async () => {
     const { options, received } = fake(() => undefined);
     const engine = SearchAzure.create('credential')
       .configure({
@@ -687,7 +687,7 @@ describe('[3.2] config', () => {
     await engine.close();
   });
 
-  test('[3.2.6] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
+  test('[search-t61] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
     const sealed = registry.get(Sealed);
     const fields: (keyof SearchAzureConfig)[] = ['endpoint', 'apiKey', 'timeoutMs'];
     testMatch.same(
@@ -696,7 +696,7 @@ describe('[3.2] config', () => {
     );
   });
 
-  test('[3.2.7] the Entra ID fields of @leyyo/cloud-azure are read under SEARCH_AZURE_*', () => {
+  test('[search-t62] the Entra ID fields of @leyyo/cloud-azure are read under SEARCH_AZURE_*', () => {
     vi.stubEnv('SEARCH_AZURE_ENDPOINT', 'https://test.search.windows.net');
     vi.stubEnv('SEARCH_AZURE_TENANT_ID', 'tenant');
     vi.stubEnv('SEARCH_AZURE_CLIENT_ID', 'app');

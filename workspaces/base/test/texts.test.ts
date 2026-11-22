@@ -25,8 +25,8 @@ function keysOf(key: string): string[] {
   return Object.keys(texts[key] ?? {}).sort();
 }
 
-describe('[2.1] en texts', () => {
-  test('[2.1.1] every error class has a text', () => {
+describe('en texts', () => {
+  test('[search-t174] every error class has a text', () => {
     const classes = [
       SearchAuthenticationError,
       SearchEngineError,
@@ -41,7 +41,7 @@ describe('[2.1] en texts', () => {
     testMatch.same(keysOf('leyyo.search.error'), classes.map((c) => c.name).sort());
   });
 
-  test('[2.1.2] every value of every literal has a text', () => {
+  test('[search-t175] every value of every literal has a text', () => {
     testMatch.same(keysOf('leyyo.search.SearchFieldType'), [...SearchFieldTypeItems].sort());
     testMatch.same(keysOf('leyyo.search.SearchLanguage'), [...SearchLanguageItems].sort());
     testMatch.same(keysOf('leyyo.search.SearchFilterOp'), [...SearchFilterOpItems].sort());

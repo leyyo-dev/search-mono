@@ -64,7 +64,7 @@ const KEYS = [
   'TIMEOUT_MS',
 ];
 
-describe.skipIf(server === undefined)('[2] the shared suite on Couchbase', () => {
+describe.skipIf(server === undefined)('the shared suite on Couchbase', () => {
   // The engines share this attached store (dsr.5.5); attached when the suite runs, so a skipped
   // suite leaves the pool empty.
   let store: DocumentCouchbase | undefined;
@@ -82,14 +82,14 @@ describe.skipIf(server === undefined)('[2] the shared suite on Couchbase', () =>
 });
 
 // Making a search index takes seconds.
-describe('[3.1] Couchbase', { timeout: 120_000 }, () => {
+describe('Couchbase', { timeout: 120_000 }, () => {
   afterEach(() => {
     vi.restoreAllMocks();
     searches.$testReset();
     documents.$testReset();
   });
 
-  test('[3.1.2] a server that cannot be reached stops connect', async () => {
+  test('[search-t176] a server that cannot be reached stops connect', async () => {
     const engine = SearchCouchbase.create('nowhere')
       .configure(NOWHERE)
       .native({ timeouts: { connectTimeout: 1000, bootstrapTimeout: 1000 } })
@@ -100,7 +100,7 @@ describe('[3.1] Couchbase', { timeout: 120_000 }, () => {
   });
 
   test.skipIf(server === undefined)(
-    '[3.1.3] a write to a missing index fails instead of writing documents',
+    '[search-t177] a write to a missing index fails instead of writing documents',
     async () => {
       const store = storeOf('no-index');
       const engine = engineOf('no-index-search');
@@ -120,7 +120,7 @@ describe('[3.1] Couchbase', { timeout: 120_000 }, () => {
   );
 
   test.skipIf(server === undefined)(
-    '[3.1.4] matches words like the matcher, keeps keywords whole, sorts missing values last, and refuses a field of another type',
+    '[search-t178] matches words like the matcher, keeps keywords whole, sorts missing values last, and refuses a field of another type',
     async () => {
       const store = storeOf('words');
       const engine = engineOf('words-search');
@@ -171,7 +171,7 @@ describe('[3.1] Couchbase', { timeout: 120_000 }, () => {
     },
   );
 
-  test('[3.1.5] shares an attached store with the same parameters, else opens its own', async () => {
+  test('[search-t179] shares an attached store with the same parameters, else opens its own', async () => {
     const root = DocumentCouchbase.create('app').configure(NOWHERE).attach();
     const opened = vi.spyOn(root, 'connect').mockResolvedValue();
     // The wait and the timeout are the engine's own fields: they don't keep it from sharing.
@@ -203,7 +203,7 @@ describe('[3.1] Couchbase', { timeout: 120_000 }, () => {
     assert.notEqual(own.mock.contexts[1], root);
   });
 
-  test('[3.1.6] several matching stores stop connect with a developer error', async () => {
+  test('[search-t180] several matching stores stop connect with a developer error', async () => {
     DocumentCouchbase.create('one').configure(NOWHERE).attach();
     DocumentCouchbase.create('two').configure(NOWHERE).attach();
     const engine = SearchCouchbase.create().configure(NOWHERE).attach();
@@ -214,7 +214,7 @@ describe('[3.1] Couchbase', { timeout: 120_000 }, () => {
   });
 
   test.skipIf(server === undefined)(
-    '[3.1.7] maps every language to its analyzer, and takes a changed language in place',
+    '[search-t181] maps every language to its analyzer, and takes a changed language in place',
     async () => {
       const store = storeOf('languages');
       const engine = engineOf('languages-search');
@@ -262,7 +262,7 @@ describe('[3.1] Couchbase', { timeout: 120_000 }, () => {
     },
   );
 
-  test('[3.1.8] a busy or failing server fails the call only; an unreachable one is unavailable', () => {
+  test('[search-t182] a busy or failing server fails the call only; an unreachable one is unavailable', () => {
     const engine = SearchCouchbase.create('errors').configure(NOWHERE).attach();
     assert.ok(engine.mapError(new couchbase.TemporaryFailureError()) instanceof SearchQuotaError);
     assert.ok(engine.mapError(new couchbase.RateLimitedError()) instanceof SearchQuotaError);
@@ -281,7 +281,7 @@ describe('[3.1] Couchbase', { timeout: 120_000 }, () => {
   });
 
   test.skipIf(server === undefined)(
-    '[3.1.9] a search gives the Search service the time left of the call',
+    '[search-t183] a search gives the Search service the time left of the call',
     async () => {
       const store = storeOf('limit');
       const engine = SearchCouchbase.create('limit-search')
@@ -315,7 +315,7 @@ describe('[3.1] Couchbase', { timeout: 120_000 }, () => {
   );
 });
 
-describe('[3.2] config', () => {
+describe('config', () => {
   beforeAll(() => {
     // The keys of the machine never reach these tests.
     searchKeys.hide(['SEARCH_COUCHBASE', 'DOCUMENT_COUCHBASE', 'SEARCH_COUCHBASE_REPORTS'], KEYS);
@@ -331,7 +331,7 @@ describe('[3.2] config', () => {
     vi.unstubAllEnvs();
   });
 
-  test('[3.2.1] the main name reads SEARCH_COUCHBASE_*', () => {
+  test('[search-t184] the main name reads SEARCH_COUCHBASE_*', () => {
     searchKeys.runWith(
       {
         SEARCH_COUCHBASE_URL: 'couchbase://search',
@@ -358,7 +358,7 @@ describe('[3.2] config', () => {
     );
   });
 
-  test('[3.2.2] falls back to DOCUMENT_COUCHBASE_*, except the secret password', () => {
+  test('[search-t185] falls back to DOCUMENT_COUCHBASE_*, except the secret password', () => {
     searchKeys.runWith(
       {
         DOCUMENT_COUCHBASE_URL: 'couchbase://db',
@@ -382,7 +382,7 @@ describe('[3.2] config', () => {
     );
   });
 
-  test('[3.2.3] another name reads SEARCH_COUCHBASE_<NAME>_*, without the fallback', () => {
+  test('[search-t186] another name reads SEARCH_COUCHBASE_<NAME>_*, without the fallback', () => {
     searchKeys.runWith(
       {
         SEARCH_COUCHBASE_REPORTS_URL: 'couchbase://reports',

@@ -32,17 +32,17 @@ const attach = (name: string, apiKey = key ?? ''): SearchTypesense =>
     .native({ connectionTimeoutSeconds: 30, logLevel: 'silent' })
     .attach();
 
-describe.skipIf(url === undefined)('[2] the shared suite on Typesense', () => {
+describe.skipIf(url === undefined)('the shared suite on Typesense', () => {
   searchSuite(2, { attach: (name) => attach(name) });
 });
 
 // Writes wait for the server, which is slow when every workspace runs at once.
-describe('[3.1] Typesense', { timeout: 60_000 }, () => {
+describe('Typesense', { timeout: 60_000 }, () => {
   afterEach(() => {
     searches.$testReset();
   });
 
-  test('[3.1.1] a server that cannot be reached stops connect', async () => {
+  test('[search-t343] a server that cannot be reached stops connect', async () => {
     const engine = SearchTypesense.create('missing')
       .configure({ nodes: ['http://127.0.0.1:1'], apiKey: 'none' })
       .native({ numRetries: 0, connectionTimeoutSeconds: 1, logLevel: 'silent' })
@@ -51,14 +51,14 @@ describe('[3.1] Typesense', { timeout: 60_000 }, () => {
     assert.equal(engine.isConnected, false);
   });
 
-  test.skipIf(url === undefined)('[3.1.2] a wrong API key stops connect', async () => {
+  test.skipIf(url === undefined)('[search-t344] a wrong API key stops connect', async () => {
     const engine = attach('wrong-key', 'wrong-key');
     await assert.rejects(engine.connect(), SearchAuthenticationError);
     assert.equal(engine.isConnected, false);
   });
 
   test.skipIf(url === undefined)(
-    '[3.1.3] writes and reads of a missing index are SearchQueryError',
+    '[search-t345] writes and reads of a missing index are SearchQueryError',
     async () => {
       const engine = attach('no-index');
       await engine.connect();
@@ -73,7 +73,7 @@ describe('[3.1] Typesense', { timeout: 60_000 }, () => {
   );
 
   test.skipIf(url === undefined)(
-    '[3.1.4] escapes texts in filters, and keeps the copy of the id out of documents',
+    '[search-t346] escapes texts in filters, and keeps the copy of the id out of documents',
     async () => {
       const engine = attach('quoting');
       await engine.connect();
@@ -96,23 +96,26 @@ describe('[3.1] Typesense', { timeout: 60_000 }, () => {
     },
   );
 
-  test.skipIf(url === undefined)('[3.1.5] changes the type of a field of an index', async () => {
-    const engine = attach('retype');
-    await engine.connect();
-    const index = `leyyo_retype_${String(process.pid)}`;
-    await engine.ensureIndex(index, { fields: { code: 'number' } });
-    await engine.ensureIndex(index, { fields: { code: 'keyword' } });
-    const { fields } = await engine.native.collections(index).retrieve();
-    testMatch.like(
-      fields.find((f) => f.name === 'code'),
-      { type: 'string', sort: true },
-    );
-    await engine.dropIndex(index);
-    await engine.close();
-  });
+  test.skipIf(url === undefined)(
+    '[search-t347] changes the type of a field of an index',
+    async () => {
+      const engine = attach('retype');
+      await engine.connect();
+      const index = `leyyo_retype_${String(process.pid)}`;
+      await engine.ensureIndex(index, { fields: { code: 'number' } });
+      await engine.ensureIndex(index, { fields: { code: 'keyword' } });
+      const { fields } = await engine.native.collections(index).retrieve();
+      testMatch.like(
+        fields.find((f) => f.name === 'code'),
+        { type: 'string', sort: true },
+      );
+      await engine.dropIndex(index);
+      await engine.close();
+    },
+  );
 
   test.skipIf(url === undefined)(
-    '[3.1.6] brings the language and the synonyms of an existing index to the spec',
+    '[search-t348] brings the language and the synonyms of an existing index to the spec',
     async () => {
       const engine = attach('settings');
       await engine.connect();
@@ -146,7 +149,7 @@ describe('[3.1] Typesense', { timeout: 60_000 }, () => {
   );
 
   test.skipIf(url === undefined)(
-    '[3.1.7] ids and keywords that differ only in case or symbols are told apart by get, delete and filters',
+    '[search-t349] ids and keywords that differ only in case or symbols are told apart by get, delete and filters',
     async () => {
       const engine = attach('exact');
       await engine.connect();
@@ -183,7 +186,7 @@ describe('[3.1] Typesense', { timeout: 60_000 }, () => {
   );
 
   test.skipIf(url === undefined)(
-    '[3.1.8] the documents of an index made before the keyword digests get them, so filters find them',
+    '[search-t350] the documents of an index made before the keyword digests get them, so filters find them',
     async () => {
       const engine = attach('digests');
       await engine.connect();
@@ -216,14 +219,14 @@ describe('[3.1] Typesense', { timeout: 60_000 }, () => {
   );
 });
 
-describe('[3.2] config', () => {
+describe('config', () => {
   afterEach(() => {
     searches.$testReset();
     config.$testReset();
     vi.unstubAllEnvs();
   });
 
-  test('[3.2.1] reads SEARCH_TYPESENSE_*, and SEARCH_TYPESENSE_<NAME>_* for a named engine', () => {
+  test('[search-t351] reads SEARCH_TYPESENSE_*, and SEARCH_TYPESENSE_<NAME>_* for a named engine', () => {
     vi.stubEnv('SEARCH_TYPESENSE_NODES', 'http://a:8108;http://b:8108');
     vi.stubEnv('SEARCH_TYPESENSE_API_KEY', 'secret');
     vi.stubEnv('SEARCH_TYPESENSE_TIMEOUT_MS', '5000');
@@ -243,7 +246,7 @@ describe('[3.2] config', () => {
     });
   });
 
-  test('[3.2.2] a missing config stops connect with the config error', async () => {
+  test('[search-t352] a missing config stops connect with the config error', async () => {
     vi.stubEnv('SEARCH_TYPESENSE_NODES', 'http://a:8108');
     vi.stubEnv('SEARCH_TYPESENSE_API_KEY', undefined);
     const engine = SearchTypesense.create().configure(SEARCH_TYPESENSE_CONFIG).attach();
@@ -251,7 +254,7 @@ describe('[3.2] config', () => {
     await assert.rejects(engine.connect(), ConfigLoadError);
   });
 
-  test('[3.2.3] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
+  test('[search-t353] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
     const sealed = registry.get(Sealed);
     const fields: (keyof SearchTypesenseConfig)[] = ['nodes', 'apiKey', 'timeoutMs'];
     testMatch.same(
@@ -261,7 +264,7 @@ describe('[3.2] config', () => {
   });
 });
 
-describe('[3.3] calls without a server', () => {
+describe('calls without a server', () => {
   afterEach(() => {
     searches.$testReset();
   });
@@ -270,7 +273,7 @@ describe('[3.3] calls without a server', () => {
   const axiosError = (code: string): Error =>
     Object.assign(new Error(code), { isAxiosError: true, code });
 
-  test('[3.3.1] a request without an answer is unavailable only when the network broke', () => {
+  test('[search-t354] a request without an answer is unavailable only when the network broke', () => {
     const engine = SearchTypesense.create()
       .configure({ nodes: ['http://typesense:8108'], apiKey: 'k' })
       .attach();
@@ -280,7 +283,7 @@ describe('[3.3] calls without a server', () => {
     assert.ok(engine.mapError(axiosError('ERR_BAD_OPTION_VALUE')) instanceof SearchEngineError);
   });
 
-  test('[3.3.2] a search that runs out of its time closes its request and tries no other', async () => {
+  test('[search-t355] a search that runs out of its time closes its request and tries no other', async () => {
     const searched: string[] = [];
     let closed = 0;
     const server = createServer((request: IncomingMessage, response: ServerResponse) => {

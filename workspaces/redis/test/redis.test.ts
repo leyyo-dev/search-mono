@@ -33,7 +33,7 @@ const attach = (name: string, keyPrefix = `st${String(process.pid)}:`): SearchRe
 /** The keys of the configs, cleared for the config tests. */
 const KEYS = ['URL', 'PREFIX', 'KEY_PREFIX', 'TIMEOUT_MS'];
 
-describe.skipIf(url === undefined)('[2] the shared suite on Redis', () => {
+describe.skipIf(url === undefined)('the shared suite on Redis', () => {
   searchSuite(2, {
     attach: (name) => attach(name),
     gaps: {
@@ -45,14 +45,14 @@ describe.skipIf(url === undefined)('[2] the shared suite on Redis', () => {
   });
 });
 
-describe('[3.1] Redis', { timeout: 60_000 }, () => {
+describe('Redis', { timeout: 60_000 }, () => {
   afterEach(() => {
     vi.restoreAllMocks();
     searches.$testReset();
     cache.$testReset();
   });
 
-  test('[3.1.1] a server that cannot be reached stops connect', async () => {
+  test('[search-t306] a server that cannot be reached stops connect', async () => {
     const engine = SearchRedis.create('missing')
       .configure({ url: NOWHERE })
       .native({ socket: { reconnectStrategy: false } })
@@ -63,7 +63,7 @@ describe('[3.1] Redis', { timeout: 60_000 }, () => {
   });
 
   test.skipIf(url === undefined)(
-    '[3.1.2] a write to a missing index fails instead of writing keys',
+    '[search-t307] a write to a missing index fails instead of writing keys',
     async () => {
       const engine = attach('no-index');
       await engine.connect();
@@ -78,7 +78,7 @@ describe('[3.1] Redis', { timeout: 60_000 }, () => {
   );
 
   test.skipIf(url === undefined)(
-    '[3.1.3] keeps keywords whole and case-sensitive, escapes them, and filters arrays of numbers and texts',
+    '[search-t308] keeps keywords whole and case-sensitive, escapes them, and filters arrays of numbers and texts',
     async () => {
       const engine = attach('tags');
       await engine.connect();
@@ -120,7 +120,7 @@ describe('[3.1] Redis', { timeout: 60_000 }, () => {
   );
 
   test.skipIf(url === undefined)(
-    '[3.1.4] adds new fields to an index, and refuses a field of another type',
+    '[search-t309] adds new fields to an index, and refuses a field of another type',
     async () => {
       const engine = attach('alter');
       await engine.connect();
@@ -153,7 +153,7 @@ describe('[3.1] Redis', { timeout: 60_000 }, () => {
   );
 
   test.skipIf(url === undefined)(
-    '[3.1.5] a one-letter last word matches as a whole word',
+    '[search-t310] a one-letter last word matches as a whole word',
     async () => {
       const engine = attach('short');
       await engine.connect();
@@ -179,7 +179,7 @@ describe('[3.1] Redis', { timeout: 60_000 }, () => {
     },
   );
 
-  test('[3.1.6] shares an attached cache connection with the same url, prefix and options', async () => {
+  test('[search-t311] shares an attached cache connection with the same url, prefix and options', async () => {
     const root = CacheRedis.create('app').configure({ url: NOWHERE }).attach();
     const opened = vi.spyOn(root, 'connect').mockResolvedValue();
     // The key prefix and the timeout are the engine's own fields: they don't keep it from sharing.
@@ -207,7 +207,7 @@ describe('[3.1] Redis', { timeout: 60_000 }, () => {
     assert.equal(opened.mock.calls.length, 1);
   });
 
-  test('[3.1.7] several matching cache connections stop connect with a developer error', async () => {
+  test('[search-t312] several matching cache connections stop connect with a developer error', async () => {
     CacheRedis.create('one').configure({ url: NOWHERE }).attach();
     CacheRedis.create('two').configure({ url: NOWHERE }).attach();
     const engine = SearchRedis.create().configure({ url: NOWHERE }).attach();
@@ -218,7 +218,7 @@ describe('[3.1] Redis', { timeout: 60_000 }, () => {
   });
 
   test.skipIf(url === undefined)(
-    '[3.1.8] synonyms of a second ensureIndex apply in place; the last word stays a prefix',
+    '[search-t313] synonyms of a second ensureIndex apply in place; the last word stays a prefix',
     async () => {
       const engine = attach('same');
       await engine.connect();
@@ -247,7 +247,7 @@ describe('[3.1] Redis', { timeout: 60_000 }, () => {
   );
 });
 
-describe('[3.2] config', () => {
+describe('config', () => {
   beforeAll(() => {
     // The keys of the machine never reach these tests.
     searchKeys.hide(['SEARCH_REDIS', 'CACHE_REDIS', 'SEARCH_REDIS_REPORTS'], KEYS);
@@ -263,7 +263,7 @@ describe('[3.2] config', () => {
     vi.unstubAllEnvs();
   });
 
-  test('[3.2.1] the main name reads SEARCH_REDIS_*', () => {
+  test('[search-t314] the main name reads SEARCH_REDIS_*', () => {
     searchKeys.runWith(
       {
         SEARCH_REDIS_URL: 'redis://search:6379',
@@ -284,7 +284,7 @@ describe('[3.2] config', () => {
     );
   });
 
-  test('[3.2.2] falls back to CACHE_REDIS_*, except the secret URL', () => {
+  test('[search-t315] falls back to CACHE_REDIS_*, except the secret URL', () => {
     searchKeys.runWith(
       {
         CACHE_REDIS_URL: 'redis://not-read:6379',
@@ -302,7 +302,7 @@ describe('[3.2] config', () => {
     );
   });
 
-  test('[3.2.3] another name reads SEARCH_REDIS_<NAME>_*, without the fallback', () => {
+  test('[search-t316] another name reads SEARCH_REDIS_<NAME>_*, without the fallback', () => {
     searchKeys.runWith(
       {
         SEARCH_REDIS_REPORTS_URL: 'redis://reports:6379',
@@ -319,7 +319,7 @@ describe('[3.2] config', () => {
     );
   });
 
-  test('[3.2.4] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
+  test('[search-t317] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
     const sealed = registry.get(Sealed);
     const fields: (keyof SearchRedisConfig)[] = ['keyPrefix', 'timeoutMs'];
     testMatch.same(
@@ -329,12 +329,12 @@ describe('[3.2] config', () => {
   });
 });
 
-describe('[3.3] errors of node-redis', () => {
+describe('errors of node-redis', () => {
   /** An error of node-redis's class `kind`: its name stays `Error`, only its class tells it. */
   const ofClass = (kind: string): Error =>
     Object.defineProperty(new Error(kind), 'constructor', { value: { name: kind } });
 
-  test('[3.3.1] a command timeout is SearchTimeoutError, a broken socket SearchUnavailableError, refused credentials SearchAuthenticationError', () => {
+  test('[search-t318] a command timeout is SearchTimeoutError, a broken socket SearchUnavailableError, refused credentials SearchAuthenticationError', () => {
     const engine = SearchRedis.create('errors').configure({ url: 'redis://127.0.0.1:1' }).attach();
     assert.ok(engine.mapError(ofClass('TimeoutError')) instanceof SearchTimeoutError);
     assert.ok(
@@ -347,7 +347,7 @@ describe('[3.3] errors of node-redis', () => {
     );
   });
 
-  test('[3.3.2] only a network code is SearchUnavailableError; a Node.js ERR_* code is a mistake', () => {
+  test('[search-t319] only a network code is SearchUnavailableError; a Node.js ERR_* code is a mistake', () => {
     const engine = SearchRedis.create('codes').configure({ url: NOWHERE }).attach();
     const withCode = (code: string): Error => Object.assign(new Error(code), { code });
     for (const code of ['ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'EAI_AGAIN', 'EPIPE']) {
@@ -360,7 +360,7 @@ describe('[3.3] errors of node-redis', () => {
     }
   });
 
-  test('[3.3.3] a failed pipeline is classified by its first failed reply', () => {
+  test('[search-t320] a failed pipeline is classified by its first failed reply', () => {
     const engine = SearchRedis.create('pipeline').configure({ url: NOWHERE }).attach();
     const pipeline = (...replies: unknown[]): Error =>
       Object.assign(ofClass('MultiErrorReply'), { replies });
@@ -378,13 +378,13 @@ describe('[3.3] errors of node-redis', () => {
   });
 });
 
-describe.skipIf(url === undefined)('[3.4] a client that opens after the timeout', () => {
+describe.skipIf(url === undefined)('a client that opens after the timeout', () => {
   afterEach(() => {
     searches.$testReset();
     cache.$testReset();
   });
 
-  test('[3.4.1] shut closes the client it is given, never the live connection', async () => {
+  test('[search-t321] shut closes the client it is given, never the live connection', async () => {
     const engine = attach('late');
     await engine.connect();
     const live = engine.connection;
@@ -403,47 +403,44 @@ describe.skipIf(url === undefined)('[3.4] a client that opens after the timeout'
   });
 });
 
-describe.skipIf(url === undefined)(
-  '[3.5] a shared cache connection that replaces its client',
-  () => {
-    afterEach(() => {
-      searches.$testReset();
-      cache.$testReset();
-    });
+describe.skipIf(url === undefined)('a shared cache connection that replaces its client', () => {
+  afterEach(() => {
+    searches.$testReset();
+    cache.$testReset();
+  });
 
-    test('[3.5.1] calls and the ping use the new client, never the closed one', async () => {
-      const root = CacheRedis.create('app')
-        .configure({ url: url ?? '' })
-        .attach();
-      await root.connect();
-      const engine = attach('replaced');
-      await engine.connect();
-      try {
-        assert.equal(engine.connection, root);
-        const before = root.native;
-        // What a cache command that ran out of its time does: a new client, the old one closed.
-        (root as unknown as { commandTimedOut(op: string): void }).commandTimedOut('get');
-        await vi.waitFor(
-          () => {
-            assert.notEqual(root.native, before);
-            assert.equal(before.isOpen, false);
-          },
-          { timeout: 5000 },
-        );
-        assert.equal(engine.native, root.native);
-        assert.equal(engine.connection, root);
-        await engine.ping();
-        assert.equal(await engine.hasIndex('leyyo_replaced'), false);
-      } finally {
-        await engine.close();
-        await root.close();
-      }
-    });
-  },
-);
+  test('[search-t322] calls and the ping use the new client, never the closed one', async () => {
+    const root = CacheRedis.create('app')
+      .configure({ url: url ?? '' })
+      .attach();
+    await root.connect();
+    const engine = attach('replaced');
+    await engine.connect();
+    try {
+      assert.equal(engine.connection, root);
+      const before = root.native;
+      // What a cache command that ran out of its time does: a new client, the old one closed.
+      (root as unknown as { commandTimedOut(op: string): void }).commandTimedOut('get');
+      await vi.waitFor(
+        () => {
+          assert.notEqual(root.native, before);
+          assert.equal(before.isOpen, false);
+        },
+        { timeout: 5000 },
+      );
+      assert.equal(engine.native, root.native);
+      assert.equal(engine.connection, root);
+      await engine.ping();
+      assert.equal(await engine.hasIndex('leyyo_replaced'), false);
+    } finally {
+      await engine.close();
+      await root.close();
+    }
+  });
+});
 
 describe.skipIf(url === undefined)(
-  '[3.6] results the query engine cut or fanned out',
+  'results the query engine cut or fanned out',
   { timeout: 60_000 },
   () => {
     afterEach(() => {
@@ -452,7 +449,7 @@ describe.skipIf(url === undefined)(
       cache.$testReset();
     });
 
-    test('[3.6.1] a result the query engine cut at its timeout fails instead of coming back short', async () => {
+    test('[search-t323] a result the query engine cut at its timeout fails instead of coming back short', async () => {
       const engine = attach('cut');
       await engine.connect();
       const index = `leyyo_cut_${String(process.pid)}`;
@@ -480,7 +477,7 @@ describe.skipIf(url === undefined)(
       }
     });
 
-    test('[3.6.2] the values of an array facet are counted a few at a time', async () => {
+    test('[search-t324] the values of an array facet are counted a few at a time', async () => {
       const engine = attach('fan');
       await engine.connect();
       const index = `leyyo_fan_${String(process.pid)}`;

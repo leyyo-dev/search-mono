@@ -9,7 +9,7 @@ import { Fuse, SEARCH_FUSE_CONFIG, SearchFuse } from '@leyyo/search-fuse';
 // Fuse.js runs in the process, so the shared suite always runs.
 searchSuite(2, { attach: (name) => SearchFuse.create(name).configure({}).attach() });
 
-describe('[3.1] Fuse.js', () => {
+describe('Fuse.js', () => {
   afterEach(() => {
     searches.$testReset();
   });
@@ -30,7 +30,7 @@ describe('[3.1] Fuse.js', () => {
   const ids = async (engine: SearchFuse, query: string): Promise<string[]> =>
     (await engine.search('docs', { query })).items.map((d) => d.id);
 
-  test('[3.1.1] matches the words of a query across the text fields and array items', async () => {
+  test('[search-t210] matches the words of a query across the text fields and array items', async () => {
     const engine = await open('across');
     await engine.upsert('docs', [
       { id: 'a', title: 'Harbor', notes: ['old town', 'sea walls'] },
@@ -42,7 +42,7 @@ describe('[3.1] Fuse.js', () => {
     await engine.close();
   });
 
-  test('[3.1.2] is fuzzy: a word a letter off matches, closer matches first', async () => {
+  test('[search-t211] is fuzzy: a word a letter off matches, closer matches first', async () => {
     const engine = await open('fuzzy');
     await engine.upsert('docs', [
       { id: 'a', title: 'Lighthouse keeper' },
@@ -54,7 +54,7 @@ describe('[3.1] Fuse.js', () => {
     await engine.close();
   });
 
-  test('[3.1.3] a threshold of 0 takes exact words and their parts only', async () => {
+  test('[search-t212] a threshold of 0 takes exact words and their parts only', async () => {
     const engine = await open('exact', 0);
     await engine.upsert('docs', [
       { id: 'a', title: 'Lighthouse keeper' },
@@ -66,7 +66,7 @@ describe('[3.1] Fuse.js', () => {
     await engine.close();
   });
 
-  test('[3.1.4] an upsert and a delete change what queries find', async () => {
+  test('[search-t213] an upsert and a delete change what queries find', async () => {
     const engine = await open('changes');
     await engine.upsert('docs', [
       { id: 'a', title: 'Mountain cabin' },
@@ -82,7 +82,7 @@ describe('[3.1] Fuse.js', () => {
     await engine.close();
   });
 
-  test('[3.1.5] a new text field is searched for the documents already there', async () => {
+  test('[search-t214] a new text field is searched for the documents already there', async () => {
     const engine = await open('rebuilt');
     await engine.upsert('docs', [{ id: 'a', title: 'Harbor', summary: 'lighthouse keeper' }]);
     testMatch.same(await ids(engine, 'keeper'), []);
@@ -91,7 +91,7 @@ describe('[3.1] Fuse.js', () => {
     await engine.close();
   });
 
-  test('[3.1.6] documents are gone after close', async () => {
+  test('[search-t215] documents are gone after close', async () => {
     const engine = await open('gone');
     await engine.upsert('docs', [{ id: 'a', title: 'x' }]);
     await engine.close();
@@ -101,7 +101,7 @@ describe('[3.1] Fuse.js', () => {
     await engine.close();
   });
 
-  test('[3.1.7] a query on an index without text fields finds nothing', async () => {
+  test('[search-t216] a query on an index without text fields finds nothing', async () => {
     const engine = SearchFuse.create('textless').configure({}).attach();
     await engine.connect();
     await engine.ensureIndex('codes', { fields: { code: 'keyword' } });
@@ -116,7 +116,7 @@ describe('[3.1] Fuse.js', () => {
     await engine.close();
   });
 
-  test('[3.1.8] synonyms of a second ensureIndex apply in place; the last word stays a prefix', async () => {
+  test('[search-t217] synonyms of a second ensureIndex apply in place; the last word stays a prefix', async () => {
     const engine = SearchFuse.create('same').configure({}).attach();
     await engine.connect();
     await engine.ensureIndex('rooms', { fields: { name: 'text' } });
@@ -141,14 +141,14 @@ describe('[3.1] Fuse.js', () => {
   });
 });
 
-describe('[3.2] config', () => {
+describe('config', () => {
   afterEach(() => {
     searches.$testReset();
     config.$testReset();
     vi.unstubAllEnvs();
   });
 
-  test('[3.2.1] reads SEARCH_FUSE_*', () => {
+  test('[search-t218] reads SEARCH_FUSE_*', () => {
     vi.stubEnv('SEARCH_FUSE_THRESHOLD', '0.35');
     vi.stubEnv('SEARCH_FUSE_DISTANCE', '50');
     vi.stubEnv('SEARCH_FUSE_LOCATION', '2');
@@ -171,7 +171,7 @@ describe('[3.2] config', () => {
     });
   });
 
-  test('[3.2.2] a named engine reads SEARCH_FUSE_<NAME>_*', () => {
+  test('[search-t219] a named engine reads SEARCH_FUSE_<NAME>_*', () => {
     vi.stubEnv('SEARCH_FUSE_THRESHOLD', '0.5');
     vi.stubEnv('SEARCH_FUSE_DOCS_THRESHOLD', '0.1');
     const engine = SearchFuse.create('docs').configure(SEARCH_FUSE_CONFIG).attach();
@@ -179,7 +179,7 @@ describe('[3.2] config', () => {
     testMatch.like(engine.$leyyo.options(), { threshold: 0.1 });
   });
 
-  test('[3.2.3] takes the options of Fuse.js from .native(...); the options win over it', async () => {
+  test('[search-t220] takes the options of Fuse.js from .native(...); the options win over it', async () => {
     const engine = SearchFuse.create('native')
       .configure({ threshold: 0 })
       // threshold is no option of .native(...); given anyway, the one of the options wins.

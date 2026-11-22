@@ -11,8 +11,8 @@ afterEach(async () => {
   await testResets.$testRun();
 });
 
-describe('[7.1] metrics', () => {
-  test('[7.1.1] operations are counted by how they ended and timed, per connection', async () => {
+describe('metrics', () => {
+  test('[search-t168] operations are counted by how they ended and timed, per connection', async () => {
     config.load({ sources: [testTool.source()] });
     const infra = testTool.infra();
     const memory = SearchMemory.create('main').configure({}).attach();

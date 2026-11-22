@@ -40,7 +40,7 @@ const pgError = (code: string): Error => Object.assign(new Error('pg failed'), {
 /** The keys of pg and of the configs, cleared for the config tests. */
 const KEYS = ['HOST', 'PORT', 'DATABASE', 'USER', 'PASSWORD', 'SCHEMA', 'TIMEOUT_MS'];
 
-describe.skipIf(server === undefined)('[2] the shared suite on PostgreSQL', () => {
+describe.skipIf(server === undefined)('the shared suite on PostgreSQL', () => {
   // The engines share this attached connection (dsr.5.5); attached when the suite runs, so a
   // skipped suite leaves the pool empty.
   let sql: SqlPostgres | undefined;
@@ -63,7 +63,7 @@ describe.skipIf(server === undefined)('[2] the shared suite on PostgreSQL', () =
   });
 });
 
-describe('[3.1] PostgreSQL', { timeout: 60_000 }, () => {
+describe('PostgreSQL', { timeout: 60_000 }, () => {
   afterEach(async () => {
     for (const database of sqls.list()) {
       await database.close();
@@ -86,7 +86,7 @@ describe('[3.1] PostgreSQL', { timeout: 60_000 }, () => {
     return { sql, engine };
   };
 
-  test('[3.1.3] maps the errors of pg through the mapping of @leyyo/sql-postgres', () => {
+  test('[search-t291] maps the errors of pg through the mapping of @leyyo/sql-postgres', () => {
     const engine = SearchPostgres.create().configure(NOWHERE).attach();
     // Before connect the connection is not known: everything but the limits is SearchEngineError.
     assert.ok(engine.mapError(pgError('42P01')) instanceof SearchEngineError);
@@ -104,7 +104,7 @@ describe('[3.1] PostgreSQL', { timeout: 60_000 }, () => {
   });
 
   test.skipIf(server === undefined)(
-    '[3.1.4] a table not made by a search engine is SearchQueryError, and close leaves the database open',
+    '[search-t292] a table not made by a search engine is SearchQueryError, and close leaves the database open',
     async () => {
       const { sql, engine } = await open();
       const table = `leyyo_plain_${String(process.pid)}`;
@@ -125,7 +125,7 @@ describe('[3.1] PostgreSQL', { timeout: 60_000 }, () => {
   );
 
   test.skipIf(server === undefined)(
-    '[3.1.5] rebuilds the text of an index when its text fields change, arrays included',
+    '[search-t293] rebuilds the text of an index when its text fields change, arrays included',
     async () => {
       const { engine } = await open();
       const index = `leyyo_texts_${String(process.pid)}`;
@@ -149,7 +149,7 @@ describe('[3.1] PostgreSQL', { timeout: 60_000 }, () => {
   );
 
   test.skipIf(server === undefined)(
-    '[3.1.6] passes texts as parameters, ranks whole words, and counts past the last page',
+    '[search-t294] passes texts as parameters, ranks whole words, and counts past the last page',
     async () => {
       const { engine } = await open();
       const index = `leyyo_params_${String(process.pid)}`;
@@ -186,7 +186,7 @@ describe('[3.1] PostgreSQL', { timeout: 60_000 }, () => {
   );
 
   test.skipIf(server === undefined)(
-    '[3.1.7] keeps its tables in the schema it is given',
+    '[search-t295] keeps its tables in the schema it is given',
     async () => {
       const schema = `leyyo_search_${String(process.pid)}`;
       const sql = SqlPostgres.create('schema')
@@ -215,7 +215,7 @@ describe('[3.1] PostgreSQL', { timeout: 60_000 }, () => {
     },
   );
 
-  test('[3.1.8] shares an attached connection with the same parameters, else opens its own', async () => {
+  test('[search-t296] shares an attached connection with the same parameters, else opens its own', async () => {
     const root = SqlPostgres.create('app').configure(NOWHERE).attach();
     const opened = vi.spyOn(root, 'connect').mockResolvedValue();
     // The stub leaves the root closed; its pool is a stand-in, so the shared one opens on it.
@@ -250,7 +250,7 @@ describe('[3.1] PostgreSQL', { timeout: 60_000 }, () => {
     assert.equal(other.isConnected, false);
   });
 
-  test('[3.1.9] several matching connections stop connect with a developer error', async () => {
+  test('[search-t297] several matching connections stop connect with a developer error', async () => {
     SqlPostgres.create('one').configure(NOWHERE).attach();
     SqlPostgres.create('two').configure(NOWHERE).attach();
     const engine = SearchPostgres.create().configure(NOWHERE).attach();
@@ -261,7 +261,7 @@ describe('[3.1] PostgreSQL', { timeout: 60_000 }, () => {
   });
 
   test.skipIf(server === undefined)(
-    '[3.1.10] keeps a configuration per text field and rebuilds the text when a language or a weight changes',
+    '[search-t298] keeps a configuration per text field and rebuilds the text when a language or a weight changes',
     async () => {
       const { sql, engine } = await open();
       const index = `leyyo_langs_${String(process.pid)}`;
@@ -296,7 +296,7 @@ describe('[3.1] PostgreSQL', { timeout: 60_000 }, () => {
     },
   );
 
-  test('[3.1.11] a duplicate key and a failed integrity rule are SearchQueryError', () => {
+  test('[search-t299] a duplicate key and a failed integrity rule are SearchQueryError', () => {
     const engine = SearchPostgres.create().configure(NOWHERE).attach();
     // Once open, the connection of @leyyo/sql-postgres maps the errors.
     vi.spyOn(engine, 'database', 'get').mockReturnValue(
@@ -309,7 +309,7 @@ describe('[3.1] PostgreSQL', { timeout: 60_000 }, () => {
   });
 
   test.skipIf(server === undefined)(
-    '[3.1.12] a client whose rollback failed is destroyed, and the statement keeps its error',
+    '[search-t300] a client whose rollback failed is destroyed, and the statement keeps its error',
     async () => {
       const { engine } = await open();
       const pool = engine.native;
@@ -337,7 +337,7 @@ describe('[3.1] PostgreSQL', { timeout: 60_000 }, () => {
   );
 });
 
-describe('[3.2] config', () => {
+describe('config', () => {
   beforeAll(() => {
     // The keys of the machine never reach these tests.
     for (const field of KEYS) {
@@ -374,7 +374,7 @@ describe('[3.2] config', () => {
     }
   };
 
-  test('[3.2.1] the main name reads SEARCH_POSTGRES_*', () => {
+  test('[search-t301] the main name reads SEARCH_POSTGRES_*', () => {
     const keys = {
       SEARCH_POSTGRES_HOST: 'search-db',
       SEARCH_POSTGRES_PORT: '5433',
@@ -402,7 +402,7 @@ describe('[3.2] config', () => {
     }
   });
 
-  test('[3.2.2] falls back to SQL_POSTGRES_*, except the secret password', async () => {
+  test('[search-t302] falls back to SQL_POSTGRES_*, except the secret password', async () => {
     const keys = {
       SQL_POSTGRES_HOST: 'db',
       SQL_POSTGRES_DATABASE: 'app',
@@ -427,7 +427,7 @@ describe('[3.2] config', () => {
     }
   });
 
-  test('[3.2.3] another name reads SEARCH_POSTGRES_<NAME>_*, without the fallback', async () => {
+  test('[search-t303] another name reads SEARCH_POSTGRES_<NAME>_*, without the fallback', async () => {
     const keys = {
       SEARCH_POSTGRES_REPORTS_HOST: 'reports-db',
       SEARCH_POSTGRES_REPORTS_DATABASE: 'reports',
@@ -456,7 +456,7 @@ describe('[3.2] config', () => {
     }
   });
 
-  test("[3.2.4] pg's own variables are aliases, before the fallback", () => {
+  test("[search-t304] pg's own variables are aliases, before the fallback", () => {
     const keys = {
       PGHOST: 'pg-host',
       PGPORT: '5434',
@@ -479,7 +479,7 @@ describe('[3.2] config', () => {
     }
   });
 
-  test('[3.2.5] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
+  test('[search-t305] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
     const sealed = registry.get(Sealed);
     const fields: (keyof SearchPostgresConfig)[] = ['schema', 'timeoutMs'];
     testMatch.same(

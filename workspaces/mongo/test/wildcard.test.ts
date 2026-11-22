@@ -46,8 +46,8 @@ function jsOf(source: string): RegExp {
   return new RegExp(out, 'u');
 }
 
-describe('[4.1] matches patterns for MongoDB', () => {
-  test('[4.1.1] the regular expression matches what the matcher matches', () => {
+describe('matches patterns for MongoDB', () => {
+  test('[search-t266] the regular expression matches what the matcher matches', () => {
     const cases: [string, string][] = [
       ['a*c', 'abbc'],
       ['a*c', 'ab\nc'],
@@ -80,7 +80,7 @@ describe('[4.1] matches patterns for MongoDB', () => {
     }
   });
 
-  test('[4.1.2] a pattern that keeps a backtracking engine busy ends at once', () => {
+  test('[search-t267] a pattern that keeps a backtracking engine busy ends at once', () => {
     const source = mongoWildcard.regexOf('*a*a*a*a*a*a*a*a*b');
     assert.doesNotMatch(source, /\.\*/);
     const regex = jsOf(source);

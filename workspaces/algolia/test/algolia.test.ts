@@ -23,17 +23,14 @@ const env = testTool.envOf('SEARCH_ALGOLIA');
 const appId = env['appId'];
 const apiKey = env['apiKey'];
 
-describe.skipIf(appId === undefined || apiKey === undefined)(
-  '[2] the shared suite on Algolia',
-  () => {
-    searchSuite(2, {
-      attach: (name) =>
-        SearchAlgolia.create(name)
-          .configure({ appId: appId ?? '', apiKey: apiKey ?? '' })
-          .attach(),
-    });
-  },
-);
+describe.skipIf(appId === undefined || apiKey === undefined)('the shared suite on Algolia', () => {
+  searchSuite(2, {
+    attach: (name) =>
+      SearchAlgolia.create(name)
+        .configure({ appId: appId ?? '', apiKey: apiKey ?? '' })
+        .attach(),
+  });
+});
 
 /** A request the fake Algolia received: its method, its path and its body. */
 interface Received {
@@ -110,12 +107,12 @@ const SPEC = {
   },
 } as const;
 
-describe('[3.1] Algolia', () => {
+describe('Algolia', () => {
   afterEach(() => {
     searches.$testReset();
   });
 
-  test('[3.1.1] a host that cannot be reached stops connect', async () => {
+  test('[search-t29] a host that cannot be reached stops connect', async () => {
     const engine = SearchAlgolia.create('missing')
       .configure({ appId: 'TESTAPP', apiKey: 'key' })
       .native({
@@ -127,13 +124,13 @@ describe('[3.1] Algolia', () => {
     assert.equal(engine.isConnected, false);
   });
 
-  test('[3.1.2] refused credentials stop connect', async () => {
+  test('[search-t30] refused credentials stop connect', async () => {
     const { options } = fake(() => [403, { message: 'Invalid Application-ID or API key' }]);
     const engine = attach('refused', options);
     await assert.rejects(engine.connect(), SearchAuthenticationError);
   });
 
-  test('[3.1.3] makes an index with its settings and waits for the task', async () => {
+  test('[search-t31] makes an index with its settings and waits for the task', async () => {
     const { options, received } = fake(() => undefined);
     const engine = attach('settings', options);
     await engine.connect();
@@ -165,7 +162,7 @@ describe('[3.1] Algolia', () => {
     await engine.close();
   });
 
-  test('[3.1.4] writes records with the id as objectID and waits for the task', async () => {
+  test('[search-t32] writes records with the id as objectID and waits for the task', async () => {
     const { options, received } = fake(() => undefined);
     const engine = attach('write', options);
     await engine.connect();
@@ -186,7 +183,7 @@ describe('[3.1] Algolia', () => {
     await engine.close();
   });
 
-  test('[3.1.5] filters in Algolia syntax and pages relevance on the server', async () => {
+  test('[search-t33] filters in Algolia syntax and pages relevance on the server', async () => {
     const hit = {
       objectID: 'a',
       id: 'a',
@@ -238,7 +235,7 @@ describe('[3.1] Algolia', () => {
     await engine.close();
   });
 
-  test('[3.1.6] sorts the matches of the 1000-hit window in the process', async () => {
+  test('[search-t34] sorts the matches of the 1000-hit window in the process', async () => {
     const hits = [
       { objectID: 'a', id: 'a', year: 2020 },
       { objectID: 'b', id: 'b', year: 2022 },
@@ -272,7 +269,7 @@ describe('[3.1] Algolia', () => {
     await engine.close();
   });
 
-  test('[3.1.7] maps the statuses of Algolia to the error classes', async () => {
+  test('[search-t35] maps the statuses of Algolia to the error classes', async () => {
     const { options } = fake(({ path }) =>
       path.endsWith('/query') ? [404, { message: 'Index does not exist', status: 404 }] : undefined,
     );
@@ -291,7 +288,7 @@ describe('[3.1] Algolia', () => {
     await engine.close();
   });
 
-  test('[3.1.8] sets the language, the weights, the typos and the synonyms of an index', async () => {
+  test('[search-t36] sets the language, the weights, the typos and the synonyms of an index', async () => {
     const { options, received } = fake(() => undefined);
     const engine = attach('index-settings', options);
     await engine.connect();
@@ -333,14 +330,14 @@ describe('[3.1] Algolia', () => {
   });
 });
 
-describe('[3.2] config', () => {
+describe('config', () => {
   afterEach(() => {
     searches.$testReset();
     config.$testReset();
     vi.unstubAllEnvs();
   });
 
-  test('[3.2.1] reads SEARCH_ALGOLIA_*', () => {
+  test('[search-t37] reads SEARCH_ALGOLIA_*', () => {
     vi.stubEnv('SEARCH_ALGOLIA_APP_ID', 'APP1');
     vi.stubEnv('SEARCH_ALGOLIA_API_KEY', 'secret');
     vi.stubEnv('SEARCH_ALGOLIA_TIMEOUT_MS', '5000');
@@ -353,7 +350,7 @@ describe('[3.2] config', () => {
     });
   });
 
-  test('[3.2.2] a missing API key stops connect with the config error', async () => {
+  test('[search-t38] a missing API key stops connect with the config error', async () => {
     vi.stubEnv('SEARCH_ALGOLIA_APP_ID', 'APP1');
     vi.stubEnv('SEARCH_ALGOLIA_API_KEY', undefined);
     const engine = SearchAlgolia.create().configure(SEARCH_ALGOLIA_CONFIG).attach();
@@ -361,7 +358,7 @@ describe('[3.2] config', () => {
     await assert.rejects(engine.connect(), ConfigLoadError);
   });
 
-  test('[3.2.3] a named engine reads SEARCH_ALGOLIA_<NAME>_*', () => {
+  test('[search-t39] a named engine reads SEARCH_ALGOLIA_<NAME>_*', () => {
     vi.stubEnv('SEARCH_ALGOLIA_DOCS_APP_ID', 'APP2');
     vi.stubEnv('SEARCH_ALGOLIA_DOCS_API_KEY', 'docs-secret');
     const engine = SearchAlgolia.create('docs').configure(SEARCH_ALGOLIA_CONFIG).attach();
@@ -369,7 +366,7 @@ describe('[3.2] config', () => {
     testMatch.like(engine.$leyyo.options(), { appId: 'APP2', apiKey: 'docs-secret' });
   });
 
-  test('[3.2.4] the options of the client come from .native(...)', async () => {
+  test('[search-t40] the options of the client come from .native(...)', async () => {
     const { options, received } = fake(() => undefined);
     const engine = SearchAlgolia.create('native')
       .configure({ appId: 'TESTAPP', apiKey: 'key' })
@@ -381,7 +378,7 @@ describe('[3.2] config', () => {
     await engine.close();
   });
 
-  test('[3.2.5] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
+  test('[search-t41] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
     const sealed = registry.get(Sealed);
     const fields: (keyof SearchAlgoliaConfig)[] = ['appId', 'apiKey', 'timeoutMs'];
     testMatch.same(

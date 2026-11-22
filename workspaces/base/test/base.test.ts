@@ -44,8 +44,8 @@ afterEach(() => {
   searches.$testReset();
 });
 
-describe('[3.1] pool', () => {
-  test('[3.1.3] gets an engine typed by its class, and checks the class', () => {
+describe('pool', () => {
+  test('[search-t117] gets an engine typed by its class, and checks the class', () => {
     const main = FakeEngine.create('main').configure({}).attach();
     assert.equal(searches.get(FakeEngine, 'main'), main);
     assert.equal(
@@ -55,8 +55,8 @@ describe('[3.1] pool', () => {
   });
 });
 
-describe('[3.2] setup', () => {
-  test('[3.2.2] .configure() is called once and is required', () => {
+describe('setup', () => {
+  test('[search-t118] .configure() is called once and is required', () => {
     assert.equal(
       testTool.codeOf(() => FakeEngine.create('a').configure({}).configure({})),
       'leyyo.core.setup.repeated-option',
@@ -67,15 +67,15 @@ describe('[3.2] setup', () => {
     );
   });
 
-  test('[3.2.3] the options are read when the engine opens', async () => {
+  test('[search-t119] the options are read when the engine opens', async () => {
     const engine = FakeEngine.create('c').configure({ timeoutMs: 5 }).attach();
     await engine.connect();
     testMatch.same(engine.options, { timeoutMs: 5 });
   });
 });
 
-describe('[3.3] host', () => {
-  test('[3.3.3] an engine that cannot open stops the bootstrap with a mapped error', async () => {
+describe('host', () => {
+  test('[search-t120] an engine that cannot open stops the bootstrap with a mapped error', async () => {
     const engine = FakeEngine.create('broken').configure({}).attach();
     engine.failOpen = fakeLibraryError('other', 'refused');
     const error = await testTool.rejectionOf(new SearchHost().connect());
@@ -86,7 +86,7 @@ describe('[3.3] host', () => {
     });
   });
 
-  test('[3.3.4] a connection that fails to close is logged with its name; the others still close', async () => {
+  test('[search-t121] a connection that fails to close is logged with its name; the others still close', async () => {
     const broken = FakeEngine.create('broken').configure({}).attach();
     const other = FakeEngine.create('other').configure({}).attach();
     await broken.connect();
@@ -109,7 +109,7 @@ describe('[3.3] host', () => {
     assert.notEqual(failed[0]?.error, undefined);
   });
 
-  test('[3.3.5] a client that opens after the timeout of connect is closed when it arrives', async () => {
+  test('[search-t122] a client that opens after the timeout of connect is closed when it arrives', async () => {
     const engine = FakeEngine.create('late').configure({ timeoutMs: 10 }).attach();
     let release = (): void => undefined;
     engine.openGate = new Promise((resolve) => {
@@ -123,7 +123,7 @@ describe('[3.3] host', () => {
     assert.equal(engine.isConnected, false);
   });
 
-  test('[3.3.6] a late client is closed without touching the connection opened since', async () => {
+  test('[search-t123] a late client is closed without touching the connection opened since', async () => {
     const engine = FakeEngine.create('retry').configure({ timeoutMs: 10 }).attach();
     let release = (): void => undefined;
     engine.openGate = new Promise((resolve) => {
@@ -141,7 +141,7 @@ describe('[3.3] host', () => {
     assert.equal(live.isClosed, false);
   });
 
-  test('[3.3.7] a second connect shares the open in flight; close waits for it and closes its client', async () => {
+  test('[search-t124] a second connect shares the open in flight; close waits for it and closes its client', async () => {
     const engine = FakeEngine.create('slow').configure({}).attach();
     let release = (): void => undefined;
     engine.openGate = new Promise((resolve) => {
@@ -157,7 +157,7 @@ describe('[3.3] host', () => {
     assert.equal(engine.isConnected, false);
   });
 
-  test('[3.3.8] a late client that fails to close is logged as a warning', async () => {
+  test('[search-t125] a late client that fails to close is logged as a warning', async () => {
     const engine = FakeEngine.create('late-broken').configure({ timeoutMs: 10 }).attach();
     let release = (): void => undefined;
     engine.openGate = new Promise((resolve) => {
@@ -178,8 +178,8 @@ describe('[3.3] host', () => {
   });
 });
 
-describe('[3.4] calls and errors', () => {
-  test('[3.4.1] ensureIndex makes a missing index and updates a known one', async () => {
+describe('calls and errors', () => {
+  test('[search-t126] ensureIndex makes a missing index and updates a known one', async () => {
     const engine = await opened();
     await engine.ensureIndex('items', SPEC);
     await engine.ensureIndex('others', { fields: { name: 'keyword' } });
@@ -195,14 +195,14 @@ describe('[3.4] calls and errors', () => {
     });
   });
 
-  test('[3.4.2] drops a known index, and does nothing for a missing one', async () => {
+  test('[search-t127] drops a known index, and does nothing for a missing one', async () => {
     const engine = await opened();
     await engine.dropIndex('items');
     await engine.dropIndex('others');
     testMatch.same(engine.native.calls, ['exists items', 'remove items', 'exists others']);
   });
 
-  test('[3.4.3] runs nothing before connect', async () => {
+  test('[search-t128] runs nothing before connect', async () => {
     const engine = FakeEngine.create().configure({}).attach();
     engine.define('items', SPEC);
     await assert.rejects(engine.count('items'), SearchUnavailableError);
@@ -213,7 +213,7 @@ describe('[3.4] calls and errors', () => {
     );
   });
 
-  test('[3.4.4] maps the errors of the library, the original as the cause', async () => {
+  test('[search-t129] maps the errors of the library, the original as the cause', async () => {
     const engine = await opened();
     const original = fakeLibraryError('quota', 'too many requests');
     engine.native.next = original;
@@ -223,7 +223,7 @@ describe('[3.4] calls and errors', () => {
     assert.ok(error.$causes.includes(original));
   });
 
-  test('[3.4.5] an unknown error is SearchEngineError; an error of the platform stays', () => {
+  test('[search-t130] an unknown error is SearchEngineError; an error of the platform stays', () => {
     const engine = FakeEngine.create().configure({}).attach();
     assert.ok(engine.mapError(fakeLibraryError('other')) instanceof SearchEngineError);
     const own = new SearchQueryError({ engine: 'x', op: 'y' });
@@ -232,7 +232,7 @@ describe('[3.4] calls and errors', () => {
     assert.equal(engine.mapError(developer), developer);
   });
 
-  test('[3.4.6] a call longer than timeoutMs is SearchTimeoutError', async () => {
+  test('[search-t131] a call longer than timeoutMs is SearchTimeoutError', async () => {
     const engine = FakeEngine.create('slow').configure({ timeoutMs: 20 }).attach();
     await engine.connect();
     engine.define('items', SPEC);
@@ -248,7 +248,7 @@ describe('[3.4] calls and errors', () => {
     assert.equal(await engine.count('items'), 0);
   });
 
-  test('[3.4.7] an index not declared in the process is refused', async () => {
+  test('[search-t132] an index not declared in the process is refused', async () => {
     const engine = await opened();
     assert.equal(
       await testTool.rejectionCodeOf(engine.count('others')),
@@ -265,7 +265,7 @@ describe('[3.4] calls and errors', () => {
     testMatch.same(engine.native.calls, []);
   });
 
-  test('[3.4.8] without timeoutMs a call has a 5-minute limit (dsr.10.3); 0 turns it off', async () => {
+  test('[search-t133] without timeoutMs a call has a 5-minute limit (dsr.10.3); 0 turns it off', async () => {
     vi.useFakeTimers();
     try {
       /** A count that never answers: its error once it ends, `done` if it answers. */
@@ -296,7 +296,7 @@ describe('[3.4] calls and errors', () => {
     }
   });
 
-  test('[3.4.9] a driver call that throws at once fails that call; its timer never rejects unhandled', async () => {
+  test('[search-t134] a driver call that throws at once fails that call; its timer never rejects unhandled', async () => {
     const engine = FakeEngine.create('sync').configure({ timeoutMs: 20 }).attach();
     await engine.connect();
     engine.define('items', SPEC);
@@ -307,7 +307,7 @@ describe('[3.4] calls and errors', () => {
     assert.equal(await engine.count('items'), 0);
   });
 
-  test('[3.4.10] a call that times out aborts the signal the driver got; the time left is given', async () => {
+  test('[search-t135] a call that times out aborts the signal the driver got; the time left is given', async () => {
     const engine = FakeEngine.create('abort').configure({ timeoutMs: 30 }).attach();
     await engine.connect();
     engine.define('items', SPEC);
@@ -328,7 +328,7 @@ describe('[3.4] calls and errors', () => {
     testMatch.same(off.native.scopes, [{ signal: undefined }]);
   });
 
-  test('[3.4.11] a timeoutMs that is not an integer from 0 to 2^31-1 does not open', async () => {
+  test('[search-t136] a timeoutMs that is not an integer from 0 to 2^31-1 does not open', async () => {
     for (const timeoutMs of [-1, 1.5, 2_147_483_648, Number.POSITIVE_INFINITY, Number.NaN]) {
       const engine = FakeEngine.create(`bad`).configure({ timeoutMs }).attach();
       assert.equal(
@@ -343,7 +343,7 @@ describe('[3.4] calls and errors', () => {
     assert.equal(top.isConnected, true);
   });
 
-  test('[3.4.12] an HTTP 500 is SearchEngineError and leaves the connection up; 502 and 503 are unavailable', () => {
+  test('[search-t137] an HTTP 500 is SearchEngineError and leaves the connection up; 502 and 503 are unavailable', () => {
     const engine = FakeEngine.create().configure({}).attach();
     assert.equal(engine.classOf(500), SearchEngineError);
     assert.equal(engine.classOf(501), SearchEngineError);
@@ -356,8 +356,8 @@ describe('[3.4] calls and errors', () => {
   });
 });
 
-describe('[3.5] documents and searches', () => {
-  test('[3.5.1] get gives the documents in the order of the ids, once each', async () => {
+describe('documents and searches', () => {
+  test('[search-t138] get gives the documents in the order of the ids, once each', async () => {
     const engine = await opened();
     await engine.upsert('items', [{ id: 'a' }, { id: 'b', lang: 'en' }]);
     const documents = await engine.get('items', ['b', 'x', 'a', 'b']);
@@ -365,7 +365,7 @@ describe('[3.5] documents and searches', () => {
     assert.ok(engine.native.calls.includes('fetch b,x,a'));
   });
 
-  test('[3.5.2] calls nothing for no documents or ids', async () => {
+  test('[search-t139] calls nothing for no documents or ids', async () => {
     const engine = await opened();
     await engine.upsert('items', []);
     testMatch.same(await engine.get('items', []), []);
@@ -375,7 +375,7 @@ describe('[3.5] documents and searches', () => {
     testMatch.same(engine.native.calls, ['delete a,b']);
   });
 
-  test('[3.5.3] keeps dates as epoch milliseconds in the engine and gives ISO times back', async () => {
+  test('[search-t140] keeps dates as epoch milliseconds in the engine and gives ISO times back', async () => {
     const engine = await opened();
     await engine.upsert('items', [
       { id: 'a', publishedAt: '2026-01-02T03:04:05+03:00', lang: null, year: undefined },
@@ -389,7 +389,7 @@ describe('[3.5] documents and searches', () => {
     ]);
   });
 
-  test('[3.5.4] search fills the defaults, sorts by id without a query and keeps the limit', async () => {
+  test('[search-t141] search fills the defaults, sorts by id without a query and keeps the limit', async () => {
     const engine = await opened();
     await engine.upsert(
       'items',
@@ -411,7 +411,7 @@ describe('[3.5] documents and searches', () => {
     });
   });
 
-  test('[3.5.5] a query without a sort leaves the order to the engine; a sort ends with id', async () => {
+  test('[search-t142] a query without a sort leaves the order to the engine; a sort ends with id', async () => {
     const engine = await opened();
     await engine.search('items', { query: '  harbor ' });
     await engine.search('items', {
@@ -435,7 +435,7 @@ describe('[3.5] documents and searches', () => {
     );
   });
 
-  test('[3.5.6] conditions reach the driver with the type of their field, dates in milliseconds', async () => {
+  test('[search-t143] conditions reach the driver with the type of their field, dates in milliseconds', async () => {
     const engine = await opened();
     await engine.search('items', {
       where: [
@@ -457,7 +457,7 @@ describe('[3.5] documents and searches', () => {
     ]);
   });
 
-  test('[3.5.7] a query of no letter or digit finds nothing without asking the engine', async () => {
+  test('[search-t144] a query of no letter or digit finds nothing without asking the engine', async () => {
     const engine = await opened();
     await engine.upsert('items', [{ id: 'a', title: 'quiet harbor' }]);
     testMatch.same(await engine.search('items', { query: '!!! ?' }), {
@@ -472,8 +472,8 @@ describe('[3.5] documents and searches', () => {
   });
 });
 
-describe('[3.6] checks of the arguments', () => {
-  test('[3.6.1] an index name is snake_case, 3 to 63 characters', async () => {
+describe('checks of the arguments', () => {
+  test('[search-t145] an index name is snake_case, 3 to 63 characters', async () => {
     const engine = await opened();
     for (const name of ['ab', 'Items', 'my-items', '1items', 'x'.repeat(64)]) {
       assert.equal(
@@ -491,7 +491,7 @@ describe('[3.6] checks of the arguments', () => {
     assert.equal(await engine.hasIndex('my_items_2'), false);
   });
 
-  test('[3.6.2] a spec has named fields of known types; only some may be arrays', () => {
+  test('[search-t146] a spec has named fields of known types; only some may be arrays', () => {
     const engine = FakeEngine.create().configure({}).attach();
     const define = (fields: object): string | undefined =>
       testTool.codeOf(() => {
@@ -509,7 +509,7 @@ describe('[3.6] checks of the arguments', () => {
     assert.equal(define({ sizes: { type: 'number', isArray: true } }), undefined);
   });
 
-  test('[3.6.3] a document has an id and values that fit its declared fields', async () => {
+  test('[search-t147] a document has an id and values that fit its declared fields', async () => {
     const engine = await opened();
     const upsert = (document: object): Promise<string | undefined> =>
       testTool.rejectionCodeOf(engine.upsert('items', [document as never]));
@@ -551,7 +551,7 @@ describe('[3.6] checks of the arguments', () => {
     testMatch.same(engine.native.calls, ['upsert a']);
   });
 
-  test('[3.6.4] a search has a page in the window and conditions that fit their fields', async () => {
+  test('[search-t148] a search has a page in the window and conditions that fit their fields', async () => {
     const engine = await opened();
     const search = async (request: object): Promise<string | undefined> => {
       const e = await testTool.rejectionOf(engine.search('items', request));
@@ -593,7 +593,7 @@ describe('[3.6] checks of the arguments', () => {
     testMatch.same(engine.native.calls, []);
   });
 
-  test('[3.6.5] a limit or an offset out of range is corrected to the nearest allowed value', async () => {
+  test('[search-t149] a limit or an offset out of range is corrected to the nearest allowed value', async () => {
     const engine = await opened();
     const window = async (request: object): Promise<[number, number]> => {
       const result = await engine.search('items', request);
@@ -610,7 +610,7 @@ describe('[3.6] checks of the arguments', () => {
     testMatch.same(await window({}), [20, 0]);
   });
 
-  test('[3.6.6] names of the object prototype are no declared fields', async () => {
+  test('[search-t150] names of the object prototype are no declared fields', async () => {
     const engine = await opened();
     for (const name of ['toString', 'constructor', 'hasOwnProperty', 'valueOf']) {
       const condition = engine.search('items', { where: [{ name, op: 'eq', values: ['x'] }] });
@@ -622,7 +622,7 @@ describe('[3.6] checks of the arguments', () => {
     testMatch.same(await engine.get('items', ['p']), [{ id: 'p', toString: 'x', constructor: 1 }]);
   });
 
-  test('[3.6.7] a matches pattern is refused when it is a regular expression or too long', async () => {
+  test('[search-t151] a matches pattern is refused when it is a regular expression or too long', async () => {
     const engine = await opened();
     const matches = (value: string): Promise<unknown> =>
       testTool.rejectionOf(
@@ -641,7 +641,7 @@ describe('[3.6] checks of the arguments', () => {
     assert.equal(engine.native.queries.length, 2);
   });
 
-  test('[3.6.8] a user mistake is a SearchRequestError (422) with its reason; a fraction is rounded', async () => {
+  test('[search-t152] a user mistake is a SearchRequestError (422) with its reason; a fraction is rounded', async () => {
     const engine = await opened();
     const error = await testTool.rejectionOf(
       engine.search('items', { where: [{ name: 'missing', op: 'eq', values: ['x'] }] }),
@@ -659,8 +659,8 @@ describe('[3.6] checks of the arguments', () => {
   });
 });
 
-describe('[3.7] injection', () => {
-  test('[3.7.1] injects an engine by its name and by its class', () => {
+describe('injection', () => {
+  test('[search-t153] injects an engine by its name and by its class', () => {
     @Injectable()
     class CatalogService {
       @InjectSearch() accessor main!: SearchBase;
@@ -681,7 +681,7 @@ describe('[3.7] injection', () => {
   });
 });
 
-describe('[3.8] sharing (dsr.5.5)', () => {
+describe('sharing (dsr.5.5)', () => {
   /** A driver built on the fake engine, which shares a matching attached one. */
   class SharingEngine extends FakeEngine {
     static override create(name?: string): FakeSetup {
@@ -697,7 +697,7 @@ describe('[3.8] sharing (dsr.5.5)', () => {
     }
   }
 
-  test('[3.8.1] an attached connection with the same parameters is shared, another one is not', async () => {
+  test('[search-t154] an attached connection with the same parameters is shared, another one is not', async () => {
     const same = FakeEngine.create('same').configure({ timeoutMs: 5 }).attach();
     FakeEngine.create('other').configure({ timeoutMs: 9 }).attach();
     const own = FakeEngine.create('own').configure({ timeoutMs: 5 }).$leyyo.build();
@@ -710,7 +710,7 @@ describe('[3.8] sharing (dsr.5.5)', () => {
     assert.equal(driver.pick(lone), undefined);
   });
 
-  test('[3.8.2] several matching connections stop the start', async () => {
+  test('[search-t155] several matching connections stop the start', async () => {
     const a = FakeEngine.create('a').configure({ timeoutMs: 5 }).attach();
     const b = FakeEngine.create('b').configure({ timeoutMs: 5 }).attach();
     const own = FakeEngine.create('own').configure({ timeoutMs: 5 }).$leyyo.build();

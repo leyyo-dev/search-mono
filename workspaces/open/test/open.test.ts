@@ -25,19 +25,19 @@ const server = {
   ...(password === undefined ? {} : { password }),
 };
 
-describe.skipIf(url === undefined)('[2] the shared suite on OpenSearch', () => {
+describe.skipIf(url === undefined)('the shared suite on OpenSearch', () => {
   searchSuite(2, {
     attach: (name) => SearchOpen.create(name).configure(server).attach(),
   });
 });
 
 // Writes wait for the server, which is slow when every workspace runs at once.
-describe('[3.1] OpenSearch', { timeout: 60_000 }, () => {
+describe('OpenSearch', { timeout: 60_000 }, () => {
   afterEach(() => {
     searches.$testReset();
   });
 
-  test('[3.1.1] a server that cannot be reached stops connect', async () => {
+  test('[search-t268] a server that cannot be reached stops connect', async () => {
     const engine = SearchOpen.create('missing')
       .configure({ nodes: ['http://127.0.0.1:1'] })
       .native({ maxRetries: 0, requestTimeout: 1000 })
@@ -47,7 +47,7 @@ describe('[3.1] OpenSearch', { timeout: 60_000 }, () => {
   });
 
   test.skipIf(url === undefined)(
-    '[3.1.2] maps the declared fields, keeps undeclared ones out of the mapping',
+    '[search-t269] maps the declared fields, keeps undeclared ones out of the mapping',
     async () => {
       const engine = SearchOpen.create('mapping').configure(server).attach();
       await engine.connect();
@@ -77,7 +77,7 @@ describe('[3.1] OpenSearch', { timeout: 60_000 }, () => {
   );
 
   test.skipIf(url === undefined)(
-    '[3.1.3] a write to an index that does not exist is SearchQueryError and makes none',
+    '[search-t270] a write to an index that does not exist is SearchQueryError and makes none',
     async () => {
       const engine = SearchOpen.create('no-index').configure(server).attach();
       await engine.connect();
@@ -96,7 +96,7 @@ describe('[3.1] OpenSearch', { timeout: 60_000 }, () => {
   );
 
   test.skipIf(url === undefined)(
-    '[3.1.4] the words of a query may be spread over several text fields',
+    '[search-t271] the words of a query may be spread over several text fields',
     async () => {
       const engine = SearchOpen.create('fields').configure(server).attach();
       await engine.connect();
@@ -123,7 +123,7 @@ describe('[3.1] OpenSearch', { timeout: 60_000 }, () => {
   );
 
   test.skipIf(url === undefined)(
-    '[3.1.5] a text field keeps its analyzer when the spec changes; typos match a single word',
+    '[search-t272] a text field keeps its analyzer when the spec changes; typos match a single word',
     async () => {
       const engine = SearchOpen.create('settings').configure(server).attach();
       await engine.connect();
@@ -154,14 +154,14 @@ describe('[3.1] OpenSearch', { timeout: 60_000 }, () => {
   );
 });
 
-describe('[3.2] config', () => {
+describe('config', () => {
   afterEach(() => {
     searches.$testReset();
     config.$testReset();
     vi.unstubAllEnvs();
   });
 
-  test('[3.2.1] reads SEARCH_OPEN_*, and SEARCH_OPEN_<NAME>_* for a named engine', () => {
+  test('[search-t273] reads SEARCH_OPEN_*, and SEARCH_OPEN_<NAME>_* for a named engine', () => {
     vi.stubEnv('SEARCH_OPEN_NODES', 'http://a:9200;http://b:9200');
     vi.stubEnv('SEARCH_OPEN_USERNAME', 'user');
     vi.stubEnv('SEARCH_OPEN_PASSWORD', 'secret');
@@ -179,14 +179,14 @@ describe('[3.2] config', () => {
     testMatch.like(docs.$leyyo.options(), { nodes: ['http://docs:9200'] });
   });
 
-  test('[3.2.2] a missing config stops connect with the config error', async () => {
+  test('[search-t274] a missing config stops connect with the config error', async () => {
     vi.stubEnv('SEARCH_OPEN_NODES', undefined);
     const engine = SearchOpen.create().configure(SEARCH_OPEN_CONFIG).attach();
     config.load({ sources: [envSource()] });
     await assert.rejects(engine.connect(), ConfigLoadError);
   });
 
-  test('[3.2.3] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
+  test('[search-t275] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
     const sealed = registry.get(Sealed);
     const fields: (keyof SearchOpenConfig)[] = ['nodes', 'username', 'password', 'timeoutMs'];
     testMatch.same(
@@ -196,7 +196,7 @@ describe('[3.2] config', () => {
   });
 });
 
-describe('[3.3] calls without a server', () => {
+describe('calls without a server', () => {
   afterEach(() => {
     searches.$testReset();
     vi.restoreAllMocks();
@@ -238,7 +238,7 @@ describe('[3.3] calls without a server', () => {
     return engine;
   }
 
-  test('[3.3.1] a search whose answer misses failed shards fails instead of giving a short page', async () => {
+  test('[search-t276] a search whose answer misses failed shards fails instead of giving a short page', async () => {
     const hits = {
       total: { value: 1, relation: 'eq' },
       hits: [{ _id: 'a', _source: { id: 'a' } }],
@@ -262,7 +262,7 @@ describe('[3.3] calls without a server', () => {
     testMatch.same((await engine.search('items', { query: 'x' })).items, [{ id: 'a' }]);
   });
 
-  test('[3.3.2] a search that runs out of its time aborts its request', async () => {
+  test('[search-t277] a search that runs out of its time aborts its request', async () => {
     aborted = 0;
     const engine = await faked((path) => {
       if (!path.endsWith('/_search')) {

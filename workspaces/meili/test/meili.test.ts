@@ -34,17 +34,17 @@ const server = { url: url ?? '', ...(apiKey === undefined ? {} : { apiKey }) };
 /** An attached engine on the server of the tests. */
 const attach = (name: string): SearchMeili => SearchMeili.create(name).configure(server).attach();
 
-describe.skipIf(url === undefined)('[2] the shared suite on Meilisearch', () => {
+describe.skipIf(url === undefined)('the shared suite on Meilisearch', () => {
   searchSuite(2, { attach });
 });
 
 // Writes wait for the server, which is slow when every workspace runs at once.
-describe('[3.1] Meilisearch', { timeout: 60_000 }, () => {
+describe('Meilisearch', { timeout: 60_000 }, () => {
   afterEach(() => {
     searches.$testReset();
   });
 
-  test('[3.1.1] a server that cannot be reached stops connect', async () => {
+  test('[search-t230] a server that cannot be reached stops connect', async () => {
     // Port 2, not 1: fetch refuses port 1 itself ("bad port"), a mistake of the address that fails
     // the call only; nobody listening on a port is the refused connection of an unreachable server.
     const engine = SearchMeili.create('missing')
@@ -55,7 +55,7 @@ describe('[3.1] Meilisearch', { timeout: 60_000 }, () => {
     assert.equal(engine.isConnected, false);
   });
 
-  test.skipIf(url === undefined)('[3.1.2] a wrong API key stops connect', async () => {
+  test.skipIf(url === undefined)('[search-t231] a wrong API key stops connect', async () => {
     const engine = SearchMeili.create('wrong-key')
       .configure({ url: url ?? '', apiKey: 'wrong-key' })
       .attach();
@@ -64,7 +64,7 @@ describe('[3.1] Meilisearch', { timeout: 60_000 }, () => {
   });
 
   test.skipIf(url === undefined)(
-    '[3.1.3] a write to a missing index fails instead of making it',
+    '[search-t232] a write to a missing index fails instead of making it',
     async () => {
       const engine = attach('no-auto-index');
       await engine.connect();
@@ -79,7 +79,7 @@ describe('[3.1] Meilisearch', { timeout: 60_000 }, () => {
   );
 
   test.skipIf(url === undefined)(
-    '[3.1.4] quotes texts in filters, and sorts before relevance',
+    '[search-t233] quotes texts in filters, and sorts before relevance',
     async () => {
       const engine = attach('quoting');
       await engine.connect();
@@ -112,14 +112,14 @@ describe('[3.1] Meilisearch', { timeout: 60_000 }, () => {
   );
 });
 
-describe('[3.2] config', () => {
+describe('config', () => {
   afterEach(() => {
     searches.$testReset();
     config.$testReset();
     vi.unstubAllEnvs();
   });
 
-  test('[3.2.1] reads SEARCH_MEILI_*, and SEARCH_MEILI_<NAME>_* for a named engine', () => {
+  test('[search-t234] reads SEARCH_MEILI_*, and SEARCH_MEILI_<NAME>_* for a named engine', () => {
     vi.stubEnv('SEARCH_MEILI_URL', 'http://meili:7700');
     vi.stubEnv('SEARCH_MEILI_API_KEY', 'secret');
     vi.stubEnv('SEARCH_MEILI_TIMEOUT_MS', '5000');
@@ -135,14 +135,14 @@ describe('[3.2] config', () => {
     testMatch.like(docs.$leyyo.options(), { url: 'http://docs:7700' });
   });
 
-  test('[3.2.2] a missing config stops connect with the config error', async () => {
+  test('[search-t235] a missing config stops connect with the config error', async () => {
     vi.stubEnv('SEARCH_MEILI_URL', undefined);
     const engine = SearchMeili.create().configure(SEARCH_MEILI_CONFIG).attach();
     config.load({ sources: [envSource()] });
     await assert.rejects(engine.connect(), ConfigLoadError);
   });
 
-  test('[3.2.3] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
+  test('[search-t236] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
     const sealed = registry.get(Sealed);
     const fields: (keyof SearchMeiliConfig)[] = ['url', 'apiKey', 'timeoutMs'];
     testMatch.same(
@@ -152,13 +152,13 @@ describe('[3.2] config', () => {
   });
 });
 
-describe('[3.3] hooks', () => {
+describe('hooks', () => {
   afterEach(() => {
     searches.$testReset();
     vi.restoreAllMocks();
   });
 
-  test('[3.3.1] a @Secret field given in options goes out as a digest, never in clear', async () => {
+  test('[search-t237] a @Secret field given in options goes out as a digest, never in clear', async () => {
     // No server: the client is not created, only the base's open and close run.
     const proto = SearchMeili.prototype as unknown as {
       open(): Promise<unknown>;
@@ -186,12 +186,12 @@ describe('[3.3] hooks', () => {
   });
 });
 
-describe('[3.4] calls without a server', () => {
+describe('calls without a server', () => {
   afterEach(() => {
     searches.$testReset();
   });
 
-  test('[3.4.1] a request without an answer is unavailable only when the network broke', () => {
+  test('[search-t238] a request without an answer is unavailable only when the network broke', () => {
     const engine = SearchMeili.create().configure({ url: 'http://meili:7700' }).attach();
     const refused = Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
     const broken = new MeilisearchRequestError(
@@ -206,7 +206,7 @@ describe('[3.4] calls without a server', () => {
     assert.ok(engine.mapError(aborted) instanceof SearchEngineError);
   });
 
-  test('[3.4.2] a search that runs out of its time closes its request', async () => {
+  test('[search-t239] a search that runs out of its time closes its request', async () => {
     const closed: string[] = [];
     const server = createServer((request: IncomingMessage, response: ServerResponse) => {
       if (request.url?.endsWith('/search') === true) {

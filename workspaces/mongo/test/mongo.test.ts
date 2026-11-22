@@ -45,7 +45,7 @@ const KEYS = [
 const mongoError = (name: string, code?: number): Error =>
   Object.assign(new Error('mongo failed'), { name, code });
 
-describe.skipIf(url === undefined)('[2] the shared suite on MongoDB Atlas Search', () => {
+describe.skipIf(url === undefined)('the shared suite on MongoDB Atlas Search', () => {
   // The engines share this attached store (dsr.5.5); attached when the suite runs, so a skipped
   // suite leaves the pool empty.
   let store: DocumentMongodb | undefined;
@@ -63,7 +63,7 @@ describe.skipIf(url === undefined)('[2] the shared suite on MongoDB Atlas Search
   });
 });
 
-describe('[3.1] MongoDB Atlas Search', { timeout: 60_000 }, () => {
+describe('MongoDB Atlas Search', { timeout: 60_000 }, () => {
   afterEach(async () => {
     for (const engine of searches.list()) {
       await engine.close();
@@ -85,7 +85,7 @@ describe('[3.1] MongoDB Atlas Search', { timeout: 60_000 }, () => {
     return { store, engine };
   };
 
-  test('[3.1.1] a server that cannot be reached stops connect', async () => {
+  test('[search-t255] a server that cannot be reached stops connect', async () => {
     const engine = SearchMongo.create()
       .configure(NOWHERE)
       .native({ serverSelectionTimeoutMS: 500 })
@@ -95,7 +95,7 @@ describe('[3.1] MongoDB Atlas Search', { timeout: 60_000 }, () => {
     assert.equal(engine.store, undefined);
   });
 
-  test('[3.1.3] maps the errors of the driver', () => {
+  test('[search-t256] maps the errors of the driver', () => {
     const engine = SearchMongo.create().configure(NOWHERE).attach();
     assert.ok(
       engine.mapError(mongoError('MongoNetworkTimeoutError')) instanceof SearchTimeoutError,
@@ -110,7 +110,7 @@ describe('[3.1] MongoDB Atlas Search', { timeout: 60_000 }, () => {
   });
 
   test.skipIf(url === undefined)(
-    '[3.1.4] a write to a missing index fails instead of making it, and close leaves the store open',
+    '[search-t257] a write to a missing index fails instead of making it, and close leaves the store open',
     async () => {
       const { store, engine } = await open();
       const index = `leyyo_auto_${String(process.pid)}`;
@@ -125,7 +125,7 @@ describe('[3.1] MongoDB Atlas Search', { timeout: 60_000 }, () => {
   );
 
   test.skipIf(url === undefined)(
-    '[3.1.5] a search sees a write when it returns, and keeps no own field in the documents',
+    '[search-t258] a search sees a write when it returns, and keeps no own field in the documents',
     async () => {
       const { engine } = await open();
       const index = `leyyo_fresh_${String(process.pid)}`;
@@ -178,7 +178,7 @@ describe('[3.1] MongoDB Atlas Search', { timeout: 60_000 }, () => {
     },
   );
 
-  test('[3.1.6] shares an attached store with the same parameters, else opens its own', async () => {
+  test('[search-t259] shares an attached store with the same parameters, else opens its own', async () => {
     const root = DocumentMongodb.create('app').configure(NOWHERE).attach();
     const opened = vi.spyOn(root, 'connect').mockResolvedValue();
     // The wait and the timeout are the engine's own fields: they don't keep it from sharing.
@@ -206,7 +206,7 @@ describe('[3.1] MongoDB Atlas Search', { timeout: 60_000 }, () => {
     assert.equal(opened.mock.calls.length, 1);
   });
 
-  test('[3.1.7] several matching stores stop connect with a developer error', async () => {
+  test('[search-t260] several matching stores stop connect with a developer error', async () => {
     DocumentMongodb.create('one').configure(NOWHERE).attach();
     DocumentMongodb.create('two').configure(NOWHERE).attach();
     const engine = SearchMongo.create().configure(NOWHERE).attach();
@@ -217,7 +217,7 @@ describe('[3.1] MongoDB Atlas Search', { timeout: 60_000 }, () => {
   });
 
   test.skipIf(url === undefined)(
-    '[3.1.8] keeps the analyzer of a language per text field, and changes the index only when it changes',
+    '[search-t261] keeps the analyzer of a language per text field, and changes the index only when it changes',
     async () => {
       const { store, engine } = await open();
       const index = `leyyo_langs_${String(process.pid)}`;
@@ -251,7 +251,7 @@ describe('[3.1] MongoDB Atlas Search', { timeout: 60_000 }, () => {
   );
 
   test.skipIf(url === undefined)(
-    '[3.1.9] reads carry the time left of the call as maxTimeMS, so the server stops them',
+    '[search-t262] reads carry the time left of the call as maxTimeMS, so the server stops them',
     async () => {
       DocumentMongodb.create('mongo').configure(server).attach();
       const engine = SearchMongo.create('mongo-limit')
@@ -288,7 +288,7 @@ describe('[3.1] MongoDB Atlas Search', { timeout: 60_000 }, () => {
   );
 });
 
-describe('[3.2] config', () => {
+describe('config', () => {
   beforeAll(() => {
     // The keys of the machine never reach these tests.
     searchKeys.hide(['SEARCH_MONGO', 'DOCUMENT_MONGODB', 'SEARCH_MONGO_REPORTS'], KEYS);
@@ -304,7 +304,7 @@ describe('[3.2] config', () => {
     vi.unstubAllEnvs();
   });
 
-  test('[3.2.1] the main name reads SEARCH_MONGO_*', () => {
+  test('[search-t263] the main name reads SEARCH_MONGO_*', () => {
     searchKeys.runWith(
       {
         SEARCH_MONGO_URL: 'mongodb://search:27017',
@@ -329,7 +329,7 @@ describe('[3.2] config', () => {
     );
   });
 
-  test('[3.2.2] falls back to DOCUMENT_MONGODB_*, except the secret URL and password', () => {
+  test('[search-t264] falls back to DOCUMENT_MONGODB_*, except the secret URL and password', () => {
     searchKeys.runWith(
       {
         DOCUMENT_MONGODB_URL: 'mongodb://not-read',
@@ -352,7 +352,7 @@ describe('[3.2] config', () => {
     );
   });
 
-  test('[3.2.3] another name reads SEARCH_MONGO_<NAME>_*, without the fallback', () => {
+  test('[search-t265] another name reads SEARCH_MONGO_<NAME>_*, without the fallback', () => {
     searchKeys.runWith(
       {
         SEARCH_MONGO_REPORTS_URL: 'mongodb://reports:27017',

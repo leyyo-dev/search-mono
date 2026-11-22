@@ -63,6 +63,8 @@ keeps what every engine can run the same way, and each driver says what it has (
 feature the engine lacks is a developer error (`leyyo.search.unsupported-filter`,
 `leyyo.search.unsupported-setting`), found in the first test, never ignored in silence.
 
+**search-u16**
+
 ## Searches in the shape of the list filters (2026-11-07)
 
 **Situation.** The HTTP list endpoints of the platform take `query`, `where`, `orderBy`, `limit`
@@ -101,6 +103,8 @@ const result = await catalog.search('products', {
 - Highlights are marked the same way on every engine and HTML-escaped by default, so a product
   name never injects markup.
 
+**search-u17**
+
 ## Declared indexes: the user's request is checked before the engine sees it (2026-11-07)
 
 **Situation.** The fields and operators of a list filter come from the user. Passed on to the
@@ -124,6 +128,8 @@ range is corrected (1 to 250, `offset + limit` at most 1000), never refused.
 - Dates are ISO 8601 outside and epoch milliseconds inside, converted by the base, so engines
   without a date type (Meilisearch, Typesense, Algolia) filter and sort them the same way.
 
+**search-u18**
+
 ## The same matching on every engine (2026-11-07)
 
 **Situation.** "red sho" finds the red shoes in Meilisearch, nothing in Elasticsearch with a plain
@@ -143,6 +149,8 @@ punctuation finds nothing, without asking the engine.
 - The same query gives comparable results on every engine, and the shared suite checks it.
 - Elasticsearch and OpenSearch send the same queries and mappings (`searchQueryDsl` of the base).
 
+**search-u19**
+
 ## Writes that searches see (2026-11-07)
 
 **Situation.** A user saves a product and goes back to the list; it is not there, because
@@ -159,6 +167,8 @@ into requests of `batchSize` documents (500 by default).
 
 - Read-after-write works by default.
 - A bulk import does not pay for a refresh per batch.
+
+**search-u20**
 
 ## Timeouts that stop the work (2026-11-07)
 
@@ -179,6 +189,8 @@ coming back short.
 - A timeout frees the engine, not only the caller.
 - A page is either complete or an error.
 
+**search-u21**
+
 ## One set of errors for every engine (2026-11-07)
 
 **Situation.** Every client throws its own errors: `ResponseError` of Elasticsearch,
@@ -193,6 +205,8 @@ the request errors above (422), mapped by every driver.
 **What it brings.**
 
 - One `catch` and the right HTTP status on every engine.
+
+**search-u22**
 
 ## One connection for the database and its search (2026-11-08)
 
@@ -210,6 +224,8 @@ parameters.
 **What it brings.**
 
 - One pool per server, and no second set of config keys.
+
+**search-u23**
 
 ## A shared suite every driver passes, and a memory engine for tests (2026-11-07)
 
@@ -238,6 +254,8 @@ searchSuite(2, { attach: (name) => SearchMeili.create(name).configure(server).at
 **Status.** The Algolia (todo [1]) and Azure AI Search (todo [2]) drivers are built but have not run
 the suite on a real account yet (`acc`). One test fails on a real Atlas cluster (todo [13], `acc`).
 
+**search-u24**
+
 ## Health checks, metrics and hooks per engine (2026-11-08, 2026-11-16)
 
 **Situation.** Operations want each engine on the health page and its latency in Prometheus.
@@ -253,6 +271,8 @@ HMAC digests.
 **What it brings.**
 
 - Every driver is measured and reported the same way with no code of its own.
+
+**search-u25**
 
 ## Migrations of a search engine, one pod at a time or one job (2026-11-20)
 
@@ -283,9 +303,13 @@ searchMigrations.define({ connection: 'main', version: 2, name: 'products-with-b
 a SQL or Redis connection the application may not have; one process of a deploy job is the plain
 way to run once where the engine cannot help.
 
+**search-u26**
+
 ## At parity with NestJS
 
 - **The engine's own client.** `native` gives the library's client, as `@nestjs/elasticsearch`
   gives `ElasticsearchService`.
 - **Several named engines.** Done in Nest with one module registration each; here by
   `create(name)` and `@InjectSearch(name)`.
+
+**search-u27**

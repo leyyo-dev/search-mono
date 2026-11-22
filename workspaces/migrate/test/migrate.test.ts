@@ -77,8 +77,8 @@ afterEach(async () => {
   config.$testReset();
 });
 
-describe('[1.1] an engine with records', () => {
-  test('[1.1.1] steps run once, by version, recorded in the history record', async () => {
+describe('an engine with records', () => {
+  test('[search-t240] steps run once, by version, recorded in the history record', async () => {
     const engine = await catalog();
     const ran: string[] = [];
     productsMigration(ran, 2);
@@ -95,7 +95,7 @@ describe('[1.1] an engine with records', () => {
     assert.equal(await engine.getRecord(SEARCH_MIGRATE_LEASE_KEY), undefined);
   });
 
-  test('[1.1.2] the lease of a process that died is taken once its time is up; a long wait fails', async () => {
+  test('[search-t241] the lease of a process that died is taken once its time is up; a long wait fails', async () => {
     vi.useFakeTimers();
     const engine = await catalog();
     await engine.setRecordIf(
@@ -120,7 +120,7 @@ describe('[1.1] an engine with records', () => {
     assert.ok((await waiting) instanceof MigrateLockTimeoutError);
   });
 
-  test('[1.1.3] seeds of DEPLOY_ENV on the engines named, and the tasks of the area', async () => {
+  test('[search-t242] seeds of DEPLOY_ENV on the engines named, and the tasks of the area', async () => {
     await catalog();
     await catalog('reviews');
     const seeded: string[] = [];
@@ -142,8 +142,8 @@ describe('[1.1] an engine with records', () => {
   });
 });
 
-describe('[1.2] an engine without records', () => {
-  test('[1.2.1] runs only from a task; the history is a document of leyyo_migrations', async () => {
+describe('an engine without records', () => {
+  test('[search-t243] runs only from a task; the history is a document of leyyo_migrations', async () => {
     const engine = await catalog(undefined, true);
     assert.equal(engine.hasRecords, false);
     const ran: string[] = [];

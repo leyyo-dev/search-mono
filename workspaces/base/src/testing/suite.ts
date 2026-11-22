@@ -24,7 +24,7 @@ export interface SearchSuiteTarget {
    */
   readonly settleMs?: number;
   /**
-   * Tests the target cannot pass, by their id within the file (`'5.2'` for `[2.5.2]`), with the
+   * Tests the target cannot pass, by the key the suite gives them (`'5.2'`), with the
    * reason. They are skipped.
    */
   readonly gaps?: Readonly<Record<string, string>>;
@@ -103,8 +103,7 @@ const TIMEOUT_MS = 120_000;
  * The behaviour every search driver must have: `searchSuite(2, { attach })`. The suite opens the
  * engine, works on indexes of its own, drops them and closes the engine at the end.
  */
-export function searchSuite(file: number, target: SearchSuiteTarget): void {
-  const n = String(file);
+export function searchSuite(_file: number, target: SearchSuiteTarget): void {
   const suffix = `${String(process.pid)}_${String(Date.now())}`;
   const index = `leyyo_suite_${suffix}`;
   const others = [
@@ -169,18 +168,18 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     }
   }, TIMEOUT_MS);
 
-  describe(`[${n}.1] indexes`, () => {
-    test('1.1')(`[${n}.1.1] makes an index, and again does nothing`, async () => {
+  describe(`indexes`, () => {
+    test('1.1')(`[search-t63] makes an index, and again does nothing`, async () => {
       assert.equal(await engine.hasIndex(index), true);
       await engine.ensureIndex(index, SPEC);
       assert.equal(await engine.hasIndex(index), true);
     });
 
-    test('1.2')(`[${n}.1.2] an unknown index does not exist`, async () => {
+    test('1.2')(`[search-t64] an unknown index does not exist`, async () => {
       assert.equal(await engine.hasIndex(`${index}_missing`), false);
     });
 
-    test('1.3')(`[${n}.1.3] drops an index, and a missing one quietly`, async () => {
+    test('1.3')(`[search-t65] drops an index, and a missing one quietly`, async () => {
       const [dropped = ''] = others;
       await engine.ensureIndex(dropped, { fields: { title: 'text' } });
       assert.equal(await engine.hasIndex(dropped), true);
@@ -189,7 +188,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       await engine.dropIndex(dropped);
     });
 
-    test('1.4')(`[${n}.1.4] adds a field to an existing index`, async () => {
+    test('1.4')(`[search-t66] adds a field to an existing index`, async () => {
       const altered = others[1] ?? '';
       await engine.ensureIndex(altered, { fields: { title: 'text' } });
       await engine.ensureIndex(altered, { fields: { title: 'text', views: 'number' } });
@@ -209,8 +208,8 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     });
   });
 
-  describe(`[${n}.2] documents`, () => {
-    test('2.1')(`[${n}.2.1] writes documents and counts them`, async () => {
+  describe(`documents`, () => {
+    test('2.1')(`[search-t67] writes documents and counts them`, async () => {
       await engine.upsert(index, DOCUMENTS);
       await settled(async () => {
         assert.equal(await engine.count(index), 5);
@@ -218,7 +217,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     });
 
     test('2.2')(
-      `[${n}.2.2] gets documents in the order of the ids, skipping unknown ones`,
+      `[search-t68] gets documents in the order of the ids, skipping unknown ones`,
       async () => {
         const found = await settled(async () => {
           const documents = await engine.get(index, ['c', 'missing', 'a']);
@@ -229,7 +228,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       },
     );
 
-    test('2.3')(`[${n}.2.3] an upsert of a known id replaces all its fields`, async () => {
+    test('2.3')(`[search-t69] an upsert of a known id replaces all its fields`, async () => {
       await engine.upsert(index, [{ id: 'x', title: 'temporary page', lang: 'it', year: 2000 }]);
       await engine.upsert(index, [{ id: 'x', title: 'temporary page', lang: 'es' }]);
       await settled(async () => {
@@ -239,7 +238,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       });
     });
 
-    test('2.4')(`[${n}.2.4] deletes documents, skipping unknown ids`, async () => {
+    test('2.4')(`[search-t70] deletes documents, skipping unknown ids`, async () => {
       await engine.delete(index, ['x', 'missing']);
       await settled(async () => {
         testMatch.same(await engine.get(index, ['x']), []);
@@ -248,7 +247,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     });
 
     test('2.5')(
-      `[${n}.2.5] keeps undeclared fields and leaves out fields without a value`,
+      `[search-t71] keeps undeclared fields and leaves out fields without a value`,
       async () => {
         await engine.upsert(index, [
           { id: 'y', title: 'extra things', note: 'kept', rank: 3, lang: null, year: undefined },
@@ -266,8 +265,8 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     );
   });
 
-  describe(`[${n}.3] search`, () => {
-    test('3.1')(`[${n}.3.1] without a query finds every document, by id`, async () => {
+  describe(`search`, () => {
+    test('3.1')(`[search-t72] without a query finds every document, by id`, async () => {
       const result = await engine.search(index);
       testMatch.same(
         result.items.map((d) => d.id),
@@ -277,7 +276,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       testMatch.same(result.items[3], DOCUMENTS[3]);
     });
 
-    test('3.2')(`[${n}.3.2] gives a page of the limit from the offset`, async () => {
+    test('3.2')(`[search-t73] gives a page of the limit from the offset`, async () => {
       const result = await engine.search(index, { limit: 2, offset: 2 });
       testMatch.same(
         result.items.map((d) => d.id),
@@ -287,36 +286,36 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       testMatch.same(await idsOf({ limit: 2, offset: 4 }), ['e']);
     });
 
-    test('3.3')(`[${n}.3.3] finds the documents with a word of the query`, async () => {
+    test('3.3')(`[search-t74] finds the documents with a word of the query`, async () => {
       const result = await engine.search(index, { query: 'harbor' });
       testMatch.same(result.items.map((d) => d.id).sort(), ['a', 'c']);
       assert.equal(result.total, 2);
     });
 
-    test('3.4')(`[${n}.3.4] finds only the documents with every word of the query`, async () => {
+    test('3.4')(`[search-t75] finds only the documents with every word of the query`, async () => {
       testMatch.same(await idsOf({ query: 'harbor dawn' }), ['c']);
       testMatch.same(await idsOf({ query: 'mountain winter' }), ['b']);
     });
 
-    test('3.5')(`[${n}.3.5] takes the last word of the query as a prefix`, async () => {
+    test('3.5')(`[search-t76] takes the last word of the query as a prefix`, async () => {
       testMatch.same((await idsOf({ query: 'lighth' })).sort(), ['a']);
       testMatch.same((await idsOf({ query: 'desert carav' })).sort(), ['d']);
     });
 
-    test('3.6')(`[${n}.3.6] a query that matches nothing finds nothing`, async () => {
+    test('3.6')(`[search-t77] a query that matches nothing finds nothing`, async () => {
       const result = await engine.search(index, { query: 'zeppelin' });
       testMatch.same(result.items, []);
       assert.equal(result.total, 0);
     });
 
-    test('3.7')(`[${n}.3.7] sorts the matches of a query when asked`, async () => {
+    test('3.7')(`[search-t78] sorts the matches of a query when asked`, async () => {
       testMatch.same(
         await idsOf({ query: 'harbor', orderBy: [{ name: 'year', direction: 'desc' }] }),
         ['c', 'a'],
       );
     });
 
-    test('3.8')(`[${n}.3.8] filters the matches of a query`, async () => {
+    test('3.8')(`[search-t79] filters the matches of a query`, async () => {
       testMatch.same(
         await idsOf({ query: 'harbor', where: [{ name: 'isDraft', op: 'eq', values: [false] }] }),
         ['a'],
@@ -324,8 +323,8 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     });
   });
 
-  describe(`[${n}.4] filters`, () => {
-    test('4.1')(`[${n}.4.1] on keywords`, async () => {
+  describe(`filters`, () => {
+    test('4.1')(`[search-t80] on keywords`, async () => {
       testMatch.same(await where({ name: 'lang', op: 'eq', values: ['en'] }), ['a', 'c']);
       testMatch.same(await where({ name: 'lang', op: 'not-eq', values: ['en'] }), ['b', 'd', 'e']);
       testMatch.same(await where({ name: 'lang', op: 'in', values: ['tr', 'de'] }), ['b', 'd']);
@@ -336,7 +335,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       ]);
     });
 
-    test('4.2')(`[${n}.4.2] on numbers`, async () => {
+    test('4.2')(`[search-t81] on numbers`, async () => {
       testMatch.same(await where({ name: 'year', op: 'eq', values: [2021] }), ['b']);
       testMatch.same(await where({ name: 'year', op: 'not-eq', values: [2021] }), [
         'a',
@@ -361,7 +360,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       ]);
     });
 
-    test('4.3')(`[${n}.4.3] on booleans`, async () => {
+    test('4.3')(`[search-t82] on booleans`, async () => {
       testMatch.same(await where({ name: 'isDraft', op: 'eq', values: [true] }), ['b', 'c']);
       testMatch.same(await where({ name: 'isDraft', op: 'not-eq', values: [true] }), [
         'a',
@@ -370,7 +369,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       ]);
     });
 
-    test('4.4')(`[${n}.4.4] on dates, with ISO 8601 times`, async () => {
+    test('4.4')(`[search-t83] on dates, with ISO 8601 times`, async () => {
       testMatch.same(
         await where({ name: 'publishedAt', op: 'gte', values: ['2021-06-15T08:30:00.000Z'] }),
         ['b', 'c', 'd'],
@@ -393,7 +392,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       );
     });
 
-    test('4.5')(`[${n}.4.5] on arrays`, async () => {
+    test('4.5')(`[search-t84] on arrays`, async () => {
       testMatch.same(await where({ name: 'tags', op: 'includes', values: ['sea', 'light'] }), [
         'a',
       ]);
@@ -408,7 +407,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       ]);
     });
 
-    test('4.6')(`[${n}.4.6] on ids, and joins conditions with AND`, async () => {
+    test('4.6')(`[search-t85] on ids, and joins conditions with AND`, async () => {
       testMatch.same(await where({ name: 'id', op: 'in', values: ['e', 'b'] }), ['b', 'e']);
       testMatch.same(await where({ name: 'id', op: 'not-eq', values: ['a'] }), [
         'b',
@@ -427,8 +426,8 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     });
   });
 
-  describe(`[${n}.5] sort`, () => {
-    test('5.1')(`[${n}.5.1] by a number, and by a date`, async () => {
+  describe(`sort`, () => {
+    test('5.1')(`[search-t86] by a number, and by a date`, async () => {
       testMatch.same(await idsOf({ orderBy: [{ name: 'year', direction: 'desc' }] }), [
         'd',
         'c',
@@ -445,7 +444,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       ]);
     });
 
-    test('5.2')(`[${n}.5.2] by several keys`, async () => {
+    test('5.2')(`[search-t87] by several keys`, async () => {
       testMatch.same(
         await idsOf({
           orderBy: [
@@ -457,7 +456,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       );
     });
 
-    test('5.3')(`[${n}.5.3] by id, and by id after equal keys`, async () => {
+    test('5.3')(`[search-t88] by id, and by id after equal keys`, async () => {
       testMatch.same(await idsOf({ orderBy: [{ name: 'id', direction: 'desc' }] }), [
         'e',
         'd',
@@ -474,9 +473,9 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     });
   });
 
-  describe(`[${n}.6] errors`, () => {
+  describe(`errors`, () => {
     test('6.1')(
-      `[${n}.6.1] an index declared but not made in the engine is SearchQueryError`,
+      `[search-t89] an index declared but not made in the engine is SearchQueryError`,
       async () => {
         const missing = others[2] ?? '';
         engine.define(missing, SPEC);
@@ -485,7 +484,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       },
     );
 
-    test('6.2')(`[${n}.6.2] the error names the engine and the operation`, async () => {
+    test('6.2')(`[search-t90] the error names the engine and the operation`, async () => {
       const missing = others[2] ?? '';
       engine.define(missing, SPEC);
       const error = await engine.search(missing).then(
@@ -500,14 +499,14 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     });
   });
 
-  describe(`[${n}.7] connection`, () => {
-    test('7.1')(`[${n}.7.1] gives the native client while open, and answers ping`, async () => {
+  describe(`connection`, () => {
+    test('7.1')(`[search-t91] gives the native client while open, and answers ping`, async () => {
       assert.equal(engine.isConnected, true);
       assert.notEqual(engine.native, undefined);
       await engine.ping();
     });
 
-    test('7.2')(`[${n}.7.2] a closed engine runs nothing and has no native client`, async () => {
+    test('7.2')(`[search-t92] a closed engine runs nothing and has no native client`, async () => {
       const other = target.attach(`suite-${suffix.replace('_', '-')}-closed`);
       await other.connect();
       await other.close();
@@ -519,7 +518,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     });
   });
 
-  describe(`[${n}.8] writes`, () => {
+  describe(`writes`, () => {
     const writes = `${index}_w`;
     const docs = (count: number): SearchDocument[] =>
       Array.from({ length: count }, (_, i) => ({
@@ -528,26 +527,31 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
         lang: 'en',
       }));
 
-    test('8.1')(`[${n}.8.1] a large write goes in requests of batchSize, deletes too`, async () => {
-      await engine.ensureIndex(writes, SPEC);
-      await engine.upsert(writes, docs(7), { batchSize: 3 });
-      await settled(async () => {
-        assert.equal(await engine.count(writes), 7);
-      });
-      await engine.delete(
-        writes,
-        docs(5).map((d) => d.id),
-        { batchSize: 2 },
-      );
-      await settled(async () => {
-        assert.equal(await engine.count(writes), 2);
-      });
-      const wrong = await engine.upsert(writes, docs(1), { batchSize: 0 }).catch((e: unknown) => e);
-      assert.equal((wrong as DeveloperError).code, 'leyyo.search.invalid-write');
-    });
+    test('8.1')(
+      `[search-t93] a large write goes in requests of batchSize, deletes too`,
+      async () => {
+        await engine.ensureIndex(writes, SPEC);
+        await engine.upsert(writes, docs(7), { batchSize: 3 });
+        await settled(async () => {
+          assert.equal(await engine.count(writes), 7);
+        });
+        await engine.delete(
+          writes,
+          docs(5).map((d) => d.id),
+          { batchSize: 2 },
+        );
+        await settled(async () => {
+          assert.equal(await engine.count(writes), 2);
+        });
+        const wrong = await engine
+          .upsert(writes, docs(1), { batchSize: 0 })
+          .catch((e: unknown) => e);
+        assert.equal((wrong as DeveloperError).code, 'leyyo.search.invalid-write');
+      },
+    );
 
     test('8.2')(
-      `[${n}.8.2] a write that does not wait shows after the engine's refresh`,
+      `[search-t94] a write that does not wait shows after the engine's refresh`,
       async () => {
         await engine.ensureIndex(writes, SPEC);
         await engine.upsert(writes, [{ id: 'later', title: 'unhurried', lang: 'tr' }], {
@@ -586,8 +590,8 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     return true;
   };
 
-  describe(`[${n}.9] groups of conditions`, () => {
-    test('9.1')(`[${n}.9.1] or joins conditions; groups nest`, async () => {
+  describe(`groups of conditions`, () => {
+    test('9.1')(`[search-t95] or joins conditions; groups nest`, async () => {
       const either = (): Promise<string[]> =>
         idsOf({
           where: [
@@ -639,11 +643,11 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     });
   });
 
-  describe(`[${n}.10] missing values`, () => {
+  describe(`missing values`, () => {
     const sparse = `${index}_n`;
 
     test('10.1')(
-      `[${n}.10.1] null finds documents without the field, not-null those with it`,
+      `[search-t96] null finds documents without the field, not-null those with it`,
       async () => {
         await engine.ensureIndex(sparse, SPEC);
         await engine.upsert(sparse, [
@@ -667,9 +671,9 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     );
   });
 
-  describe(`[${n}.11] text operators on keywords`, () => {
+  describe(`text operators on keywords`, () => {
     test('11.1')(
-      `[${n}.11.1] starts, contains and matches compare the text, case-sensitive`,
+      `[search-t97] starts, contains and matches compare the text, case-sensitive`,
       async () => {
         const code = (op: 'starts' | 'contains' | 'matches', value: string): Promise<string[]> =>
           where({ name: 'code', op, values: [value] });
@@ -687,9 +691,9 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     );
   });
 
-  describe(`[${n}.12] facets`, () => {
+  describe(`facets`, () => {
     test('12.1')(
-      `[${n}.12.1] counts the values of keyword and boolean fields over every match`,
+      `[search-t98] counts the values of keyword and boolean fields over every match`,
       async () => {
         const facets = engine.hasArrayFacets ? ['lang', 'tags', 'isDraft'] : ['lang', 'isDraft'];
         if (!engine.hasFacets) {
@@ -723,9 +727,9 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     );
   });
 
-  describe(`[${n}.13] highlights`, () => {
+  describe(`highlights`, () => {
     test('13.1')(
-      `[${n}.13.1] marks the words of the query in the text fields of the page, the last as a prefix`,
+      `[search-t99] marks the words of the query in the text fields of the page, the last as a prefix`,
       async () => {
         await settled(async () => {
           const found = await engine.search(index, { query: 'harbor', highlight: {} });
@@ -745,9 +749,9 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     );
   });
 
-  describe(`[${n}.14] nested fields`, () => {
+  describe(`nested fields`, () => {
     test('14.1')(
-      `[${n}.14.1] fields of nested objects are declared, searched, filtered, sorted, counted and given back with dots`,
+      `[search-t100] fields of nested objects are declared, searched, filtered, sorted, counted and given back with dots`,
       async () => {
         const deep = `${index}_d`;
         await engine.ensureIndex(deep, {
@@ -800,9 +804,9 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     );
   });
 
-  describe(`[${n}.15] languages`, () => {
+  describe(`languages`, () => {
     test('15.1')(
-      `[${n}.15.1] a text field in English finds the stems of its words; a language the engine lacks is refused`,
+      `[search-t101] a text field in English finds the stems of its words; a language the engine lacks is refused`,
       async () => {
         const spoken = `${index}_l`;
         if (!engine.languages.includes('en')) {
@@ -828,8 +832,8 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     );
   });
 
-  describe(`[${n}.16] weights`, () => {
-    test('16.1')(`[${n}.16.1] a match in a heavier text field ranks first`, async () => {
+  describe(`weights`, () => {
+    test('16.1')(`[search-t102] a match in a heavier text field ranks first`, async () => {
       const fields = (title: number, body: number): SearchIndexSpec => ({
         fields: {
           title: { type: 'text', weight: title },
@@ -864,8 +868,8 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     });
   });
 
-  describe(`[${n}.17] synonyms`, () => {
-    test('17.1')(`[${n}.17.1] a word of a group of synonyms finds the others`, async () => {
+  describe(`synonyms`, () => {
+    test('17.1')(`[search-t103] a word of a group of synonyms finds the others`, async () => {
       const same = `${index}_s`;
       const spec: SearchIndexSpec = {
         fields: { name: 'text' },
@@ -891,9 +895,9 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     });
   });
 
-  describe(`[${n}.18] typos`, () => {
+  describe(`typos`, () => {
     test('18.1')(
-      `[${n}.18.1] with typos on a word a letter away matches; with typos off it does not`,
+      `[search-t104] with typos on a word a letter away matches; with typos off it does not`,
       async () => {
         const spec = (typos: boolean): SearchIndexSpec => ({ fields: { name: 'text' }, typos });
         if (!engine.hasTypoSettings) {
@@ -924,7 +928,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     );
   });
 
-  describe(`[${n}.19] special characters in values`, () => {
+  describe(`special characters in values`, () => {
     const hostileIndex = `${index}_v`;
     /** A value with every character a query syntax or a pattern may treat as special. */
     const hostile = `a'b"c\\d.e(f-g*h?i`;
@@ -962,7 +966,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     const has = (...ops: string[]): boolean =>
       ops.every((o) => (engine.filterOps as readonly string[]).includes(o));
 
-    test('19.1')(`[${n}.19.1] equality and lists take the values as they are`, async () => {
+    test('19.1')(`[search-t105] equality and lists take the values as they are`, async () => {
       if (!has('eq', 'not-eq', 'in', 'not-in')) {
         return;
       }
@@ -987,7 +991,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       }
     });
 
-    test('19.2')(`[${n}.19.2] starts and contains take every character literally`, async () => {
+    test('19.2')(`[search-t106] starts and contains take every character literally`, async () => {
       if (
         await refuses(['starts', 'contains'], () =>
           ofT1({ name: 'code', op: 'starts', values: ['a'] }),
@@ -1010,7 +1014,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       testMatch.same(await ofT1({ name: 'code', op: 'contains', values: ['b?c'] }), []);
     });
 
-    test('19.3')(`[${n}.19.3] a matches pattern treats only * and ? as wildcards`, async () => {
+    test('19.3')(`[search-t107] a matches pattern treats only * and ? as wildcards`, async () => {
       if (await refuses(['matches'], () => ofT1({ name: 'code', op: 'matches', values: ['a*'] }))) {
         return;
       }
@@ -1023,7 +1027,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       testMatch.same(await ofT1({ name: 'code', op: 'matches', values: ['*(f|g*'] }), []);
     });
 
-    test('19.4')(`[${n}.19.4] a value never breaks out of its condition`, async () => {
+    test('19.4')(`[search-t108] a value never breaks out of its condition`, async () => {
       const attacks = [
         `x\\' | @tenant:{t2} | w'x`,
         `x' | @tenant:{t2} | w'x`,
@@ -1053,7 +1057,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     });
 
     test('19.5')(
-      `[${n}.19.5] a regular expression or a pattern over the limit is refused before the engine`,
+      `[search-t109] a regular expression or a pattern over the limit is refused before the engine`,
       async () => {
         if (!has('matches')) {
           return;
@@ -1069,7 +1073,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       },
     );
 
-    test('19.6')(`[${n}.19.6] a matches pattern takes a backslash literally`, async () => {
+    test('19.6')(`[search-t110] a matches pattern takes a backslash literally`, async () => {
       if (!has('matches')) {
         return;
       }
@@ -1077,7 +1081,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       testMatch.same(await ofT1({ name: 'code', op: 'matches', values: ['*\\d.e(*'] }), ['v1']);
     });
 
-    test('19.7')(`[${n}.19.7] starts and contains take a backslash literally`, async () => {
+    test('19.7')(`[search-t111] starts and contains take a backslash literally`, async () => {
       if (!has('starts', 'contains')) {
         return;
       }
@@ -1089,7 +1093,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     });
   });
 
-  describe(`[${n}.20] records`, () => {
+  describe(`records`, () => {
     // The lease of a reindex of Velo's catalog, under a key of this run only.
     const key = (name: string): string => `suite:${suffix}:${name}`;
     /** A test of an engine with records; skipped on one without (`hasRecords`). */
@@ -1109,7 +1113,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       };
 
     withRecords('20.1')(
-      `[${n}.20.1] a missing record is written once; a second taker is refused`,
+      `[search-t112] a missing record is written once; a second taker is refused`,
       async () => {
         const lease = key('lease-1');
         assert.equal(await engine.getRecord(lease), undefined);
@@ -1121,7 +1125,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     );
 
     withRecords('20.2')(
-      `[${n}.20.2] a record is written from the value read; a stale value is refused`,
+      `[search-t113] a record is written from the value read; a stale value is refused`,
       async () => {
         const lease = key('lease-2');
         await engine.setRecordIf(lease, undefined, 'pod-a|100');
@@ -1133,7 +1137,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     );
 
     withRecords('20.3')(
-      `[${n}.20.3] a record is removed only while it holds the value`,
+      `[search-t114] a record is removed only while it holds the value`,
       async () => {
         const lease = key('lease-3');
         await engine.setRecordIf(lease, undefined, 'pod-a');
@@ -1148,7 +1152,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
       },
     );
 
-    withRecords('20.4')(`[${n}.20.4] of many takers at once, one wins`, async () => {
+    withRecords('20.4')(`[search-t115] of many takers at once, one wins`, async () => {
       const lease = key('lease-4');
       const won = await Promise.all(
         ['pod-a', 'pod-b', 'pod-c', 'pod-d'].map((pod) =>
@@ -1162,7 +1166,7 @@ export function searchSuite(file: number, target: SearchSuiteTarget): void {
     });
 
     test('20.5')(
-      `[${n}.20.5] a key that is no plain text, or an engine without records, is a developer error`,
+      `[search-t116] a key that is no plain text, or an engine without records, is a developer error`,
       async () => {
         await assert.rejects(
           engine.getRecord('lease 1'),
