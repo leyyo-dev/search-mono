@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/search-postgres",
-  "version": "2.0.8",
+  "version": "2.0.9",
   "description": "The PostgreSQL (full-text search) driver of the Leyyo search base, on pg through @leyyo/sql-postgres",
   "keywords": [
     "leyyo",
@@ -37,7 +37,7 @@
     "dist"
   ],
   "engines": {
-    "node": ">=26"
+    "node": ">=24"
   },
   "scripts": {
     "build": "rimraf dist && tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.existsSync('src/assets')&&fs.cpSync('src/assets','dist/assets',{recursive:true})\" && leyyo-build manifest",

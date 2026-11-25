@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/search",
-  "version": "2.0.16",
+  "version": "2.0.17",
   "description": "The search base of the Leyyo platform for Node.js: named engines, indexes, documents, full-text search with filters, sorts and pages, one set of errors, a memory engine and the shared driver tests",
   "keywords": [
     "leyyo",
@@ -41,7 +41,7 @@
     "dist"
   ],
   "engines": {
-    "node": ">=26"
+    "node": ">=24"
   },
   "scripts": {
     "build": "rimraf dist && tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.existsSync('src/assets')&&fs.cpSync('src/assets','dist/assets',{recursive:true})\" && leyyo-build manifest",
