@@ -180,25 +180,40 @@ export class SearchSetup<D extends SearchBase, O extends object, C extends objec
           name: this._name,
           method: 'configure',
           hint: 'An engine is built from its settings: the options themselves or the config section read at bootstrap.',
-          fix: `Configure the "${this._name}" setup before it is attached: .configure({ url, apiKey }) or .configure(SEARCH_MEILI_CONFIG) (the FQN of the driver's config).\nOr start with the static form: SearchMeili.named('${this._name}').configure(...).`,
+          fix: `Configure the "${this._name}" setup before it is attached: .configure({ url, apiKey }) or .configure(${setupChecks.configTokenOf(this._className)}) (the FQN of the driver's config).\nOr start with the static form: ${this._className}.named('${this._name}').configure(...).`,
         },
       );
     }
-    this._isUsed = true;
     const settings = sourceSettings.of(
       this._given.value,
       this._own,
       { area: 'search', name: this._name },
       SEARCH_DEFAULT_NAME,
     );
+    // Used only once built: a build that fails leaves the setup open, so the start reports
+    // the real error, not `leyyo.core.setup.attached`.
+    this._isUsed = true;
     return this._create(settings, this._name, this._native?.value, this._hooks);
   }
 
   private _assertOnce(value: unknown, method: string): void {
-    setupChecks.once(value, method, { area: 'search', name: this._name, className: 'SearchMeili' });
+    setupChecks.once(value, method, {
+      area: 'search',
+      name: this._name,
+      className: this._className,
+    });
+  }
+
+  /** The driver class this setup builds, for the examples of its errors (`SearchMeili` without a config). */
+  private get _className(): string {
+    return setupChecks.classOf(this._own, 'SearchMeili');
   }
 
   private _assertOpen(): void {
-    setupChecks.open(this._isUsed, { area: 'search', name: this._name, className: 'SearchMeili' });
+    setupChecks.open(this._isUsed, {
+      area: 'search',
+      name: this._name,
+      className: this._className,
+    });
   }
 }
