@@ -722,3 +722,50 @@ describe('sharing (dsr.5.5)', () => {
     );
   });
 });
+
+/** A fake engine with synonyms, and the prefixed names of a driver on a shared database. */
+class PrefixEngine extends FakeEngine {
+  override readonly hasSynonyms: boolean = true;
+  static override create(name?: string): FakeSetup {
+    return new FakeSetup(
+      name,
+      (settings, n, _library, hooks) => new PrefixEngine(n, settings, hooks),
+      undefined,
+    );
+  }
+
+  /** `prefixedName`, open to the tests. */
+  nameOf(prefix: string | undefined, name: string, maxLength?: number): string {
+    return this.prefixedName(prefix, name, maxLength);
+  }
+}
+
+describe('names on a shared database', () => {
+  test('[search-t358] puts the prefix, search_ by default, before a name; refuses a bad prefix and too long a name', () => {
+    const engine = PrefixEngine.create('prefixed').configure({}).attach() as PrefixEngine;
+    assert.equal(engine.nameOf(undefined, 'products'), 'search_products');
+    assert.equal(engine.nameOf('idx_', 'products'), 'idx_products');
+    assert.equal(engine.nameOf('', 'products'), 'products');
+    for (const prefix of ['Search_', '_x', 'a-b', 'search:', 'a'.repeat(31)]) {
+      assert.equal(
+        testTool.codeOf(() => engine.nameOf(prefix, 'products')),
+        'leyyo.search.invalid-prefix',
+      );
+    }
+    assert.equal(engine.nameOf(undefined, 'a'.repeat(56), 63).length, 63);
+    assert.equal(
+      testTool.codeOf(() => engine.nameOf(undefined, 'a'.repeat(57), 63)),
+      'leyyo.search.long-index-name',
+    );
+  });
+
+  test('[search-t362] folds the words of a synonym group like the words of a text', async () => {
+    const engine = PrefixEngine.create('synonyms').configure({}).attach();
+    await engine.connect();
+    await engine.ensureIndex('cities', {
+      fields: { name: 'text' },
+      synonyms: [['İzmir', 'IZMIR', 'Smyrna']],
+    });
+    testMatch.same(engine.native.shapes.get('cities')?.synonyms, [['izmir', 'smyrna']]);
+  });
+});

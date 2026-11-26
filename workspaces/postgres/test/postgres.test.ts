@@ -11,7 +11,7 @@ import {
   SearchTimeoutError,
   SearchUnavailableError,
 } from '@leyyo/search';
-import { searchSuite } from '@leyyo/search/testing';
+import { searchSuite } from '@leyyo/search/testing/suite';
 import {
   SEARCH_POSTGRES_CONFIG,
   SearchPostgres,
@@ -38,7 +38,7 @@ const NOWHERE: SqlServerOptions = {
 const pgError = (code: string): Error => Object.assign(new Error('pg failed'), { code });
 
 /** The keys of pg and of the configs, cleared for the config tests. */
-const KEYS = ['HOST', 'PORT', 'DATABASE', 'USER', 'PASSWORD', 'SCHEMA', 'TIMEOUT_MS'];
+const KEYS = ['HOST', 'PORT', 'DATABASE', 'USER', 'PASSWORD', 'SCHEMA', 'PREFIX', 'TIMEOUT_MS'];
 
 describe.skipIf(server === undefined)('the shared suite on PostgreSQL', () => {
   // The engines share this attached connection (dsr.5.5); attached when the suite runs, so a
@@ -107,15 +107,24 @@ describe('PostgreSQL', { timeout: 60_000 }, () => {
     '[search-t292] a table not made by a search engine is SearchQueryError, and close leaves the database open',
     async () => {
       const { sql, engine } = await open();
-      const table = `leyyo_plain_${String(process.pid)}`;
+      const index = `leyyo_plain_${String(process.pid)}`;
+      // A table of the application under the name the engine would give the index.
+      const table = `search_${index}`;
       await sql.execute(`CREATE TABLE ${table} (id text)`);
       try {
-        assert.equal(await engine.hasIndex(table), true);
+        assert.equal(await engine.hasIndex(index), false);
         await assert.rejects(
-          engine.ensureIndex(table, { fields: { title: 'text' } }),
+          engine.ensureIndex(index, { fields: { title: 'text' } }),
           SearchQueryError,
         );
-        await assert.rejects(engine.search(table, { query: 'x' }), SearchQueryError);
+        await assert.rejects(engine.search(index, { query: 'x' }), SearchQueryError);
+        // Not an index: dropping the index leaves the table.
+        await engine.dropIndex(index);
+        const found = await sql.execute<{ found: boolean }>(
+          'SELECT to_regclass($1) IS NOT NULL AS found',
+          [table],
+        );
+        assert.equal(found.rows[0]?.found, true);
       } finally {
         await sql.execute(`DROP TABLE ${table}`);
       }
@@ -204,7 +213,7 @@ describe('PostgreSQL', { timeout: 60_000 }, () => {
         await engine.ensureIndex('docs_in_schema', { fields: { title: 'text' } });
         const found = await sql.execute<{ found: boolean }>(
           'SELECT to_regclass($1) IS NOT NULL AS found',
-          [`${schema}.docs_in_schema`],
+          [`${schema}.search_docs_in_schema`],
         );
         assert.equal(found.rows[0]?.found, true);
         await engine.dropIndex('docs_in_schema');
@@ -269,7 +278,7 @@ describe('PostgreSQL', { timeout: 60_000 }, () => {
         (
           await sql.execute<{ comment: string }>(
             'SELECT obj_description(to_regclass($1), $2) AS comment',
-            [index, 'pg_class'],
+            [`search_${index}`, 'pg_class'],
           )
         ).rows[0]?.comment;
       await engine.ensureIndex(index, {
@@ -295,6 +304,41 @@ describe('PostgreSQL', { timeout: 60_000 }, () => {
       }
     },
   );
+
+  test('[search-t359] names its tables after the prefix and never takes a table without its comment for an index', async () => {
+    /** The protected methods of the driver this test calls on a fake pool. */
+    interface Driver {
+      existsIndex(native: unknown, index: string): Promise<boolean>;
+      removeIndex(native: unknown, index: string): Promise<void>;
+      readRecord(native: unknown, key: string): Promise<string | undefined>;
+    }
+    const sent: { readonly text: string; readonly params: unknown }[] = [];
+    let comment: string | null = 'a table of the application';
+    const pool = {
+      query: (text: string, params?: unknown): Promise<unknown> => {
+        sent.push({ text, params });
+        return Promise.resolve({ rows: [{ comment }], rowCount: 0 });
+      },
+    };
+    const byDefault = SearchPostgres.create('default').configure(NOWHERE).attach();
+    const prefixed = SearchPostgres.create('prefixed')
+      .configure({ ...NOWHERE, schema: 'docs', prefix: 'idx_' })
+      .attach();
+    const driver = byDefault as unknown as Driver;
+    assert.equal(await driver.existsIndex(pool, 'products'), false);
+    testMatch.same(sent.at(-1)?.params, ['"public"."search_products"', 'pg_class']);
+    comment = JSON.stringify({ leyyo: 'search', texts: ['title'] });
+    assert.equal(await driver.existsIndex(pool, 'products'), true);
+    await (prefixed as unknown as Driver).removeIndex(pool, 'products');
+    assert.equal(sent.at(-1)?.text, 'DROP TABLE IF EXISTS "docs"."idx_products"');
+    await driver.readRecord(pool, 'k');
+    assert.ok(sent.at(-1)?.text.includes('"public"."search_leyyo_search_records"'));
+    // PostgreSQL cuts names past 63 characters: the prefix leaves 56 for the index.
+    await assert.rejects(
+      driver.existsIndex(pool, 'a'.repeat(57)),
+      testMatch.error({ code: 'leyyo.search.long-index-name' }),
+    );
+  });
 
   test('[search-t299] a duplicate key and a failed integrity rule are SearchQueryError', () => {
     const engine = SearchPostgres.create().configure(NOWHERE).attach();
@@ -382,6 +426,7 @@ describe('config', () => {
       SEARCH_POSTGRES_USER: 'reader',
       SEARCH_POSTGRES_PASSWORD: 'secret',
       SEARCH_POSTGRES_SCHEMA: 'search',
+      SEARCH_POSTGRES_PREFIX: 'idx_',
       SEARCH_POSTGRES_TIMEOUT_MS: '2000',
     };
     stub(keys);
@@ -395,6 +440,7 @@ describe('config', () => {
         user: 'reader',
         password: 'secret',
         schema: 'search',
+        prefix: 'idx_',
         timeoutMs: 2000,
       });
     } finally {
@@ -481,10 +527,10 @@ describe('config', () => {
 
   test('[search-t305] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
     const sealed = registry.get(Sealed);
-    const fields: (keyof SearchPostgresConfig)[] = ['schema', 'timeoutMs'];
+    const fields: (keyof SearchPostgresConfig)[] = ['schema', 'prefix', 'timeoutMs'];
     testMatch.same(
       fields.filter((f) => registry.has(SearchPostgresConfig, sealed, f)),
-      ['schema'],
+      ['schema', 'prefix'],
     );
   });
 });

@@ -22,6 +22,7 @@ import { SearchUnavailableError } from './search-unavailable.error.ts';
 import { searchHooks, type SearchHook } from './hooks.ts';
 import { searchMetrics } from './metrics.ts';
 import { searchHighlighter } from './highlighter.ts';
+import { searchMatcher } from './matcher.ts';
 import { SearchDirectionItems, type SearchDirection } from './search-direction.ts';
 import { SearchFieldTypeItems, type SearchFieldType } from './search-field-type.ts';
 import { SearchFilterOpItems, type SearchFilterOp } from './search-filter-op.ts';
@@ -423,6 +424,10 @@ const callScope = new AsyncLocalStorage<CallScope>();
 const MAX_BATCH = 10_000;
 const NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 const INDEX = /^[a-z][a-z0-9_]{2,62}$/;
+/** The start of the names of a driver on a shared database (`prefixedName`), empty or snake_case. */
+const PREFIX = /^([a-z][a-z0-9_]{0,29})?$/;
+/** The prefix of `prefixedName` when the engine has none. */
+const DEFAULT_PREFIX = 'search_';
 const FIELD = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 const ID = /^[A-Za-z0-9_-]{1,200}$/;
 /** A letter or a digit of any script: a query without one has no word to match. */
@@ -1434,6 +1439,46 @@ export abstract class SearchBase<
   }
 
   /**
+   * The name a driver on a database shared with other data (a collection, a table) gives an index
+   * or a store of its own: the name after the prefix of the engine, `search_` when it has none, so
+   * an index never takes the name of a collection or a table of the application.
+   * @param prefix The prefix of the engine's options; `''` for none.
+   * @param name An index name, or the name of the driver's own store (e.g. its records).
+   * @param maxLength The longest name the database takes, when it has a limit.
+   * @throws {DeveloperError} `leyyo.search.invalid-prefix`, `leyyo.search.long-index-name`.
+   */
+  protected prefixedName(prefix: string | undefined, name: string, maxLength?: number): string {
+    const start = prefix ?? DEFAULT_PREFIX;
+    if (!PREFIX.test(start)) {
+      throw new DeveloperError(
+        'leyyo.search.invalid-prefix',
+        'A prefix of index names is snake_case, up to 30 characters',
+        {
+          engine: this.name,
+          prefix: start,
+          hint: 'The prefix starts the name of every collection or table the engine makes, so it has to be a valid name start in every database.',
+          fix: `Give the "${this.name}" engine a prefix in lowercase snake_case starting with a letter (e.g. 'search_'), or '' for none.`,
+        },
+      );
+    }
+    const full = `${start}${name}`;
+    if (maxLength !== undefined && full.length > maxLength) {
+      throw new DeveloperError(
+        'leyyo.search.long-index-name',
+        `An index name with its prefix is longer than ${String(maxLength)} characters`,
+        {
+          engine: this.name,
+          name: full,
+          maxLength,
+          hint: 'The database cuts longer names, so two indexes could end up with one name.',
+          fix: `Shorten the index name or the prefix of the "${this.name}" engine.`,
+        },
+      );
+    }
+    return full;
+  }
+
+  /**
    * The shape of a declared index, for a driver that needs it outside `makeIndex`, `updateIndex`
    * and a search (e.g. to write fields of its own next to a document).
    * @throws {DeveloperError} `leyyo.search.invalid-index`, `leyyo.search.unknown-index`.
@@ -1582,7 +1627,7 @@ export abstract class SearchBase<
           `a group of synonyms holds 2 to ${String(MAX_SYNONYMS)} single words of letters and digits`,
         );
       }
-      return [...new Set((g as string[]).map((w) => w.toLowerCase()))];
+      return [...new Set((g as string[]).map((w) => searchMatcher.fold(w)))];
     });
     if (groups.length > 0 && !this.hasSynonyms) {
       throw this._unsupportedSetting(index, 'synonyms');

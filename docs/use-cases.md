@@ -235,12 +235,12 @@ whether pages are stable.
 **In NestJS.** No contract between search modules; tests mock the client or start a server.
 
 **What Leyyo offers.** `searchSuite(file, { attach, settleMs?, gaps? })` of
-`@leyyo/search/testing` checks indexes, documents, searches, every operator on every type, sorts,
+`@leyyo/search/testing/suite` checks indexes, documents, searches, every operator on every type, sorts,
 errors and the connection on every driver. A driver lists the tests it cannot pass in `gaps`, with
 the reason. `SearchMemory` is the reference engine and runs the suite itself.
 
 ```ts
-import { searchSuite } from '@leyyo/search/testing';
+import { searchSuite } from '@leyyo/search/testing/suite';
 
 searchSuite(2, { attach: (name) => SearchMeili.create(name).configure(server).attach() });
 ```

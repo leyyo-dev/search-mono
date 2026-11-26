@@ -57,18 +57,23 @@ prefix, with pg's own variables (`PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`) as 
 that is not set falls back to `SQL_POSTGRES_*`, except the password, which is set on its own
 (`SEARCH_POSTGRES_PASSWORD`). An engine named other than `main` reads
 `SEARCH_POSTGRES_<NAME>_*`, without the fallback. Its own keys are `SEARCH_POSTGRES_SCHEMA`, the
-schema of the index tables (`public` when missing; the schema must exist), and
+schema of the index tables (`public` when missing; the schema must exist), `SEARCH_POSTGRES_PREFIX`,
+the start of the name of every table of the engine (`search_` when missing, see below), and
 `SEARCH_POSTGRES_TIMEOUT_MS`, how long a call may take.
 
 At bootstrap the engine shares an attached `SqlPostgres` with the same connection parameters and
-the same `.native(...)` (`schema` and `timeoutMs` don't count), or opens one of its own, which it
+the same `.native(...)` (`schema`, `prefix` and `timeoutMs` don't count), or opens one of its own, which it
 closes with itself; a shared one stays its own host's. `database` gives that connection once the
 engine is open.
 
 ## Indexes
 
-An index is a table of the same name in the schema (index names fit PostgreSQL's 63 characters as
-they are, so no prefix is added):
+An index is a table of the schema named after it behind the prefix of the engine: `products` is
+the table `search_products` by default. The search connection may well be the database of the
+application, so an index never takes the name of one of its tables. The prefix (`prefix`,
+`SEARCH_POSTGRES_PREFIX`) is lowercase snake_case of up to 30 characters, or `''` for none; it is
+sealed. PostgreSQL cuts names past 63 characters, so an index name that is longer with the prefix
+(over 56 characters with `search_`) is `leyyo.search.long-index-name`.
 
 | Column | Type                                     | Holds                                |
 | ------ | ---------------------------------------- | ------------------------------------ |
@@ -77,8 +82,9 @@ they are, so no prefix is added):
 | `tsv`  | `tsvector`, generated from `doc`, stored | the words of the `text` fields       |
 
 with a GIN index on `tsv` and a GIN index (`jsonb_path_ops`) on `doc`. The comment of the table
-(`{"leyyo":"search","texts":[...]}`) keeps the text fields; `ensureIndex` on a table without it is
-`SearchQueryError`. When the text fields change, `ensureIndex` rebuilds `tsv` and its index in one
+(`{"leyyo":"search","texts":[...]}`) marks it as an index and keeps the text fields. A table
+without it is never an index: `hasIndex` is false, `ensureIndex` is `SearchQueryError`
+(`not-a-search-index`) and `dropIndex` leaves it. When the text fields change, `ensureIndex` rebuilds `tsv` and its index in one
 transaction; other new fields need nothing, `doc` takes any field. Making an index runs in one
 transaction too; one made by another process meanwhile is brought to the spec instead.
 
@@ -141,7 +147,7 @@ statement `SearchQueryError`, and the SQLSTATE classes `53` (insufficient resour
 ## Records
 
 `getRecord` and `setRecordIf` (see `@leyyo/search`) keep their records in the table
-`leyyo_search_records (key text PRIMARY KEY, value text NOT NULL)` of the schema, made with
+`search_leyyo_search_records (key text PRIMARY KEY, value text NOT NULL)` of the schema (after the prefix), made with
 `CREATE TABLE IF NOT EXISTS` before the first record. A create is `INSERT ... ON CONFLICT DO
 NOTHING`, which the primary key lets only one taker win; a change or a removal is an `UPDATE` /
 `DELETE` on the key and the value expected. Each answers by its row count; a statement that waited

@@ -115,8 +115,11 @@ interface StoredDocument {
   readonly [field: string]: SearchValue | undefined;
 }
 
-/** The collection of the records (`getRecord`, `setRecordIf`), beside the indexes. */
+/** The collection of the records (`getRecord`, `setRecordIf`), beside the indexes, after the prefix. */
 const RECORDS = 'leyyo_search_records';
+
+/** The error code of MongoDB for a collection that exists already. */
+const NAMESPACE_EXISTS = 48;
 
 /** The error code of MongoDB for a key that is taken (a unique index, `_id` included). */
 const DUPLICATE_KEY = 11000;
@@ -147,10 +150,12 @@ interface Faceted {
  * `SearchMongo.create().configure(SEARCH_MONGO_CONFIG).attach()` reads `SEARCH_MONGO_*`,
  * `.configure({ url, database })` takes the options. At bootstrap it shares an attached
  * `DocumentMongodb` with the same parameters and `.native(...)`, or opens one of its own, which it
- * closes with itself. An index is a collection with the Atlas Search index `search` (static
+ * closes with itself. An index is a collection named after it behind the prefix of the engine
+ * (`search_` by default: `search_products`), with the Atlas Search index `search` (static
  * mappings: `text` fields as `string` with the analyzer of their language, keywords as `token`,
  * numbers and dates as `number`, booleans as `boolean`); making or changing it waits until it is
- * ready. A search with words runs `$search` (every word or one of its synonyms, fuzzy when typos
+ * ready; a collection without that search index is never taken for an index, nor dropped, and
+ * one with documents is never made one. A search with words runs `$search` (every word or one of its synonyms, fuzzy when typos
  * are on, the last also as a `wildcard` prefix, boosted by the weights of the fields, the
  * conditions as `filter` / `mustNot`); one without runs a plain aggregation. A write waits until the search index shows it.
  */
@@ -249,20 +254,44 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
     await native.command({ ping: 1 });
   }
 
+  /**
+   * Only a collection with the search index `search` is an index; another collection of the same
+   * name is never taken for one, nor dropped.
+   */
   protected async existsIndex(native: mongodb.Db, index: string): Promise<boolean> {
-    const found = await native.listCollections({ name: index }, { nameOnly: true }).toArray();
-    return found.length > 0;
+    if (!(await this._hasCollection(native, index))) {
+      return false;
+    }
+    const [found]: mongodb.Document[] = await native
+      .collection(this._name(index))
+      .listSearchIndexes(INDEX)
+      .toArray();
+    return found !== undefined;
   }
 
+  /**
+   * Makes the collection and its search index. A collection of the name that exists already is
+   * taken only while it is empty (one whose search index was never made); one with documents is
+   * not an index of the engine.
+   * @throws {SearchQueryError} `not-a-search-index` for a collection with documents.
+   */
   protected async makeIndex(
     native: mongodb.Db,
     index: string,
     shape: SearchIndexShape,
   ): Promise<void> {
-    const target = await native.createCollection(index);
-    await target.createSearchIndex({ name: INDEX, definition: this._definitionOf(shape) });
-    await this._waitReady(target, index);
-    this._known.add(index);
+    const name = this._name(index);
+    try {
+      await native.createCollection(name);
+    } catch (e) {
+      if ((e as { code?: unknown } | undefined)?.code !== NAMESPACE_EXISTS) {
+        throw e;
+      }
+      if ((await native.collection(name).countDocuments({}, { limit: 1 })) > 0) {
+        throw this._queryError(index, 'ensure-index', 'not-a-search-index');
+      }
+    }
+    await this.updateIndex(native, index, shape);
   }
 
   protected async updateIndex(
@@ -270,7 +299,7 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
     index: string,
     shape: SearchIndexShape,
   ): Promise<void> {
-    const target = native.collection(index);
+    const target = native.collection(this._name(index));
     const definition = this._definitionOf(shape);
     const [current]: mongodb.Document[] = await target.listSearchIndexes(INDEX).toArray();
     if (current === undefined) {
@@ -284,7 +313,7 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
 
   protected async removeIndex(native: mongodb.Db, index: string): Promise<void> {
     this._known.delete(index);
-    await native.collection(index).drop();
+    await native.collection(this._name(index)).drop();
   }
 
   protected async upsertDocuments(
@@ -294,7 +323,7 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
   ): Promise<void> {
     await this._assertKnown(native, index, 'upsert');
     const stamp = this._stampOf();
-    const target = native.collection<StoredDocument>(index);
+    const target = native.collection<StoredDocument>(this._name(index));
     await target.bulkWrite(
       documents.map((d) => ({
         replaceOne: {
@@ -321,7 +350,7 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
   ): Promise<SearchDocument[]> {
     await this._assertKnown(native, index, 'get');
     const found = await native
-      .collection<StoredDocument>(index)
+      .collection<StoredDocument>(this._name(index))
       .find({ _id: { $in: [...ids] } }, this._limit())
       .toArray();
     return found.map((d) => this._documentOf(d));
@@ -333,7 +362,7 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
     ids: readonly string[],
   ): Promise<void> {
     await this._assertKnown(native, index, 'delete');
-    const target = native.collection<StoredDocument>(index);
+    const target = native.collection<StoredDocument>(this._name(index));
     const { deletedCount } = await target.deleteMany({ _id: { $in: [...ids] } });
     if (deletedCount > 0) {
       await this._waitSearchable(
@@ -348,7 +377,7 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
 
   protected async countDocuments(native: mongodb.Db, index: string): Promise<number> {
     await this._assertKnown(native, index, 'count');
-    return native.collection(index).countDocuments({}, this._limit());
+    return native.collection(this._name(index)).countDocuments({}, this._limit());
   }
 
   protected async searchDocuments(
@@ -357,7 +386,7 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
     query: SearchQuery,
   ): Promise<SearchPage> {
     await this._assertKnown(native, index, 'search');
-    const target = native.collection<StoredDocument>(index);
+    const target = native.collection<StoredDocument>(this._name(index));
     const words = searchMatcher.words(query.query);
     const page = [{ $skip: query.offset }, { $limit: query.limit }];
     if (words.length === 0) {
@@ -496,7 +525,7 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
     key: string,
   ): Promise<string | undefined> {
     const found = await native
-      .collection<StoredRecord>(RECORDS)
+      .collection<StoredRecord>(this._name(RECORDS))
       .findOne({ _id: key }, this._limit());
     return found?.value;
   }
@@ -513,7 +542,7 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
     expected: string | undefined,
     next: string | undefined,
   ): Promise<boolean> {
-    const target = native.collection<StoredRecord>(RECORDS);
+    const target = native.collection<StoredRecord>(this._name(RECORDS));
     if (expected === undefined) {
       if (next === undefined) {
         return (await target.countDocuments({ _id: key }, { limit: 1 })) === 0;
@@ -662,17 +691,33 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
     if (this._known.has(index)) {
       return;
     }
-    if (!(await this.existsIndex(native, index))) {
+    if (!(await this._hasCollection(native, index))) {
       throw this._queryError(index, op, 'no-index');
     }
     const [found]: mongodb.Document[] = await native
-      .collection(index)
+      .collection(this._name(index))
       .listSearchIndexes(INDEX)
       .toArray();
     if (found === undefined) {
       throw this._queryError(index, op, 'no-search-index');
     }
     this._known.add(index);
+  }
+
+  /** Whether the collection of an index exists, with or without its search index. */
+  private async _hasCollection(native: mongodb.Db, index: string): Promise<boolean> {
+    const found = await native
+      .listCollections({ name: this._name(index) }, { nameOnly: true })
+      .toArray();
+    return found.length > 0;
+  }
+
+  /**
+   * The name of the collection of an index (or of the records): the name after the prefix of the
+   * engine, `search_` by default, so it never takes the name of a collection of the application.
+   */
+  private _name(index: string): string {
+    return this.prefixedName(this.resolved().prefix, index);
   }
 
   /**

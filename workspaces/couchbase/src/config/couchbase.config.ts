@@ -1,4 +1,4 @@
-import { Config, Field } from '@leyyo/core';
+import { Config, Field, Sealed } from '@leyyo/core';
 import { DocumentCouchbaseConfig, type DocumentCouchbaseOptions } from '@leyyo/document-couchbase';
 import type { SearchOptions } from '@leyyo/search';
 
@@ -16,6 +16,12 @@ export interface SearchCouchbaseOptions extends DocumentCouchbaseOptions, Search
    * the search index to take it in; 60 s when missing.
    */
   readonly waitMs?: number | undefined;
+  /**
+   * The start of the name of every collection and search index of the engine (`search_products`),
+   * so an index never takes the name of a collection of the application; `search_` when missing,
+   * `''` for none.
+   */
+  readonly prefix?: string | undefined;
 }
 
 /**
@@ -35,6 +41,8 @@ export class SearchCouchbaseConfig
 {
   /** `SEARCH_COUCHBASE_WAIT_MS`: how long the engine waits for the Search service; 60 s when missing. */
   @Field('leyyo.core.Integer | undefined') waitMs: number | undefined;
+  /** `SEARCH_COUCHBASE_PREFIX`: the start of the name of every collection; `search_` when missing. */
+  @Field('leyyo.core.PlainText | undefined') @Sealed() prefix: string | undefined;
   /** `SEARCH_COUCHBASE_TIMEOUT_MS`: how long a call may take; 5 minutes when missing, `0` for no limit. */
   @Field('leyyo.core.Integer | undefined') timeoutMs: number | undefined;
 }

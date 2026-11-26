@@ -109,6 +109,49 @@ describe('highlights', () => {
   });
 });
 
+describe('Turkish letters', () => {
+  afterEach(() => {
+    searches.$testReset();
+  });
+
+  test('[search-t356] folds the dotted İ to i and keeps the dotless ı a letter of its own', () => {
+    // 'İ'.toLowerCase() is i and a combining dot (U+0307), which used to split the word in two.
+    testMatch.same(searchMatcher.words('İzmir, IZMIR izmir'), ['izmir', 'izmir', 'izmir']);
+    assert.equal(searchMatcher.fold('İSTANBUL'), 'istanbul');
+    // Written decomposed (i and the dot), the same word.
+    assert.equal(searchMatcher.fold('i\u0307zmir'), 'izmir');
+    // I lowercases to i whatever the language; ı is its own letter.
+    testMatch.same(searchMatcher.words('ISPARTA ısparta Isparta'), [
+      'isparta',
+      'ısparta',
+      'isparta',
+    ]);
+    // Combining marks stay in their word.
+    testMatch.same(searchMatcher.words('cafe\u0301 au lait'), ['café', 'au', 'lait']);
+  });
+
+  test('[search-t357] the memory engine finds and marks İzmir for izmir and IZMIR, not ısparta for ISPARTA', async () => {
+    const engine = SearchMemory.create('turkish').configure({}).attach();
+    await engine.connect();
+    await engine.ensureIndex('cities', { fields: { name: 'text' } });
+    await engine.upsert('cities', [
+      { id: 'a', name: 'İzmir' },
+      { id: 'b', name: 'ısparta' },
+      { id: 'c', name: 'Isparta' },
+    ]);
+    const ids = async (query: string): Promise<string[]> =>
+      (await engine.search('cities', { query })).items.map((d) => d.id);
+    testMatch.same(await ids('izmir'), ['a']);
+    testMatch.same(await ids('IZMIR'), ['a']);
+    testMatch.same(await ids('İzm'), ['a']);
+    testMatch.same(await ids('ISPARTA'), ['c']);
+    testMatch.same(await ids('ısparta'), ['b']);
+    const marked = await engine.search('cities', { query: 'izmir', highlight: {} });
+    testMatch.same(marked.highlights, { a: { name: '<em>İzmir</em>' } });
+    await engine.close();
+  });
+});
+
 describe('nested fields', () => {
   afterEach(() => {
     searches.$testReset();

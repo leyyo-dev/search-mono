@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert';
 import { testMatch } from '@leyyo/core/testing';
 import { config, envSource, registry, Sealed } from '@leyyo/core';
 import { SearchEngineError, SearchQueryError, searches } from '@leyyo/search';
-import { searchSuite } from '@leyyo/search/testing';
+import { searchSuite } from '@leyyo/search/testing/suite';
 import { orama, SEARCH_ORAMA_CONFIG, SearchOrama, SearchOramaConfig } from '@leyyo/search-orama';
 
 // Orama runs in the process, so the shared suite always runs.

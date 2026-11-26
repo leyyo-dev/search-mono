@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { config, envSource } from '@leyyo/core';
+import { config, envSource, registry, Sealed } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { documents } from '@leyyo/document';
 import { DocumentMongodb, type DocumentMongodbOptions } from '@leyyo/document-mongodb';
@@ -12,8 +12,8 @@ import {
   SearchTimeoutError,
   SearchUnavailableError,
 } from '@leyyo/search';
-import { searchKeys, searchSuite } from '@leyyo/search/testing';
-import { SEARCH_MONGO_CONFIG, SearchMongo } from '@leyyo/search-mongo';
+import { searchKeys, searchSuite } from '@leyyo/search/testing/suite';
+import { SEARCH_MONGO_CONFIG, SearchMongo, SearchMongoConfig } from '@leyyo/search-mongo';
 
 // Runs against a MongoDB with Atlas Search (Atlas, `mongodb/mongodb-atlas-local`) when
 // SEARCH_MONGO_URL is set (mongodb://host:27017/?directConnection=true, with SEARCH_MONGO_DATABASE
@@ -38,6 +38,7 @@ const KEYS = [
   'PASSWORD',
   'SCAN_LIMIT',
   'INDEX_WAIT_MS',
+  'PREFIX',
   'TIMEOUT_MS',
 ];
 
@@ -178,6 +179,62 @@ describe('MongoDB Atlas Search', { timeout: 60_000 }, () => {
     },
   );
 
+  test('[search-t360] names its collections after the prefix and never takes a collection without the search index for an index', async () => {
+    /** The protected methods of the driver this test calls on a fake database. */
+    interface Driver {
+      existsIndex(native: unknown, index: string): Promise<boolean>;
+      makeIndex(native: unknown, index: string, shape: unknown): Promise<void>;
+      removeIndex(native: unknown, index: string): Promise<void>;
+    }
+    /** The collections of the fake database: their search indexes and their document count. */
+    const collections = new Map<string, { searchIndexes: string[]; count: number }>([
+      ['products', { searchIndexes: [], count: 3 }],
+      ['search_orders', { searchIndexes: [], count: 2 }],
+      ['idx_products', { searchIndexes: ['search'], count: 0 }],
+    ]);
+    const dropped: string[] = [];
+    const db = {
+      listCollections: (filter: { name: string }) => ({
+        toArray: () => Promise.resolve(collections.has(filter.name) ? [filter] : []),
+      }),
+      createCollection: (name: string) =>
+        collections.has(name)
+          ? Promise.reject(Object.assign(new Error('exists'), { code: 48 }))
+          : Promise.resolve(),
+      collection: (name: string) => ({
+        listSearchIndexes: () => ({
+          toArray: () =>
+            Promise.resolve((collections.get(name)?.searchIndexes ?? []).map((i) => ({ name: i }))),
+        }),
+        countDocuments: () => Promise.resolve(collections.get(name)?.count ?? 0),
+        drop: () => {
+          dropped.push(name);
+          return Promise.resolve(true);
+        },
+      }),
+    };
+    const byDefault = SearchMongo.create('default')
+      .configure(NOWHERE)
+      .attach() as unknown as Driver;
+    const prefixed = SearchMongo.create('prefixed')
+      .configure({ ...NOWHERE, prefix: 'idx_' })
+      .attach() as unknown as Driver;
+    // The collection of the application is not the index `products`: that is search_products.
+    assert.equal(await byDefault.existsIndex(db, 'products'), false);
+    assert.equal(await prefixed.existsIndex(db, 'products'), true);
+    // A collection of the name without the search index is not an index; with documents it is
+    // never made one.
+    assert.equal(await byDefault.existsIndex(db, 'orders'), false);
+    await assert.rejects(
+      byDefault.makeIndex(db, 'orders', { fields: {}, synonyms: [] }),
+      testMatch.error({ name: 'SearchQueryError', params: { reason: 'not-a-search-index' } }),
+    );
+    await prefixed.removeIndex(db, 'products');
+    testMatch.same(dropped, ['idx_products']);
+    const sealed = registry.get(Sealed);
+    assert.equal(registry.has(SearchMongoConfig, sealed, 'prefix'), true);
+  });
+
   test('[search-t259] shares an attached store with the same parameters, else opens its own', async () => {
     const root = DocumentMongodb.create('app').configure(NOWHERE).attach();
     const opened = vi.spyOn(root, 'connect').mockResolvedValue();
@@ -221,7 +278,7 @@ describe('MongoDB Atlas Search', { timeout: 60_000 }, () => {
     async () => {
       const { store, engine } = await open();
       const index = `leyyo_langs_${String(process.pid)}`;
-      const collection = store.connected.db.collection(index);
+      const collection = store.connected.db.collection(`search_${index}`);
       await engine.ensureIndex(index, {
         fields: { title: { type: 'text', language: 'en' }, code: 'keyword' },
       });
@@ -312,6 +369,7 @@ describe('config', () => {
         SEARCH_MONGO_USERNAME: 'reader',
         SEARCH_MONGO_PASSWORD: 'secret',
         SEARCH_MONGO_INDEX_WAIT_MS: '5000',
+        SEARCH_MONGO_PREFIX: 'idx_',
         SEARCH_MONGO_TIMEOUT_MS: '2000',
       },
       () => {
@@ -323,6 +381,7 @@ describe('config', () => {
           username: 'reader',
           password: 'secret',
           indexWaitMs: 5000,
+          prefix: 'idx_',
           timeoutMs: 2000,
         });
       },

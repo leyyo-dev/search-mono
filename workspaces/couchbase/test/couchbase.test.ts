@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch } from '@leyyo/core/testing';
-import { config, envSource } from '@leyyo/core';
+import { config, envSource, registry, Sealed } from '@leyyo/core';
 import { documents } from '@leyyo/document';
 import {
   couchbase,
@@ -17,8 +17,12 @@ import {
   SearchUnavailableError,
   searches,
 } from '@leyyo/search';
-import { searchKeys, searchSuite } from '@leyyo/search/testing';
-import { SEARCH_COUCHBASE_CONFIG, SearchCouchbase } from '@leyyo/search-couchbase';
+import { searchKeys, searchSuite } from '@leyyo/search/testing/suite';
+import {
+  SEARCH_COUCHBASE_CONFIG,
+  SearchCouchbase,
+  SearchCouchbaseConfig,
+} from '@leyyo/search-couchbase';
 import { server } from './server.ts';
 
 // Runs against a Couchbase with the Search service when SEARCH_COUCHBASE_URL (or
@@ -61,6 +65,7 @@ const KEYS = [
   'SCOPE',
   'SCAN_LIMIT',
   'WAIT_MS',
+  'PREFIX',
   'TIMEOUT_MS',
 ];
 
@@ -220,7 +225,7 @@ describe('Couchbase', { timeout: 120_000 }, () => {
       const engine = engineOf('languages-search');
       const index = `leyyo_langs_${String(process.pid)}`;
       const analyzers = async (): Promise<Record<string, string | undefined>> => {
-        const found = await store.connected.scope.searchIndexes().getIndex(index);
+        const found = await store.connected.scope.searchIndexes().getIndex(`search_${index}`);
         const params = found.params as {
           mapping: {
             types: Record<
@@ -261,6 +266,67 @@ describe('Couchbase', { timeout: 120_000 }, () => {
       }
     },
   );
+
+  test('[search-t361] names its collections and search indexes after the prefix and never takes a search index of another for an index', async () => {
+    /** The protected methods of the driver this test calls on a fake scope. */
+    interface Driver {
+      existsIndex(native: unknown, index: string): Promise<boolean>;
+      removeIndex(native: unknown, index: string): Promise<void>;
+    }
+    /** A search index on a collection of the scope, with the analyzer of the engine or not. */
+    const definitionOf = (collection: string, isOwn: boolean): object => ({
+      params: {
+        mapping: {
+          types: { [`app.${collection}`]: { properties: {} } },
+          analysis: isOwn ? { analyzers: { leyyo_words: {} } } : {},
+        },
+      },
+    });
+    const indexes = new Map<string, object>([
+      ['products', definitionOf('products', true)],
+      ['search_orders', definitionOf('search_orders', false)],
+      ['search_users', definitionOf('search_users', true)],
+      ['idx_products', definitionOf('idx_products', true)],
+    ]);
+    const dropped: string[] = [];
+    const scope = {
+      name: 'app',
+      searchIndexes: () => ({
+        getIndex: (name: string) =>
+          indexes.has(name)
+            ? Promise.resolve(indexes.get(name))
+            : Promise.reject(new couchbase.IndexNotFoundError()),
+        dropIndex: (name: string) => {
+          dropped.push(`index ${name}`);
+          return Promise.resolve();
+        },
+      }),
+      bucket: {
+        collections: () => ({
+          dropCollection: (name: string, scopeName: string) => {
+            dropped.push(`collection ${scopeName}.${name}`);
+            return Promise.resolve();
+          },
+        }),
+      },
+    };
+    const byDefault = SearchCouchbase.create('default')
+      .configure(NOWHERE)
+      .attach() as unknown as Driver;
+    const prefixed = SearchCouchbase.create('prefixed')
+      .configure({ ...NOWHERE, prefix: 'idx_' })
+      .attach() as unknown as Driver;
+    // `products` of the scope is not the index products: that is search_products.
+    assert.equal(await byDefault.existsIndex(scope, 'products'), false);
+    assert.equal(await byDefault.existsIndex(scope, 'users'), true);
+    // A search index of the name without the analyzer of the engine is not an index.
+    assert.equal(await byDefault.existsIndex(scope, 'orders'), false);
+    assert.equal(await prefixed.existsIndex(scope, 'products'), true);
+    await prefixed.removeIndex(scope, 'products');
+    testMatch.same(dropped, ['index idx_products', 'collection app.idx_products']);
+    const sealed = registry.get(Sealed);
+    assert.equal(registry.has(SearchCouchbaseConfig, sealed, 'prefix'), true);
+  });
 
   test('[search-t182] a busy or failing server fails the call only; an unreachable one is unavailable', () => {
     const engine = SearchCouchbase.create('errors').configure(NOWHERE).attach();

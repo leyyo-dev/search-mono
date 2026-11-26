@@ -74,6 +74,7 @@ interface MappedProperty {
 interface IndexParams {
   mapping: {
     types: Record<string, { properties: Record<string, MappedProperty> }>;
+    analysis?: { analyzers?: Record<string, unknown> };
   };
 }
 
@@ -159,8 +160,10 @@ const RETRY_MS = 250;
  * reads `SEARCH_COUCHBASE_*`, `.configure({ url, username, password, bucket })` takes the options.
  * At bootstrap it shares an attached `DocumentCouchbase` with the same parameters and
  * `.native(...)`, or opens one of its own, which it closes with itself. An index is a collection
- * of the store's scope (made with the scope when missing), with a search index of the same name on
- * it; a document is kept in the collection under its id, as it was given. Every write waits until
+ * of the store's scope (made with the scope when missing) named after it behind the prefix of the
+ * engine (`search_` by default: `search_products`), with a search index of the same name on it; a
+ * search index without the engine's analyzer and type mapping is never taken for an index, nor
+ * dropped. A document is kept in the collection under its id, as it was given. Every write waits until
  * the search index has taken it in. A text field is analyzed by the analyzer of its language; a
  * query word is a `match` (fuzzy when typos are on) or one of its synonyms, boosted by the weight
  * of the field.
@@ -276,11 +279,23 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
     }
   }
 
+  /**
+   * Only a search index made by an engine (with its analyzer and the type mapping of its
+   * collection) is an index; another one of the same name is never taken for one, nor dropped.
+   */
   protected async existsIndex(native: couchbase.Scope, index: string): Promise<boolean> {
     try {
-      await native.searchIndexes().getIndex(index);
-      this._known.add(index);
-      return true;
+      const found = await native.searchIndexes().getIndex(this._name(index));
+      const params = found.params as Partial<IndexParams>;
+      const isOwn =
+        params.mapping?.types[this._typeOf(native, index)] !== undefined &&
+        params.mapping.analysis?.analyzers?.[TEXT_ANALYZER] !== undefined;
+      if (isOwn) {
+        this._known.add(index);
+      } else {
+        this._known.delete(index);
+      }
+      return isOwn;
     } catch (e) {
       if (e instanceof couchbase.IndexNotFoundError || e instanceof couchbase.ScopeNotFoundError) {
         this._known.delete(index);
@@ -314,7 +329,7 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
     shape: SearchIndexShape,
   ): Promise<void> {
     const manager = native.searchIndexes();
-    const current = await manager.getIndex(index);
+    const current = await manager.getIndex(this._name(index));
     const params = current.params as IndexParams;
     const mapped = params.mapping.types[this._typeOf(native, index)];
     if (mapped === undefined) {
@@ -352,9 +367,9 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
 
   protected async removeIndex(native: couchbase.Scope, index: string): Promise<void> {
     this._known.delete(index);
-    await native.searchIndexes().dropIndex(index);
+    await native.searchIndexes().dropIndex(this._name(index));
     try {
-      await native.bucket.collections().dropCollection(index, native.name);
+      await native.bucket.collections().dropCollection(this._name(index), native.name);
     } catch (e) {
       if (!(e instanceof couchbase.CollectionNotFoundError)) {
         throw e;
@@ -368,7 +383,7 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
     documents: readonly SearchDocument[],
   ): Promise<void> {
     await this._assertMade(native, index, 'upsert');
-    const collection = native.collection(index);
+    const collection = native.collection(this._name(index));
     const results = await Promise.all(documents.map((d) => collection.upsert(d.id, d)));
     await this._waitIndexed(native, index, results);
   }
@@ -388,7 +403,7 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
     ids: readonly string[],
   ): Promise<void> {
     await this._assertMade(native, index, 'delete');
-    const collection = native.collection(index);
+    const collection = native.collection(this._name(index));
     const results = await Promise.all(
       ids.map(async (i) => {
         try {
@@ -496,7 +511,8 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
     key: string,
   ): Promise<string | undefined> {
     try {
-      return ((await native.collection(RECORDS).get(key)).content as StoredRecord).value;
+      return ((await native.collection(this._name(RECORDS)).get(key)).content as StoredRecord)
+        .value;
     } catch (e) {
       if (e instanceof couchbase.DocumentNotFoundError) {
         return undefined;
@@ -517,7 +533,7 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
     expected: string | undefined,
     next: string | undefined,
   ): Promise<boolean> {
-    const collection = native.collection(RECORDS);
+    const collection = native.collection(this._name(RECORDS));
     try {
       if (expected === undefined) {
         if (next === undefined) {
@@ -549,14 +565,15 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
   }
 
   /**
-   * Makes a collection of the store's scope (and the scope) when it is missing, and waits until it
-   * takes requests.
+   * Makes the collection of an index or of the records in the store's scope (and the scope) when it
+   * is missing, and waits until it takes requests.
    */
   private async _ensureCollection(
     native: couchbase.Scope,
-    name: string,
+    index: string,
     op: string,
   ): Promise<void> {
+    const name = this._name(index);
     const manager = native.bucket.collections();
     try {
       // The default scope always exists, and Couchbase refuses to create it.
@@ -576,7 +593,7 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
       }
     }
     // A new collection takes requests after a moment.
-    await this._retry(name, op, () => native.collection(name).exists('leyyo_probe'));
+    await this._retry(index, op, () => native.collection(name).exists('leyyo_probe'));
   }
 
   protected errorClassOf(e: unknown): SearchErrorClass | undefined {
@@ -599,7 +616,16 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
 
   /** The name of a type mapping: the collection of the index in its scope. */
   private _typeOf(native: couchbase.Scope, index: string): string {
-    return `${native.name}.${index}`;
+    return `${native.name}.${this._name(index)}`;
+  }
+
+  /**
+   * The name of the collection and the search index of an index (or of the records' collection):
+   * the name after the prefix of the engine, `search_` by default, so it never takes the name of a
+   * collection of the application.
+   */
+  private _name(index: string): string {
+    return this.prefixedName(this.resolved().prefix, index);
   }
 
   /** The type mapping properties of the fields of a shape, `id` among them. */
@@ -670,7 +696,7 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
     index: string,
     ids: readonly string[],
   ): Promise<SearchDocument[]> {
-    const collection = native.collection(index);
+    const collection = native.collection(this._name(index));
     const found = await Promise.all(
       ids.map(async (i) => {
         try {
@@ -696,7 +722,7 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
     // The Search service gets the time left of the call, so it stops a search the caller gave up.
     const timeLeftMs = this.callTimeLeftMs;
     const result = await native.search(
-      index,
+      this._name(index),
       couchbase.SearchRequest.create(query),
       options.timeout !== undefined || timeLeftMs === undefined
         ? options
@@ -745,7 +771,7 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
               timeout: this._waitMs(),
               consistency: {
                 level: 'at_plus',
-                vectors: { [`${native.bucket.name}.${native.name}.${index}`]: vector },
+                vectors: { [`${native.bucket.name}.${native.name}.${this._name(index)}`]: vector },
               },
             },
           },
@@ -936,7 +962,7 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
     shape: SearchIndexShape,
   ): couchbase.ISearchIndex {
     return {
-      name: index,
+      name: this._name(index),
       type: 'fulltext-index',
       sourceType: 'gocbcore',
       sourceName: native.bucket.name,

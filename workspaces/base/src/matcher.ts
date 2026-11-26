@@ -34,11 +34,23 @@ export interface SearchMatcher {
   ): SearchPage;
   /** The counts of the values of the fields over the documents (a boolean as `true` / `false`). */
   facets(documents: Iterable<SearchDocument>, fields: readonly string[]): SearchFacets;
-  /** The lowercase words of a text: runs of letters and digits of any script. */
+  /**
+   * The folded words of a text (`fold`): runs of letters, digits and their combining marks, of any
+   * script.
+   */
   words(text: string): string[];
+  /**
+   * A word as the engine compares it: composed (NFC), lowercase, and the Turkish dotted `İ` as `i`
+   * (`'İzmir'`, `'IZMIR'` and `'izmir'` are one word). The dotless `ı` stays a letter of its own
+   * (`'ısparta'` is not `'isparta'`), and `I` lowercases to `i` whatever the language.
+   */
+  fold(word: string): string;
 }
 
-const WORD = /[\p{L}\p{N}]+/gu;
+/** A word: letters and digits, with their combining marks (`i̇`, `é` written as `e` and an accent). */
+const WORD = /[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu;
+/** `i` and the combining dot above: the lowercase of the Turkish `İ`. */
+const DOTTED_I = /i\u0307/g;
 
 class SearchMatcherImpl implements SearchMatcher {
   // The pattern of each `matches` clause, split once for all the documents of a search.
@@ -167,7 +179,11 @@ class SearchMatcherImpl implements SearchMatcher {
   }
 
   words(text: string): string[] {
-    return (text.toLowerCase().match(WORD) ?? []).filter((w) => w.length > 0);
+    return (this.fold(text).match(WORD) ?? []).filter((w) => w.length > 0);
+  }
+
+  fold(word: string): string {
+    return word.normalize('NFC').toLowerCase().replace(DOTTED_I, 'i');
   }
 
   /** Whether the value of a field meets a clause. */

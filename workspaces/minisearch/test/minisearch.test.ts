@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert';
 import { testMatch } from '@leyyo/core/testing';
 import { config, envSource } from '@leyyo/core';
 import { SearchQueryError, searches } from '@leyyo/search';
-import { searchSuite } from '@leyyo/search/testing';
+import { searchSuite } from '@leyyo/search/testing/suite';
 import { MiniSearch, SEARCH_MINISEARCH_CONFIG, SearchMinisearch } from '@leyyo/search-minisearch';
 
 // MiniSearch runs in the process, so the shared suite always runs.

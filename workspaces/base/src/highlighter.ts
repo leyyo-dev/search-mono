@@ -21,7 +21,8 @@ export interface SearchHighlighter {
   ): SearchHighlights;
 }
 
-const WORD = /[\p{L}\p{N}]+/gu;
+/** A word: letters and digits with their combining marks, as `searchMatcher.words` splits them. */
+const WORD = /[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu;
 const HTML: Readonly<Record<string, string>> = {
   '&': '&amp;',
   '<': '&lt;',
@@ -41,7 +42,7 @@ class SearchHighlighterImpl implements SearchHighlighter {
     const last = words.at(-1);
     const whole = new Set(words.slice(0, -1));
     const isMatch = (word: string): boolean => {
-      const lower = word.toLowerCase();
+      const lower = searchMatcher.fold(word);
       return whole.has(lower) || (last !== undefined && lower.startsWith(last)) || lower === last;
     };
     const texts = Object.entries(shape.fields)

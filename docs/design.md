@@ -140,7 +140,7 @@ thrown before the engine is called.
 
 ## 6. The suite
 
-`searchSuite(file, { attach, settleMs?, gaps? })` of `@leyyo/search/testing` runs on the memory
+`searchSuite(file, { attach, settleMs?, gaps? })` of `@leyyo/search/testing/suite` runs on the memory
 engine and on every driver: indexes (made, again, dropped, a field added), documents (written,
 read in the order of the ids, replaced, deleted, undeclared fields kept), searches (every
 document, pages, words, every word, prefixes, nothing, a query with a sort and with a filter),
@@ -201,3 +201,19 @@ driver written so far.
     Manticore have none: their migrations run only from a task of a deploy job (the user's choice
     over refusing them or a lease in another data source), with the history a document of
     `leyyo_migrations`.
+14. **Prefixed names on shared databases** (2026-11-26). MongoDB, Couchbase and PostgreSQL keep an
+    index in a collection or a table of a database the application may use for its entities, so
+    they name it after the index behind a sealed `prefix` (`search_` by default, `''` for none;
+    `prefixedName` of the base checks it), like the `keyPrefix` of Redis; the records' store gets
+    the prefix too. A collection or a table the engine did not make is never taken for an index,
+    nor dropped: PostgreSQL needs the comment of its table, MongoDB the search index `search` (and
+    makes an index only of an empty collection), Couchbase the `leyyo_words` analyzer and the type
+    mapping of its collection. Names that the prefix makes longer than PostgreSQL's 63 characters
+    are `leyyo.search.long-index-name`.
+15. **Words are folded the same way** (2026-11-26). `searchMatcher.fold` composes a word (NFC),
+    lowercases it and turns the Turkish `İ` (lowercase: `i` and a combining dot) into `i`, so
+    `İzmir`, `IZMIR` and `izmir` are one word; words keep their combining marks instead of
+    splitting at them. The dotless `ı` stays a letter of its own (`ısparta` is not `isparta`), and
+    `I` lowercases to `i` whatever the language: a Turkish-only rule would need the language of
+    every field. The highlighter and the synonym groups use the same folding; the engines that
+    analyze the text themselves keep their own analyzers.

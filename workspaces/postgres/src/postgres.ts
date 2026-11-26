@@ -88,7 +88,13 @@ const DUPLICATE_TABLE = '42P07';
  */
 const UNIQUE_VIOLATION = '23505';
 
-/** The table of the records (`getRecord`, `setRecordIf`), in the schema of the index tables. */
+/** The longest name of a table: PostgreSQL cuts longer ones (`NAMEDATALEN` - 1). */
+const MAX_NAME_LENGTH = 63;
+
+/**
+ * The table of the records (`getRecord`, `setRecordIf`), in the schema of the index tables, after
+ * the prefix of the engine.
+ */
 const RECORDS = 'leyyo_search_records';
 
 const RANGES = { gt: '>', gte: '>=', lt: '<', lte: '<=' } as const;
@@ -149,10 +155,11 @@ interface Row {
  * `SearchPostgres.create().configure(SEARCH_POSTGRES_CONFIG).attach()` reads `SEARCH_POSTGRES_*`,
  * `.configure({ host, database, user, password, schema })` takes the options. At bootstrap it
  * shares an attached `SqlPostgres` with the same connection parameters and `.native(...)`, or
- * opens one of its own, which it closes with itself. An index is a table of the same name
- * (`id text`, `doc jsonb`, `tsv tsvector` generated from the `text` fields, each with the
+ * opens one of its own, which it closes with itself. An index is a table named after it behind the
+ * prefix of the engine (`search_` by default: `search_products`) (`id text`, `doc jsonb`, `tsv tsvector` generated from the `text` fields, each with the
  * configuration of its language, `simple` without one, and the class of its weight) with GIN
- * indexes on `tsv` and `doc`; its comment keeps the text fields. A query matches every word (or
+ * indexes on `tsv` and `doc`; its comment marks it as an index and keeps the text fields, and a
+ * table without that comment is never taken for an index, nor dropped. A query matches every word (or
  * one of its synonyms) as a lexeme, the last also as a prefix, ranked by `ts_rank`; conditions and
  * sorts run on the JSON of the document.
  */
@@ -237,12 +244,13 @@ export class SearchPostgres extends SearchBase<PgPool, SearchPostgresOptions> {
     await native.query('SELECT 1');
   }
 
+  /** Only a table with the comment of a search engine is an index; another one is never taken. */
   protected async existsIndex(native: PgPool, index: string): Promise<boolean> {
-    const result = await native.query<{ isFound: boolean }>(
-      'SELECT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = $1 AND tablename = $2) AS "isFound"',
-      [this._schema(), index],
+    const result = await native.query<{ comment: string | null }>(
+      'SELECT obj_description(to_regclass($1), $2) AS comment',
+      [this._table(index), 'pg_class'],
     );
-    return result.rows[0]?.isFound === true;
+    return this._parsedOf(result.rows[0]?.comment) !== undefined;
   }
 
   protected async makeIndex(native: PgPool, index: string, shape: SearchIndexShape): Promise<void> {
@@ -618,16 +626,24 @@ export class SearchPostgres extends SearchBase<PgPool, SearchPostgresOptions> {
       'SELECT obj_description(to_regclass($1), $2) AS comment',
       [this._table(index), 'pg_class'],
     );
-    const comment = result.rows[0]?.comment;
+    const parsed = this._parsedOf(result.rows[0]?.comment);
+    if (parsed === undefined) {
+      throw new SearchQueryError({ engine: this.name, op, index, reason: 'not-a-search-index' });
+    }
+    return parsed;
+  }
+
+  /** The comment of an index table, parsed; `undefined` for a table not made by a search engine. */
+  private _parsedOf(comment: string | null | undefined): TableComment | undefined {
     try {
-      const parsed = JSON.parse(comment ?? '') as Partial<TableComment>;
-      if (parsed.leyyo === 'search' && Array.isArray(parsed.texts)) {
+      const parsed = JSON.parse(comment ?? '') as Partial<TableComment> | null;
+      if (parsed?.leyyo === 'search' && Array.isArray(parsed.texts)) {
         return { leyyo: 'search', texts: parsed.texts };
       }
     } catch {
-      // Not a comment of this package; failed below.
+      // Not a comment of this package.
     }
-    throw new SearchQueryError({ engine: this.name, op, index, reason: 'not-a-search-index' });
+    return undefined;
   }
 
   /** Runs statements in one transaction on a client of the pool. */
@@ -760,9 +776,13 @@ export class SearchPostgres extends SearchBase<PgPool, SearchPostgresOptions> {
     return `${expression} ${direction} NULLS LAST`;
   }
 
-  /** The quoted name of an index table. */
+  /**
+   * The quoted name of the table of an index (or of the records): the name after the prefix of the
+   * engine, `search_` by default, so it never takes the name of a table of the application.
+   */
   private _table(index: string): string {
-    return `${this._quote(this._schema())}.${this._quote(index)}`;
+    const name = this.prefixedName(this.resolved().prefix, index, MAX_NAME_LENGTH);
+    return `${this._quote(this._schema())}.${this._quote(name)}`;
   }
 
   /** A name, quoted: `"docs"`. */
