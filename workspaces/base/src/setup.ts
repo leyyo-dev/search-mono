@@ -204,9 +204,9 @@ export class SearchSetup<D extends SearchBase, O extends object, C extends objec
     });
   }
 
-  /** The driver class this setup builds, for the examples of its errors (`SearchMeili` without a config). */
+  /** The driver class this setup builds, for the examples of its errors (`Search<Driver>` without a config, so a memory or third-party driver is never named after another one). */
   private get _className(): string {
-    return setupChecks.classOf(this._own, 'SearchMeili');
+    return setupChecks.classOf(this._own, 'Search<Driver>');
   }
 
   private _assertOpen(): void {
