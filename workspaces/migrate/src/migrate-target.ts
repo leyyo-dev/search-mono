@@ -7,6 +7,7 @@ import {
   type MigrateSession,
   type MigrateStep,
   type MigrateTarget,
+  MigrateLeaseLostError,
 } from '@leyyo/migrate';
 import type { SearchBase } from '@leyyo/search';
 
@@ -145,7 +146,11 @@ export class SearchMigrateTarget implements MigrateTarget<SearchBase> {
       },
       write: async (raw, next) => {
         // Only the holder of the lease writes the history; the compare guards all the same.
-        await this._engine.setRecordIf(SEARCH_MIGRATE_HISTORY_KEY, raw, next);
+        if (!(await this._engine.setRecordIf(SEARCH_MIGRATE_HISTORY_KEY, raw, next))) {
+          // Another runner wrote the history since it was read: the lease no longer guards this
+          // run, so it stops; the step stays unrecorded and runs again on the next run.
+          throw new MigrateLeaseLostError({ connection: `${this.tech}/${this.name}` });
+        }
       },
     };
   }
