@@ -5,6 +5,7 @@ import {
   SearchQuotaError,
   SearchSetup,
   SearchTimeoutError,
+  SearchUnavailableError,
   searchMatcher,
   type SearchDocument,
   type SearchErrorClass,
@@ -62,6 +63,8 @@ export class FakeEngine extends SearchBase<FakeClient> {
   failOpen: Error | undefined;
   /** When set, `shut` fails with it. */
   failClose: Error | undefined;
+  /** When set, the open client's engine does not answer, as after a network cut or a restart. */
+  isDropped = false;
   /** When set, `open` waits for it before it gives the client. */
   openGate: Promise<void> | undefined;
   /** Every client `open` gave. */
@@ -201,6 +204,9 @@ export class FakeEngine extends SearchBase<FakeClient> {
 
   /** Records the call, waits for `hold`, then throws `next` once or gives the value. */
   private async _next<T>(native: FakeClient, call: string, value: T): Promise<T> {
+    if (this.isDropped) {
+      throw new SearchUnavailableError({ engine: this.name, op: call });
+    }
     native.calls.push(call);
     const timeLeftMs = this.callTimeLeftMs;
     native.scopes.push({

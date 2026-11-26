@@ -24,6 +24,9 @@ dataSourceContractSuite(10, {
       ? new SearchUnavailableError({ engine: engine.name, op: 'connect' })
       : undefined;
   },
+  drop: (engine, isDropped) => {
+    (engine as FakeEngine).isDropped = isDropped;
+  },
   inject: (name) => InjectSearch(name),
   infra: true,
   reset: () => {
