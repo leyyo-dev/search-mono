@@ -1,4 +1,5 @@
 import { ErrorDef, UnprocessableContentError } from '@leyyo/core';
+import { FQN } from './namespace.ts';
 
 /**
  * A search request that does not fit the index (`g:pag.2.8`): an undeclared field, an operator
@@ -6,8 +7,7 @@ import { ErrorDef, UnprocessableContentError } from '@leyyo/core';
  * facet on a field that cannot take it. The request comes from the user, so it is a 422, never a
  * developer error; `reason` says what is wrong.
  */
-@ErrorDef({
+@ErrorDef(FQN, {
   message: 'The search on {{index}} is invalid: {{reason}}',
-  fqn: 'leyyo.search.SearchRequestError',
 })
 export class SearchRequestError extends UnprocessableContentError {}
