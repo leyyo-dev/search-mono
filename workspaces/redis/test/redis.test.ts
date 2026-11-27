@@ -32,7 +32,7 @@ const attach = (name: string, keyPrefix = `st${String(process.pid)}:`): SearchRe
     .attach();
 
 /** The keys of the configs, cleared for the config tests. */
-const KEYS = ['URL', 'PREFIX', 'KEY_PREFIX', 'TIMEOUT_MS'];
+const KEYS = ['URL', 'PREFIX', 'KEY_PREFIX', 'TIMEOUT_MS', 'EAGER'];
 
 describe.skipIf(url === undefined)('the shared suite on Redis', () => {
   searchSuite(2, {
@@ -299,6 +299,34 @@ describe('config', () => {
           url: 'redis://search:6379',
           prefix: 'svc',
         });
+      },
+    );
+  });
+
+  test('[search-t371] reads CACHE_REDIS_EAGER through the fallback when SEARCH_REDIS_EAGER is unset; its own key wins', () => {
+    searchKeys.runWith(
+      { SEARCH_REDIS_URL: 'redis://search:6379', CACHE_REDIS_EAGER: 'true' },
+      () => {
+        const engine = SearchRedis.create().configure(SEARCH_REDIS_CONFIG).attach();
+        config.load({ sources: [envSource()] });
+        assert.equal(engine.$leyyo.options().eager, true);
+        assert.equal(engine.$leyyo.isEager(), true);
+      },
+    );
+    searches.$testReset();
+    cache.$testReset();
+    config.$testReset();
+    searchKeys.runWith(
+      {
+        SEARCH_REDIS_URL: 'redis://search:6379',
+        CACHE_REDIS_EAGER: 'true',
+        SEARCH_REDIS_EAGER: 'false',
+      },
+      () => {
+        const engine = SearchRedis.create().configure(SEARCH_REDIS_CONFIG).attach();
+        config.load({ sources: [envSource()] });
+        assert.equal(engine.$leyyo.options().eager, false);
+        assert.equal(engine.$leyyo.isEager(), false);
       },
     );
   });

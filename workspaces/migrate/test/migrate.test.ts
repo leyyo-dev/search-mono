@@ -19,6 +19,7 @@ import {
   searchMigrate,
   searchMigrations,
   SearchMigrateHost,
+  SearchSeedHost,
   searchSeeds,
 } from '@leyyo/search-migrate';
 
@@ -223,5 +224,37 @@ describe('the migrations at start', () => {
     await new SearchMigrateHost().migrate();
     assert.equal(idle.isConnected, false);
     testMatch.same(ran, ['1']);
+  });
+
+  test('[search-t370] SEARCH_SEED_ON_START opens an engine on its first use by the seeds, not at start', async () => {
+    config.$testReset();
+    config.load({
+      sources: [testTool.source({ DEPLOY_ENV: 'test', SEARCH_SEED_ON_START: 'true' }, 'env')],
+    });
+    const seeded: string[] = [];
+    searchSeeds.define({
+      connection: 'reviews',
+      environments: ['test'],
+      version: 1,
+      name: 'demo-reviews',
+      run: async (engine) => {
+        // Idle until the seed's first call on it.
+        seeded.push(`${engine.name}:${String(engine.isConnected)}`);
+        await engine.ensureIndex('reviews', { fields: { text: 'text' } });
+      },
+    });
+    const main = SearchMemory.create().configure({ eager: false }).attach();
+    const reviews = SearchMemory.create('reviews').configure({ eager: false }).attach();
+    await new SearchHost().connect();
+    // Idle after the start: the seeds run at the end of bootstrap.
+    testMatch.same([main.isConnected, reviews.isConnected], [false, false]);
+    assert.equal(connections.find('search', 'reviews')?.isIdle, true);
+    await new SearchSeedHost().seed();
+    testMatch.same(seeded, ['reviews:false']);
+    assert.equal(reviews.isConnected, true);
+    assert.equal(connections.find('search', 'reviews')?.isIdle, false);
+    // An engine without seeds is not opened by the run.
+    assert.equal(main.isConnected, false);
+    await Promise.all([main.close(), reviews.close()]);
   });
 });

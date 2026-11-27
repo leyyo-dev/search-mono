@@ -1,4 +1,4 @@
-import { afterEach, describe, test } from 'vitest';
+import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { config, connections, DeveloperError, testResets } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
@@ -89,5 +89,33 @@ describe('an engine opened on its first call', () => {
     await on.connect();
     assert.equal(kept.isConnected, true);
     await on.close();
+  });
+
+  test('[search-t369] the health check of an idle engine is UP with connection idle and does not open it; once opened, it pings', async () => {
+    const infra = testTool.infra();
+    config.load({ sources: [testTool.source()] });
+    const lazy = FakeEngine.create('lazy').configure({}).attach();
+    const host = new SearchHost();
+    await host.connect();
+    try {
+      const check = infra.checks.get('search-lazy');
+      assert.notEqual(check, undefined);
+      const ping = vi.spyOn(lazy, 'ping');
+      const idle = await check?.check(new AbortController().signal);
+      assert.equal(ping.mock.calls.length, 0);
+      testMatch.like(idle, { status: 'UP', details: { connection: 'idle' } });
+      assert.equal(lazy.opened.length, 0);
+      assert.equal(lazy.isConnected, false);
+      assert.equal(connections.find('search', 'lazy')?.isIdle, true);
+      // Opened by its first call, the check runs the engine's ping.
+      lazy.define('items', { fields: { title: 'text' } });
+      assert.equal(await lazy.count('items'), 0);
+      assert.equal(lazy.opened.length, 1);
+      await check?.check(new AbortController().signal);
+      assert.equal(ping.mock.calls.length, 1);
+      assert.equal(lazy.opened.length, 1);
+    } finally {
+      await host.close();
+    }
   });
 });
