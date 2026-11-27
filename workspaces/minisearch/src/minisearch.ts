@@ -1,13 +1,11 @@
-import MiniSearch, {
-  type Options,
-  type Query,
-  type SearchOptions as MiniOptions,
-} from 'minisearch';
+import type MiniSearch from 'minisearch';
+import type { Options, Query, SearchOptions as MiniOptions } from 'minisearch';
 import { logger, type HookSet } from '@leyyo/core';
 import {
   SearchBase,
   SearchQueryError,
   SearchSetup,
+  SearchUnavailableError,
   searchMatcher,
   type SearchDocument,
   type SearchErrorClass,
@@ -93,6 +91,8 @@ export class SearchMinisearch extends SearchBase<MiniSearchData, SearchMinisearc
   override readonly hasTypoSettings: boolean = true;
   private readonly _library: SearchMinisearchNative;
   private _search: MiniOptions = {};
+  /** The class of MiniSearch, loaded on the first open. */
+  private _miniClass: typeof MiniSearch | undefined;
 
   /** The setup of a MiniSearch engine. */
   static create(name?: string): SearchMinisearchSetup {
@@ -117,7 +117,9 @@ export class SearchMinisearch extends SearchBase<MiniSearchData, SearchMinisearc
    * Takes the options of a search: the defaults of the driver, `.native(...)`, the options, always
    * `AND`.
    */
-  protected open(): Promise<MiniSearchData> {
+  protected async open(): Promise<MiniSearchData> {
+    // Loaded on the first open: an application whose engine never opens never loads it.
+    this._miniClass ??= (await import('minisearch')).default;
     const options = this.resolved();
     const given: MiniOptions = this._library.searchOptions ?? {};
     const own: MiniOptions = {};
@@ -141,7 +143,7 @@ export class SearchMinisearch extends SearchBase<MiniSearchData, SearchMinisearc
       ...own,
       combineWith: 'AND',
     };
-    return Promise.resolve(new Map<string, MiniSearchIndex>());
+    return new Map<string, MiniSearchIndex>();
   }
 
   protected shut(native: MiniSearchData): Promise<void> {
@@ -286,6 +288,7 @@ export class SearchMinisearch extends SearchBase<MiniSearchData, SearchMinisearc
    * with `AND`; each word keeps the prefix and fuzzy of its place in the whole query.
    */
   private _treeOf(shape: SearchIndexShape, text: string, options: MiniOptions): Query {
+    const MiniSearch = this._loaded();
     const tokenize: (text: string) => string[] =
       this._library.tokenize ?? (MiniSearch.getDefault('tokenize') as (text: string) => string[]);
     const processTerm: (term: string) => string | string[] | null | undefined | false =
@@ -308,12 +311,25 @@ export class SearchMinisearch extends SearchBase<MiniSearchData, SearchMinisearc
 
   /** A MiniSearch instance over the `text` fields of a shape, with the options of `.native(...)`. */
   private _newIndex(shape: SearchIndexShape): MiniSearch<TextRecord> {
+    const MiniSearch = this._loaded();
     return new MiniSearch<TextRecord>({
       ...this._library,
       fields: this._textFieldsOf(shape),
       idField: 'id',
       storeFields: [],
     });
+  }
+
+  /**
+   * The class of MiniSearch, loaded when the engine opened.
+   * @throws {SearchUnavailableError} before the engine opened.
+   */
+  private _loaded(): typeof MiniSearch {
+    if (this._miniClass === undefined) {
+      // Only an open engine indexes and searches; MiniSearch is loaded by then.
+      throw new SearchUnavailableError({ engine: this.name, op: 'search' });
+    }
+    return this._miniClass;
   }
 
   /** The record MiniSearch indexes for a document: its id and its texts, array items joined. */

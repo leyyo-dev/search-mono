@@ -1,9 +1,9 @@
 import type { HookSet } from '@leyyo/core';
-import {
+import type {
   algoliasearch,
-  type Algoliasearch,
-  type IndexSettings,
-  type SearchParamsObject,
+  Algoliasearch,
+  IndexSettings,
+  SearchParamsObject,
 } from 'algoliasearch';
 import {
   SearchBase,
@@ -112,7 +112,9 @@ export class SearchAlgolia extends SearchBase<Algoliasearch, SearchAlgoliaOption
   /** Creates the client with the application and the key of the options and `.native(...)`. */
   protected async open(): Promise<Algoliasearch> {
     const { appId, apiKey } = this.resolved();
-    const client = algoliasearch(appId, apiKey, this._library);
+    // Loaded on the first open: an application whose engine never opens never loads it.
+    const { algoliasearch: createClient } = await import('algoliasearch');
+    const client = createClient(appId, apiKey, this._library);
     await client.listIndices({ hitsPerPage: 1 });
     return client;
   }

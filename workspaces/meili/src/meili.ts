@@ -1,15 +1,6 @@
 import { logger, networkErrors, type HookSet } from '@leyyo/core';
-import {
-  Meilisearch,
-  MeilisearchApiError,
-  MeilisearchRequestError,
-  MeilisearchRequestTimeOutError,
-  MeilisearchTaskTimeOutError,
-  type Config,
-  type EnqueuedTaskPromise,
-  type SearchParams,
-  type Settings,
-} from 'meilisearch';
+import type * as MeiliModule from 'meilisearch';
+import type { Meilisearch, Config, EnqueuedTaskPromise, SearchParams, Settings } from 'meilisearch';
 import {
   SearchAuthenticationError,
   SearchBase,
@@ -87,6 +78,8 @@ export class SearchMeili extends SearchBase<Meilisearch, SearchMeiliOptions> {
   /** `typoTolerance.enabled`; on when the spec leaves it out, Meilisearch's default. */
   override readonly hasTypoSettings: boolean = true;
   private readonly _library: SearchMeiliNative;
+  /** The client library, loaded on the first open. */
+  private _meili: typeof MeiliModule | undefined;
 
   /** The setup of a Meilisearch engine. */
   static create(name?: string): SearchMeiliSetup {
@@ -107,8 +100,13 @@ export class SearchMeili extends SearchBase<Meilisearch, SearchMeiliOptions> {
     this._library = library ?? {};
   }
 
-  /** Creates the client; the url and the API key of the options win over `.native(...)`. */
+  /**
+   * Loads the client library (an application whose engine never opens never loads it) and creates
+   * the client; the url and the API key of the options win over `.native(...)`.
+   */
   protected async open(): Promise<Meilisearch> {
+    this._meili ??= await import('meilisearch');
+    const { Meilisearch } = this._meili;
     const { url, apiKey } = this.resolved();
     for (const key of OWN_KEYS) {
       if ((this._library as Config)[key] !== undefined) {
@@ -144,7 +142,8 @@ export class SearchMeili extends SearchBase<Meilisearch, SearchMeiliOptions> {
       await native.getRawIndex(index);
       return true;
     } catch (e) {
-      if (e instanceof MeilisearchApiError && e.cause?.code === 'index_not_found') {
+      const apiError = this._meili?.MeilisearchApiError;
+      if (apiError !== undefined && e instanceof apiError && e.cause?.code === 'index_not_found') {
         return false;
       }
       throw e;
@@ -263,6 +262,16 @@ export class SearchMeili extends SearchBase<Meilisearch, SearchMeiliOptions> {
   }
 
   protected errorClassOf(e: unknown): SearchErrorClass | undefined {
+    // Before the library is loaded no error is one of its own.
+    if (this._meili === undefined) {
+      return undefined;
+    }
+    const {
+      MeilisearchApiError,
+      MeilisearchRequestError,
+      MeilisearchRequestTimeOutError,
+      MeilisearchTaskTimeOutError,
+    } = this._meili;
     if (e instanceof MeilisearchRequestTimeOutError || e instanceof MeilisearchTaskTimeOutError) {
       return SearchTimeoutError;
     }

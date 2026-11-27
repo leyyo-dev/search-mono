@@ -15,5 +15,3 @@ export {
   type FlexSearchIndex,
   type SearchFlexNative,
 } from './flex.ts';
-// The only FlexSearch of the process; applications import it from here.
-export { default as FlexSearch } from 'flexsearch';

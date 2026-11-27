@@ -1,9 +1,11 @@
-import Fuse, { type IFuseOptions } from 'fuse.js';
+import type Fuse from 'fuse.js';
+import type { IFuseOptions } from 'fuse.js';
 import { logger, type HookSet } from '@leyyo/core';
 import {
   SearchBase,
   SearchQueryError,
   SearchSetup,
+  SearchUnavailableError,
   searchMatcher,
   type SearchDocument,
   type SearchErrorClass,
@@ -98,6 +100,8 @@ export class SearchFuse extends SearchBase<FuseSearchData, SearchFuseOptions> {
   override readonly hasTypoSettings: boolean = true;
   private readonly _library: SearchFuseNative;
   private _fuse: FuseOptions = DEFAULTS;
+  /** The class of Fuse.js, loaded on the first open. */
+  private _fuseClass: typeof Fuse | undefined;
 
   /** The setup of a Fuse.js engine. */
   static create(name?: string): SearchFuseSetup {
@@ -118,8 +122,12 @@ export class SearchFuse extends SearchBase<FuseSearchData, SearchFuseOptions> {
     this._library = library ?? {};
   }
 
-  /** Takes the options of Fuse.js: the defaults, `.native(...)`, then the options. */
-  protected open(): Promise<FuseSearchData> {
+  /**
+   * Loads Fuse.js (an application whose engine never opens never loads it) and takes its options:
+   * the defaults, `.native(...)`, then the options.
+   */
+  protected async open(): Promise<FuseSearchData> {
+    this._fuseClass ??= (await import('fuse.js')).default;
     const options = this.resolved();
     const own: FuseOptions = {};
     for (const key of OWN_KEYS) {
@@ -136,7 +144,7 @@ export class SearchFuse extends SearchBase<FuseSearchData, SearchFuseOptions> {
       Object.assign(own, { [key]: value });
     }
     this._fuse = { ...DEFAULTS, ...this._library, ...own };
-    return Promise.resolve(new Map<string, FuseSearchIndex>());
+    return new Map<string, FuseSearchIndex>();
   }
 
   protected shut(native: FuseSearchData): Promise<void> {
@@ -293,7 +301,12 @@ export class SearchFuse extends SearchBase<FuseSearchData, SearchFuseOptions> {
     shape: SearchIndexShape,
     documents: readonly SearchDocument[],
   ): Fuse<SearchDocument> {
-    return new Fuse<SearchDocument>(documents, {
+    const FuseClass = this._fuseClass;
+    if (FuseClass === undefined) {
+      // Only an open engine makes indexes; Fuse.js is loaded by then.
+      throw new SearchUnavailableError({ engine: this.name, op: 'make-index' });
+    }
+    return new FuseClass<SearchDocument>(documents, {
       ...this._fuse,
       ...(shape.typos === undefined ? {} : { threshold: shape.typos ? TYPO_THRESHOLD : 0 }),
       keys: this._textFieldsOf(shape).map((name) => ({

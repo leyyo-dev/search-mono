@@ -4,7 +4,8 @@ import { testMatch } from '@leyyo/core/testing';
 import { config, envSource } from '@leyyo/core';
 import { SearchQueryError, searches } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing/suite';
-import { MiniSearch, SEARCH_MINISEARCH_CONFIG, SearchMinisearch } from '@leyyo/search-minisearch';
+import { SEARCH_MINISEARCH_CONFIG, SearchMinisearch } from '@leyyo/search-minisearch';
+import { MiniSearch } from '@leyyo/search-minisearch/sdk';
 
 // MiniSearch runs in the process, so the shared suite always runs.
 searchSuite(2, { attach: (name) => SearchMinisearch.create(name).configure({}).attach() });

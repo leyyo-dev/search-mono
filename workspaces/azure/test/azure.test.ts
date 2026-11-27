@@ -14,12 +14,12 @@ import {
 import { searchSuite } from '@leyyo/search/testing/suite';
 import { azureCredentials } from '@leyyo/cloud-azure';
 import {
-  azure,
   SEARCH_AZURE_CONFIG,
   SearchAzure,
   SearchAzureConfig,
   type SearchAzureNative,
 } from '@leyyo/search-azure';
+import { azure } from '@leyyo/search-azure/sdk';
 
 // Runs against Azure AI Search when SEARCH_AZURE_ENDPOINT and SEARCH_AZURE_API_KEY (an admin key)
 // are set; skipped otherwise. Azure AI Search has no local server.

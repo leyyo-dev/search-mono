@@ -1,11 +1,10 @@
-import {
+import type {
   SearchIndexClient,
-  AzureKeyCredential,
-  type SearchClient,
-  type SearchIndexClientOptions,
-  type SearchIndex as AzureIndex,
-  type SimpleField,
-  type SearchOptions as AzureSearchOptions,
+  SearchClient,
+  SearchIndexClientOptions,
+  SearchIndex as AzureIndex,
+  SimpleField,
+  SearchOptions as AzureSearchOptions,
 } from '@azure/search-documents';
 import { DeveloperError, networkErrors, type HookSet } from '@leyyo/core';
 import {
@@ -173,6 +172,8 @@ export class SearchAzure extends SearchBase<
         },
       );
     }
+    // Loaded on the first open: an application whose engine never opens never loads the SDK.
+    const { SearchIndexClient, AzureKeyCredential } = await import('@azure/search-documents');
     const client = new SearchIndexClient(
       endpoint,
       credential ??

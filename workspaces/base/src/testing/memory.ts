@@ -40,6 +40,8 @@ export class SearchMemory extends SearchBase<MemorySearchData> {
   override readonly hasFacets: boolean = true;
   /** Keeps its records in the process, like its documents. */
   protected override readonly keepsRecordsInProcess: boolean = true;
+  /** Opens at start unless `eager: false` (or `SEARCH_EAGER`) says otherwise. */
+  static override defaultEager = true;
   /** The setup of a memory engine. */
   static create(name?: string): SearchMemorySetup {
     return new SearchMemorySetup(

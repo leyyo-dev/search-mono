@@ -28,4 +28,9 @@ export class SearchOramaConfig implements SearchOramaOptions {
   @Field('leyyo.core.Integer | undefined') tolerance: number | undefined;
   /** `SEARCH_ORAMA_TIMEOUT_MS`: how long a call may take; 5 minutes when missing, `0` for no limit. */
   @Field('leyyo.core.Integer | undefined') timeoutMs: number | undefined;
+  /**
+   * `SEARCH_ORAMA_EAGER`: the engine opens at start; off when missing (it opens on its first call).
+   * `SEARCH_EAGER` wins over it.
+   */
+  @Field('boolean | undefined') eager: boolean | undefined;
 }

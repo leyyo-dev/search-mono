@@ -191,8 +191,23 @@ describe('calls without a server', () => {
     searches.$testReset();
   });
 
-  test('[search-t238] a request without an answer is unavailable only when the network broke', () => {
-    const engine = SearchMeili.create().configure({ url: 'http://meili:7700' }).attach();
+  test('[search-t238] a request without an answer is unavailable only when the network broke', async () => {
+    // The driver loads its library when it opens; a server that answers the version opens it.
+    const server = createServer((_request: IncomingMessage, response: ServerResponse) => {
+      response.setHeader('content-type', 'application/json');
+      response.end(JSON.stringify({ pkgVersion: '1.0.0' }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    const engine = SearchMeili.create()
+      .configure({ url: `http://127.0.0.1:${String(port)}` })
+      .attach();
+    try {
+      await engine.connect();
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
     const refused = Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
     const broken = new MeilisearchRequestError(
       'http://meili:7700',
@@ -204,6 +219,7 @@ describe('calls without a server', () => {
       new DOMException('This operation was aborted', 'AbortError'),
     );
     assert.ok(engine.mapError(aborted) instanceof SearchEngineError);
+    await engine.close();
   });
 
   test('[search-t239] a search that runs out of its time closes its request', async () => {

@@ -28,4 +28,9 @@ export class SearchTypesenseConfig implements SearchTypesenseOptions {
   @Field('leyyo.core.PlainText') @Secret() @Sealed() apiKey!: string;
   /** `SEARCH_TYPESENSE_TIMEOUT_MS`: how long a call may take; 5 minutes when missing, `0` for no limit. */
   @Field('leyyo.core.Integer | undefined') timeoutMs: number | undefined;
+  /**
+   * `SEARCH_TYPESENSE_EAGER`: the engine opens at start; off when missing (it opens on its first call).
+   * `SEARCH_EAGER` wins over it.
+   */
+  @Field('boolean | undefined') eager: boolean | undefined;
 }

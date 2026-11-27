@@ -2,6 +2,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { isDeepStrictEqual } from 'node:util';
 import {
   BaseError,
+  config,
+  type ConnectionDirection,
   connections,
   DeveloperError,
   logger,
@@ -20,6 +22,7 @@ import { SearchRequestError } from './search-request.error.ts';
 import { SearchTimeoutError } from './search-timeout.error.ts';
 import { SearchUnavailableError } from './search-unavailable.error.ts';
 import { searchHooks, type SearchHook } from './hooks.ts';
+import { SearchConfig } from './search.config.ts';
 import { searchMetrics } from './metrics.ts';
 import { searchHighlighter } from './highlighter.ts';
 import { searchMatcher } from './matcher.ts';
@@ -349,6 +352,13 @@ export interface SearchOptions {
    * else the connection does not open (`leyyo.search.invalid-timeout`).
    */
   readonly timeoutMs?: number | undefined;
+  /**
+   * Whether the connection opens at start. Off by default (on for the memory engine): a search
+   * engine only takes calls from the application, so it opens on its first call (a search, a
+   * write, a ping), where the driver loads its library and makes its client, and a wrong secret
+   * shows there. Its config is still read and checked at start. `SEARCH_EAGER` wins over it.
+   */
+  readonly eager?: boolean | undefined;
 }
 
 /** A connection of another repo's driver that a search driver builds on (`dsr.5`). */
@@ -377,6 +387,11 @@ export interface SearchBaseLeyyo<O> {
   options(): O;
   /** What `.native(...)` gave the driver; `undefined` without it. */
   readonly library: unknown;
+  /**
+   * Whether the connection opens at start: `SEARCH_EAGER`, else its own `eager`, else the
+   * driver's `defaultEager`. Reads its options (after the config load).
+   */
+  isEager(): boolean;
 }
 
 const log = logger.named('leyyo.search.SearchBase');
@@ -491,8 +506,8 @@ const OWN_ERRORS: readonly SearchErrorClass[] = [
 ];
 
 /**
- * A named connection to a search engine. Drivers extend it; the lifecycle opens it at bootstrap
- * and closes it at shutdown. An index is used once it is declared in the process, with
+ * A named connection to a search engine. Drivers extend it; it opens on its first call (at
+ * bootstrap when it is eager) and the lifecycle closes it at shutdown. An index is used once it is declared in the process, with
  * `ensureIndex` (which also makes it in the engine) or `define` (which only declares it): the
  * base checks every document, condition and sort against its fields before the driver sees them,
  * and keeps dates as epoch milliseconds in the engine and as ISO 8601 times outside.
@@ -523,6 +538,21 @@ export abstract class SearchBase<
     const setup = this.create(name);
     return { configure: (value) => setup.configure(value) };
   }
+
+  /**
+   * What the driver does with its server: `outbound` for a search engine (it only takes the
+   * application's calls; nothing inbound is mounted on it). Read by `SearchHost` to decide when
+   * the connection opens (`connections.start` of `@leyyo/core`).
+   */
+  static direction: ConnectionDirection = 'outbound';
+
+  /**
+   * Whether a connection of the driver opens at start when neither its own `eager` (option or
+   * key) nor `SEARCH_EAGER` says: off, so it opens on its first call. The memory engine says
+   * `true`: it loads no library and opens nothing real, so its `native` reads right after the
+   * start; `eager: false` still makes it open on its first call.
+   */
+  static defaultEager = false;
 
   /** The name of the connection, unique among the search engines of the process. */
   readonly name: string;
@@ -579,8 +609,20 @@ export abstract class SearchBase<
    * @internal
    */
   get $leyyo(): SearchBaseLeyyo<O> {
-    this._searchLeyyo ??= { options: () => this.resolved(), library: this._searchLibrary };
+    this._searchLeyyo ??= {
+      options: () => this.resolved(),
+      library: this._searchLibrary,
+      isEager: () =>
+        this._areaSettings()?.eager ??
+        (this.resolved().eager ?? (this.constructor as { defaultEager?: boolean }).defaultEager) ===
+          true,
+    };
     return this._searchLeyyo;
+  }
+
+  /** What the driver does with its server: the `static direction` of its class. */
+  get direction(): ConnectionDirection {
+    return (this.constructor as { direction?: ConnectionDirection }).direction ?? 'outbound';
   }
 
   /**
@@ -664,8 +706,8 @@ export abstract class SearchBase<
         'The native client exists once the connection is open',
         {
           engine: this.name,
-          hint: 'The client of the library is created when the engine opens at bootstrap; before that there is none.',
-          fix: `Read .native of the "${this.name}" engine after bootstrap (in a method that runs after start, not in a constructor or a field initializer), or check .isConnected first.`,
+          hint: 'The client of the library is created when the engine opens: on its first call, or at bootstrap for an eager one; before that there is none.',
+          fix: `Await connect() of the "${this.name}" engine before reading .native, read it after a call, or open the engine at start with .configure({ eager: true }) (SEARCH_<DRIVER>_EAGER=true, SEARCH_EAGER=true).`,
         },
       );
     }
@@ -678,8 +720,8 @@ export abstract class SearchBase<
   }
 
   /**
-   * Opens the connection; the lifecycle calls it at bootstrap, after the config is loaded. Does
-   * nothing when it is open; a call while an open is in flight waits for that one, so two clients
+   * Opens the connection: `SearchHost` calls it at bootstrap for an eager engine, else its first
+   * call does, after the config is loaded. Does nothing when it is open; a call while an open is in flight waits for that one, so two clients
    * are never opened at once.
    * @throws {SearchUnavailableError} and the other error classes, mapped from the library's error.
    */
@@ -1190,7 +1232,11 @@ export abstract class SearchBase<
     return native;
   }
 
-  /** Creates the client of the library and checks that the engine answers. */
+  /**
+   * Creates the client of the library and checks that the engine answers. A driver loads its
+   * library here (`await import(...)`, types with `import type`), so an application whose engine
+   * never opens never loads it.
+   */
   protected abstract open(): Promise<N>;
   /** Closes the client of the library. */
   protected abstract shut(native: N): Promise<void>;
@@ -1325,6 +1371,10 @@ export abstract class SearchBase<
     if (op !== 'ping') {
       connection?.assertUp();
     }
+    // An engine left for its first call opens here; concurrent first calls share one open.
+    if (connection !== undefined && this._native === undefined) {
+      await connection.ensureOpen();
+    }
     const native = this._native;
     if (native === undefined) {
       throw new SearchUnavailableError({ engine: this.name, op });
@@ -1399,6 +1449,11 @@ export abstract class SearchBase<
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /** `SEARCH_EAGER`, once the config is loaded. */
+  private _areaSettings(): SearchConfig | undefined {
+    return config.isLoaded ? config.get(SearchConfig) : undefined;
   }
 
   /** @throws {DeveloperError} `leyyo.search.invalid-timeout`. */

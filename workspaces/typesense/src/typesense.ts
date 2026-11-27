@@ -1,13 +1,13 @@
 import { logger, networkErrors, type HookSet } from '@leyyo/core';
 import { createHash } from 'node:crypto';
-import {
+import type * as TypesenseModule from 'typesense';
+import type {
   Client,
-  Errors,
-  type CollectionFieldSchema,
-  type CollectionDropFieldSchema,
-  type ConfigurationOptions,
-  type FieldType,
-  type SearchParams,
+  CollectionFieldSchema,
+  CollectionDropFieldSchema,
+  ConfigurationOptions,
+  FieldType,
+  SearchParams,
 } from 'typesense';
 import {
   SEARCH_FACET_VALUES,
@@ -131,6 +131,8 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
   /** `num_typos` of every search: 2 when on, 0 when off, the server's default when not given. */
   override readonly hasTypoSettings: boolean = true;
   private readonly _library: SearchTypesenseNative;
+  /** The client library, loaded on the first open. */
+  private _typesense: typeof TypesenseModule | undefined;
 
   /** The setup of a Typesense engine. */
   static create(name?: string): SearchTypesenseSetup {
@@ -156,8 +158,13 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
     return LANGUAGES;
   }
 
-  /** Creates the client; the nodes and the API key of the options win over `.native(...)`. */
+  /**
+   * Loads the client library (an application whose engine never opens never loads it) and creates
+   * the client; the nodes and the API key of the options win over `.native(...)`.
+   */
   protected async open(): Promise<Client> {
+    this._typesense ??= await import('typesense');
+    const { Client } = this._typesense;
     const { nodes, apiKey } = this.resolved();
     for (const key of OWN_KEYS) {
       if ((this._library as Partial<ConfigurationOptions>)[key] !== undefined) {
@@ -363,10 +370,12 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
   }
 
   protected errorClassOf(e: unknown): SearchErrorClass | undefined {
-    if (e instanceof Errors.ImportError) {
+    // Before the library is loaded no error is one of its own.
+    const errors = this._typesense?.Errors;
+    if (errors !== undefined && e instanceof errors.ImportError) {
       return SearchQueryError;
     }
-    if (e instanceof Errors.TypesenseError) {
+    if (errors !== undefined && e instanceof errors.TypesenseError) {
       const status = e.httpStatus;
       return status === undefined ? undefined : this.classOfStatus(status);
     }

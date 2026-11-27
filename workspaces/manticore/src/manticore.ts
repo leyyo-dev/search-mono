@@ -25,7 +25,7 @@ import {
   type SearchFacets,
 } from '@leyyo/search';
 import {
-  manticoresearch,
+  manticoreLoader,
   type ManticoreApiClient,
   type ManticoreIndexApi,
   type ManticoreSearchApi,
@@ -166,6 +166,8 @@ export class SearchManticore extends SearchBase<ManticoreClient, SearchManticore
   protected async open(): Promise<ManticoreClient> {
     const { url, username, password, token, timeoutMs } = this.resolved();
     const { timeout, defaultHeaders } = this._library;
+    // Loaded on the first open: an application whose engine never opens never loads it.
+    const manticoresearch = manticoreLoader.load();
     const client = new manticoresearch.ApiClient(url);
     const httpTimeoutMs = timeout ?? timeoutMs;
     if (httpTimeoutMs !== undefined) {

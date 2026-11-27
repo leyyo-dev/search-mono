@@ -11,13 +11,12 @@ export {
   type ManticoreClient,
   type SearchManticoreNative,
 } from './manticore.ts';
-// The only Manticore client of the process; applications import it from here.
-export {
-  manticoresearch,
-  type ManticoreApiClient,
-  type ManticoreIndexApi,
-  type ManticoreLibrary,
-  type ManticoreSearchApi,
-  type ManticoreSqlResponse,
-  type ManticoreUtilsApi,
+// The types of the Manticore client; the client itself is in the /sdk entry.
+export type {
+  ManticoreApiClient,
+  ManticoreIndexApi,
+  ManticoreLibrary,
+  ManticoreSearchApi,
+  ManticoreSqlResponse,
+  ManticoreUtilsApi,
 } from './library.ts';

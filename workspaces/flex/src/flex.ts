@@ -1,12 +1,11 @@
-import { Charset, Encoder, Index, type EncoderOptions, type IndexOptions } from 'flexsearch';
-import german from 'flexsearch/lang/de';
-import english from 'flexsearch/lang/en';
-import french from 'flexsearch/lang/fr';
+import type * as FlexSearchModule from 'flexsearch';
+import type { EncoderOptions, Index, IndexOptions } from 'flexsearch';
 import { logger, type HookSet } from '@leyyo/core';
 import {
   SearchBase,
   SearchQueryError,
   SearchSetup,
+  SearchUnavailableError,
   searchMatcher,
   type SearchDocument,
   type SearchErrorClass,
@@ -39,12 +38,17 @@ export class SearchFlexSetup extends SearchSetup<
 
 const log = logger.named('leyyo.search.SearchFlex');
 
-/** The language packs FlexSearch bundles: a stemmer, stop words and contractions each. */
-const LANGUAGE_PACKS: Readonly<Partial<Record<SearchLanguage, EncoderOptions>>> = {
-  en: english,
-  de: german,
-  fr: french,
-};
+/** The languages of the packs FlexSearch bundles: a stemmer, stop words and contractions each. */
+const PACK_LANGUAGES: readonly SearchLanguage[] = ['en', 'de', 'fr'];
+
+/** What the engine uses of FlexSearch, loaded when it opens. */
+interface FlexLibrary {
+  readonly Charset: typeof FlexSearchModule.Charset;
+  readonly Encoder: typeof FlexSearchModule.Encoder;
+  readonly Index: typeof FlexSearchModule.Index;
+  /** The bundled language packs, by language. */
+  readonly packs: Readonly<Partial<Record<SearchLanguage, EncoderOptions>>>;
+}
 
 /** An index of the FlexSearch engine: its shape, its documents and the FlexSearch index. */
 export interface FlexSearchIndex {
@@ -78,6 +82,8 @@ export class SearchFlex extends SearchBase<FlexSearchData, SearchFlexOptions> {
   override readonly hasSynonyms: boolean = true;
   private readonly _library: SearchFlexNative;
   private _index: IndexOptions | undefined;
+  /** FlexSearch, loaded on the first open. */
+  private _flex: FlexLibrary | undefined;
 
   /** The setup of a FlexSearch engine. */
   static create(name?: string): SearchFlexSetup {
@@ -100,11 +106,15 @@ export class SearchFlex extends SearchBase<FlexSearchData, SearchFlexOptions> {
 
   /** The languages of FlexSearch's bundled language packs. */
   override get languages(): readonly SearchLanguage[] {
-    return Object.keys(LANGUAGE_PACKS) as SearchLanguage[];
+    return PACK_LANGUAGES;
   }
 
-  /** Takes the options of FlexSearch's `Index`: the defaults, `.native(...)`, then the options. */
-  protected open(): Promise<FlexSearchData> {
+  /**
+   * Loads FlexSearch (an application whose engine never opens never loads it) and takes the
+   * options of its `Index`: the defaults, `.native(...)`, then the options.
+   */
+  protected async open(): Promise<FlexSearchData> {
+    this._flex ??= await this._load();
     const options = this.resolved();
     const own: IndexOptions = {};
     for (const key of OWN_KEYS) {
@@ -121,7 +131,23 @@ export class SearchFlex extends SearchBase<FlexSearchData, SearchFlexOptions> {
       Object.assign(own, { [key]: value });
     }
     this._index = { tokenize: 'forward', ...this._library, ...own };
-    return Promise.resolve(new Map<string, FlexSearchIndex>());
+    return new Map<string, FlexSearchIndex>();
+  }
+
+  /** FlexSearch and its language packs. */
+  private async _load(): Promise<FlexLibrary> {
+    const [{ Charset, Encoder, Index }, english, german, french] = await Promise.all([
+      import('flexsearch'),
+      import('flexsearch/lang/en'),
+      import('flexsearch/lang/de'),
+      import('flexsearch/lang/fr'),
+    ]);
+    return {
+      Charset,
+      Encoder,
+      Index,
+      packs: { en: english.default, de: german.default, fr: french.default },
+    };
   }
 
   protected shut(native: FlexSearchData): Promise<void> {
@@ -285,8 +311,14 @@ export class SearchFlex extends SearchBase<FlexSearchData, SearchFlexOptions> {
    * of FlexSearch's language pack in place of the `encoder` of `.native(...)`.
    */
   private _newIndex(shape: SearchIndexShape): Index {
+    const flex = this._flex;
+    if (flex === undefined) {
+      // Only an open engine makes indexes; FlexSearch is loaded by then.
+      throw new SearchUnavailableError({ engine: this.name, op: 'make-index' });
+    }
+    const { Charset, Encoder, Index } = flex;
     const language = this._indexLanguageOf(shape);
-    const pack = language === undefined ? undefined : LANGUAGE_PACKS[language];
+    const pack = language === undefined ? undefined : flex.packs[language];
     return new Index(
       pack === undefined
         ? this._index

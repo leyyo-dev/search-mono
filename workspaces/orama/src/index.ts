@@ -12,5 +12,3 @@ export {
   type OramaSearchIndex,
   type SearchOramaNative,
 } from './orama.ts';
-// The only Orama of the process; applications import it from here.
-export * as orama from '@orama/orama';

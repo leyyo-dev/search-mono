@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { config, tasks, type DeveloperError, type HookSet } from '@leyyo/core';
+import { config, connections, tasks, type DeveloperError, type HookSet } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
+  SearchHost,
   searches,
   type SearchBase,
   type SearchHook,
@@ -17,6 +18,7 @@ import {
   SEARCH_MIGRATE_LEASE_KEY,
   searchMigrate,
   searchMigrations,
+  SearchMigrateHost,
   searchSeeds,
 } from '@leyyo/search-migrate';
 
@@ -71,6 +73,7 @@ afterEach(async () => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   await Promise.allSettled(searches.list().map((e) => e.close()));
+  connections.$testReset();
   searches.$testReset();
   searchMigrations.$testReset();
   searchSeeds.$testReset();
@@ -191,5 +194,34 @@ describe('a history written by another runner', () => {
     // The next step never ran, and the other runner's history stands as it wrote it.
     testMatch.same(ran, ['1']);
     assert.equal(await db.getRecord(SEARCH_MIGRATE_HISTORY_KEY), other);
+  });
+});
+
+describe('the migrations at start', () => {
+  test('[search-t367] SEARCH_MIGRATE_ON_START opens every engine at start before it migrates; without it they stay idle', async () => {
+    const ran: string[] = [];
+    productsMigration(ran);
+    config.$testReset();
+    config.load({
+      sources: [testTool.source({ DEPLOY_ENV: 'test', SEARCH_MIGRATE_ON_START: 'true' }, 'env')],
+    });
+    const main = SearchMemory.create().configure({ eager: false }).attach();
+    const other = SearchMemory.create('other').configure({ eager: false }).attach();
+    await new SearchHost().connect();
+    assert.equal(main.isConnected, false);
+    await new SearchMigrateHost().migrate();
+    assert.equal(main.isConnected, true);
+    assert.equal(other.isConnected, true);
+    testMatch.same(ran, ['1']);
+    await Promise.all([main.close(), other.close()]);
+    connections.$testReset();
+    searches.$testReset();
+    config.$testReset();
+    config.load({ sources: [testTool.source({ DEPLOY_ENV: 'test' }, 'env')] });
+    const idle = SearchMemory.create().configure({ eager: false }).attach();
+    await new SearchHost().connect();
+    await new SearchMigrateHost().migrate();
+    assert.equal(idle.isConnected, false);
+    testMatch.same(ran, ['1']);
   });
 });

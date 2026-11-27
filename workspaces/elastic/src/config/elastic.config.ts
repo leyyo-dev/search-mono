@@ -36,4 +36,9 @@ export class SearchElasticConfig implements SearchElasticOptions {
   @Field('leyyo.core.PlainText | undefined') @Secret() @Sealed() password: string | undefined;
   /** `SEARCH_ELASTIC_TIMEOUT_MS`: how long a call may take; 5 minutes when missing, `0` for no limit. */
   @Field('leyyo.core.Integer | undefined') timeoutMs: number | undefined;
+  /**
+   * `SEARCH_ELASTIC_EAGER`: the engine opens at start; off when missing (it opens on its first call).
+   * `SEARCH_EAGER` wins over it.
+   */
+  @Field('boolean | undefined') eager: boolean | undefined;
 }

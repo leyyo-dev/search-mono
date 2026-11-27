@@ -4,7 +4,8 @@ import { testMatch } from '@leyyo/core/testing';
 import { config, envSource } from '@leyyo/core';
 import { SearchQueryError, searches } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing/suite';
-import { Fuse, SEARCH_FUSE_CONFIG, SearchFuse } from '@leyyo/search-fuse';
+import { SEARCH_FUSE_CONFIG, SearchFuse } from '@leyyo/search-fuse';
+import { Fuse } from '@leyyo/search-fuse/sdk';
 
 // Fuse.js runs in the process, so the shared suite always runs.
 searchSuite(2, { attach: (name) => SearchFuse.create(name).configure({}).attach() });

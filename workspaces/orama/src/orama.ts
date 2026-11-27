@@ -1,16 +1,11 @@
-import {
-  create,
-  insert,
-  remove,
-  search,
-  type AnyOrama,
-  type SearchParamsFullText,
-} from '@orama/orama';
+import type * as OramaModule from '@orama/orama';
+import type { AnyOrama, SearchParamsFullText } from '@orama/orama';
 import { logger, type HookSet } from '@leyyo/core';
 import {
   SearchBase,
   SearchQueryError,
   SearchSetup,
+  SearchUnavailableError,
   searchMatcher,
   type SearchDocument,
   type SearchErrorClass,
@@ -24,7 +19,7 @@ import {
 import { SearchOramaConfig, type SearchOramaOptions } from './config/orama.config.ts';
 
 /** The arguments of Orama's `create`. */
-type CreateArguments = Parameters<typeof create>[0];
+type CreateArguments = Parameters<typeof OramaModule.create>[0];
 
 /**
  * The library's own options of `.native(...)`: the options of Orama that no value carries, how
@@ -88,6 +83,8 @@ export class SearchOrama extends SearchBase<OramaSearchData, SearchOramaOptions>
   /** Sets `tolerance` per word (1 edit from 5 letters, 2 from 9) or to 0. */
   override readonly hasTypoSettings: boolean = true;
   private readonly _library: SearchOramaNative;
+  /** Orama, loaded on the first open. */
+  private _orama: typeof OramaModule | undefined;
 
   /** The setup of an Orama engine. */
   static create(name?: string): SearchOramaSetup {
@@ -114,7 +111,9 @@ export class SearchOrama extends SearchBase<OramaSearchData, SearchOramaOptions>
   }
 
   /** Checks the options: a language Orama does not know stops the start here, not at an index. */
-  protected open(): Promise<OramaSearchData> {
+  protected async open(): Promise<OramaSearchData> {
+    // Loaded on the first open: an application whose engine never opens never loads it.
+    this._orama ??= await import('@orama/orama');
     const options = this.resolved();
     for (const key of OWN_KEYS) {
       if (
@@ -128,7 +127,7 @@ export class SearchOrama extends SearchBase<OramaSearchData, SearchOramaOptions>
       }
     }
     this._newDb({ fields: {}, synonyms: [] });
-    return Promise.resolve(new Map<string, OramaSearchIndex>());
+    return new Map<string, OramaSearchIndex>();
   }
 
   protected shut(native: OramaSearchData): Promise<void> {
@@ -182,7 +181,7 @@ export class SearchOrama extends SearchBase<OramaSearchData, SearchOramaOptions>
     const entry = this._indexOf(native, index, 'upsert');
     for (const document of documents) {
       if (entry.documents.has(document.id)) {
-        await remove(entry.db, document.id);
+        await this._loaded().remove(entry.db, document.id);
       }
       const stored = structuredClone(document);
       entry.documents.set(stored.id, stored);
@@ -207,7 +206,7 @@ export class SearchOrama extends SearchBase<OramaSearchData, SearchOramaOptions>
     const entry = this._indexOf(native, index, 'delete');
     for (const id of ids) {
       if (entry.documents.delete(id)) {
-        await remove(entry.db, id);
+        await this._loaded().remove(entry.db, id);
       }
     }
   }
@@ -245,7 +244,7 @@ export class SearchOrama extends SearchBase<OramaSearchData, SearchOramaOptions>
         word,
         ...shape.synonyms.filter((g) => g.includes(word)).flat(),
       ])) {
-        const result = await search(db, {
+        const result = await this._loaded().search(db, {
           term,
           properties,
           threshold: 1,
@@ -325,13 +324,25 @@ export class SearchOrama extends SearchBase<OramaSearchData, SearchOramaOptions>
     const components = isEnglish
       ? { ...this._library.components, tokenizer: { language: 'english', stemming: true } }
       : this._library.components;
-    return create({
+    return this._loaded().create({
       schema,
       sort: { enabled: false },
       ...(language === undefined ? {} : { language }),
       ...(components === undefined ? {} : { components }),
       ...(plugins === undefined ? {} : { plugins }),
     });
+  }
+
+  /**
+   * Orama, loaded when the engine opened.
+   * @throws {SearchUnavailableError} before the engine opened.
+   */
+  private _loaded(): typeof OramaModule {
+    if (this._orama === undefined) {
+      // Only an open engine indexes and searches; Orama is loaded by then.
+      throw new SearchUnavailableError({ engine: this.name, op: 'search' });
+    }
+    return this._orama;
   }
 
   /** Adds the id and the texts of a document to the Orama database. */
@@ -343,7 +354,7 @@ export class SearchOrama extends SearchBase<OramaSearchData, SearchOramaOptions>
         record[name] = Array.isArray(value) ? value.map(String) : value;
       }
     }
-    await insert(entry.db, record);
+    await this._loaded().insert(entry.db, record);
   }
 
   /** The names of the `text` fields of a shape, sorted. */

@@ -12,5 +12,3 @@ export {
   type FuseSearchIndex,
   type SearchFuseNative,
 } from './fuse.ts';
-// The only Fuse.js of the process; applications import it from here.
-export { default as Fuse } from 'fuse.js';

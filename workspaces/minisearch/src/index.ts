@@ -12,5 +12,3 @@ export {
   type MiniSearchIndex,
   type SearchMinisearchNative,
 } from './minisearch.ts';
-// The only MiniSearch of the process; applications import it from here.
-export { default as MiniSearch } from 'minisearch';

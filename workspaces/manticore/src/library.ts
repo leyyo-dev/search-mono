@@ -81,7 +81,20 @@ export interface ManticoreLibrary {
   readonly SearchApi: new (client?: ManticoreApiClient) => ManticoreSearchApi;
 }
 
-/** The official client of Manticore Search (`manticoresearch`, a CommonJS package without types). */
-export const manticoresearch = createRequire(import.meta.url)(
-  'manticoresearch',
-) as ManticoreLibrary;
+/** Loads `manticoresearch` on its first use, so importing the driver loads no library. */
+export interface ManticoreLoader {
+  /** The official client of Manticore Search, loaded once (a CommonJS package without types). */
+  load(): ManticoreLibrary;
+}
+
+class ManticoreLoaderImpl implements ManticoreLoader {
+  private _library: ManticoreLibrary | undefined;
+
+  load(): ManticoreLibrary {
+    this._library ??= createRequire(import.meta.url)('manticoresearch') as ManticoreLibrary;
+    return this._library;
+  }
+}
+
+/** Loads `manticoresearch` on its first use (when an engine opens). */
+export const manticoreLoader: ManticoreLoader = new ManticoreLoaderImpl();

@@ -6,12 +6,12 @@ import { SearchQueryError, searches } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search/testing/suite';
 import {
   FlexPresetItems,
-  FlexSearch,
   FlexTokenizeItems,
   SEARCH_FLEX_CONFIG,
   SearchFlex,
   SearchFlexConfig,
 } from '@leyyo/search-flex';
+import { FlexSearch } from '@leyyo/search-flex/sdk';
 import en from '../src/assets/i18n/en.json' with { type: 'json' };
 
 // FlexSearch runs in the process, so the shared suite always runs.

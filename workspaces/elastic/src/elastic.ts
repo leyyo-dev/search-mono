@@ -1,5 +1,6 @@
 import { logger, type BaseError, type HookSet } from '@leyyo/core';
-import { Client, errors, type ClientOptions, type estypes } from '@elastic/elasticsearch';
+import type * as ElasticModule from '@elastic/elasticsearch';
+import type { Client, ClientOptions, estypes } from '@elastic/elasticsearch';
 import {
   SearchBase,
   type SearchDocument,
@@ -69,6 +70,8 @@ export class SearchElastic extends SearchBase<Client, SearchElasticOptions> {
   /** `fuzziness: 'AUTO'` on the words of a query, or none. */
   override readonly hasTypoSettings: boolean = true;
   private readonly _library: SearchElasticNative;
+  /** The client library, loaded on the first open. */
+  private _elastic: typeof ElasticModule | undefined;
 
   /** The setup of an Elasticsearch engine. */
   static create(name?: string): SearchElasticSetup {
@@ -94,8 +97,13 @@ export class SearchElastic extends SearchBase<Client, SearchElasticOptions> {
     return SearchLanguageItems;
   }
 
-  /** Creates the client; the nodes and the credentials of the options win over `.native(...)`. */
+  /**
+   * Loads the client library (an application whose engine never opens never loads it) and creates
+   * the client; the nodes and the credentials of the options win over `.native(...)`.
+   */
   protected async open(): Promise<Client> {
+    this._elastic ??= await import('@elastic/elasticsearch');
+    const { Client } = this._elastic;
     const { nodes, apiKey, username, password } = this.resolved();
     for (const key of OWN_KEYS) {
       if ((this._library as ClientOptions)[key] !== undefined) {
@@ -328,6 +336,11 @@ export class SearchElastic extends SearchBase<Client, SearchElasticOptions> {
   }
 
   protected errorClassOf(e: unknown): SearchErrorClass | undefined {
+    // Before the library is loaded no error is one of its own.
+    const errors = this._elastic?.errors;
+    if (errors === undefined) {
+      return undefined;
+    }
     if (e instanceof errors.ResponseError) {
       return this.classOfStatus(e.meta.statusCode ?? 0);
     }
@@ -376,12 +389,16 @@ export class SearchElastic extends SearchBase<Client, SearchElasticOptions> {
 
   /** The HTTP status of a response error of the client; `undefined` for any other error. */
   private _statusOf(e: unknown): number | undefined {
-    return e instanceof errors.ResponseError ? e.meta.statusCode : undefined;
+    const errors = this._elastic?.errors;
+    return errors !== undefined && e instanceof errors.ResponseError
+      ? e.meta.statusCode
+      : undefined;
   }
 
   /** Whether an error says the index exists already (another process made it at the same time). */
   private _isAlreadyMade(e: unknown): boolean {
-    if (!(e instanceof errors.ResponseError) || e.meta.statusCode !== 400) {
+    const errors = this._elastic?.errors;
+    if (errors === undefined || !(e instanceof errors.ResponseError) || e.meta.statusCode !== 400) {
       return false;
     }
     const body = e.meta.body as { error?: { type?: unknown } } | undefined;

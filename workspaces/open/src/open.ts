@@ -1,5 +1,6 @@
 import { logger, type BaseError, type HookSet } from '@leyyo/core';
-import { Client, errors, type ClientOptions, type Types } from '@opensearch-project/opensearch';
+import type * as OpenModule from '@opensearch-project/opensearch';
+import type { Client, ClientOptions, Types } from '@opensearch-project/opensearch';
 import {
   SearchBase,
   type SearchDocument,
@@ -69,6 +70,8 @@ export class SearchOpen extends SearchBase<Client, SearchOpenOptions> {
   /** `fuzziness: 'AUTO'` on the words of a query, or none. */
   override readonly hasTypoSettings: boolean = true;
   private readonly _library: SearchOpenNative;
+  /** The client library, loaded on the first open. */
+  private _openSearch: typeof OpenModule | undefined;
 
   /** The setup of an OpenSearch engine. */
   static create(name?: string): SearchOpenSetup {
@@ -96,6 +99,9 @@ export class SearchOpen extends SearchBase<Client, SearchOpenOptions> {
 
   /** Creates the client; the nodes and the credentials of the options win over `.native(...)`. */
   protected async open(): Promise<Client> {
+    // Loaded on the first open: an application whose engine never opens never loads it.
+    this._openSearch ??= await import('@opensearch-project/opensearch');
+    const { Client } = this._openSearch;
     const { nodes, username, password } = this.resolved();
     for (const key of OWN_KEYS) {
       if ((this._library as ClientOptions)[key] !== undefined) {
@@ -324,6 +330,11 @@ export class SearchOpen extends SearchBase<Client, SearchOpenOptions> {
   }
 
   protected errorClassOf(e: unknown): SearchErrorClass | undefined {
+    // Before the library is loaded no error is one of its own.
+    const errors = this._openSearch?.errors;
+    if (errors === undefined) {
+      return undefined;
+    }
     if (e instanceof errors.ResponseError) {
       return this.classOfStatus(e.meta.statusCode ?? 0);
     }
@@ -386,12 +397,16 @@ export class SearchOpen extends SearchBase<Client, SearchOpenOptions> {
 
   /** The HTTP status of a response error of the client; `undefined` for any other error. */
   private _statusOf(e: unknown): number | undefined {
-    return e instanceof errors.ResponseError ? (e.meta.statusCode ?? undefined) : undefined;
+    const errors = this._openSearch?.errors;
+    return errors !== undefined && e instanceof errors.ResponseError
+      ? (e.meta.statusCode ?? undefined)
+      : undefined;
   }
 
   /** Whether an error says the index exists already (another process made it at the same time). */
   private _isAlreadyMade(e: unknown): boolean {
-    if (!(e instanceof errors.ResponseError) || e.meta.statusCode !== 400) {
+    const errors = this._openSearch?.errors;
+    if (errors === undefined || !(e instanceof errors.ResponseError) || e.meta.statusCode !== 400) {
       return false;
     }
     const body = e.meta.body as { error?: { type?: unknown } } | undefined;

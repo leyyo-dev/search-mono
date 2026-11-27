@@ -27,7 +27,7 @@ describe('health checks', () => {
 
   test('[search-t157] refused credentials or a timed-out call fail that call only; the connection stays up', async () => {
     config.load({ sources: [testTool.source()] });
-    const cache = FakeEngine.create('cache').configure({}).optional().attach();
+    const cache = FakeEngine.create('cache').configure({ eager: true }).optional().attach();
     const host = new SearchHost();
     await host.connect();
     cache.define('items', { fields: { title: 'text' } });

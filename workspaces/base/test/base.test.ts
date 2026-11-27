@@ -76,7 +76,7 @@ describe('setup', () => {
 
 describe('host', () => {
   test('[search-t120] an engine that cannot open stops the bootstrap with a mapped error', async () => {
-    const engine = FakeEngine.create('broken').configure({}).attach();
+    const engine = FakeEngine.create('broken').configure({ eager: true }).attach();
     engine.failOpen = fakeLibraryError('other', 'refused');
     const error = await testTool.rejectionOf(new SearchHost().connect());
     assert.ok(error instanceof SearchEngineError);

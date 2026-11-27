@@ -14,7 +14,9 @@ dataSourceContractSuite(10, {
   area: 'search',
   tech: 'fake',
   pool: searches,
-  setup: (name) => FakeEngine.create(name).configure({}),
+  // The contract opens every connection at bootstrap: eager, as before engines opened on their
+  // first call (broker-308); the lazy open is covered by search-t364 and the tests after it.
+  setup: (name) => FakeEngine.create(name).configure({ eager: true }),
   bare: (name) => FakeEngine.create(name),
   host: () => new SearchHost(),
   operate: (engine) => engine.ping(),

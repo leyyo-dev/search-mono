@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/search-manticore",
-  "version": "2.0.8",
+  "version": "2.0.9",
   "description": "The Manticore Search driver of the Leyyo search base, on manticoresearch",
   "keywords": [
     "leyyo",
@@ -30,6 +30,11 @@
       "@leyyo/search-mono": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./sdk": {
+      "@leyyo/search-mono": "./src/sdk.ts",
+      "types": "./dist/sdk.d.ts",
+      "default": "./dist/sdk.js"
     }
   },
   "files": [
@@ -55,11 +60,11 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.3",
+    "@leyyo/core": "^2.0.112",
     "@leyyo/search": "^2.0.0"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.3",
+    "@leyyo/core": "^2.0.112",
     "@leyyo/search": "*"
   },
   "dependencies": {

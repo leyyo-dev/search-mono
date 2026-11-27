@@ -28,4 +28,9 @@ export class SearchAlgoliaConfig implements SearchAlgoliaOptions {
   @Field('leyyo.core.PlainText') @Secret() @Sealed() apiKey!: string;
   /** `SEARCH_ALGOLIA_TIMEOUT_MS`: how long a call may take; 5 minutes when missing, `0` for no limit. */
   @Field('leyyo.core.Integer | undefined') timeoutMs: number | undefined;
+  /**
+   * `SEARCH_ALGOLIA_EAGER`: the engine opens at start; off when missing (it opens on its first call).
+   * `SEARCH_EAGER` wins over it.
+   */
+  @Field('boolean | undefined') eager: boolean | undefined;
 }
