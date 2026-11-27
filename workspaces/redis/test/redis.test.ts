@@ -208,6 +208,19 @@ describe('Redis', { timeout: 60_000 }, () => {
     assert.equal(opened.mock.calls.length, 1);
   });
 
+  test('[search-t374] an eager root cache connection is still shared: when it opens is no connection parameter', async () => {
+    // A variable, not a literal: the installed @leyyo/cache does not declare `eager` yet.
+    const eagerRoot = { url: NOWHERE, eager: true };
+    const root = CacheRedis.create('app').configure(eagerRoot).attach();
+    const opened = vi.spyOn(root, 'connect').mockResolvedValue();
+    const own = vi.spyOn(CacheRedis.prototype, 'connect');
+    const shared = SearchRedis.create('shared').configure({ url: NOWHERE }).attach();
+    // Shared: the root is opened (the stub leaves it closed, so its client is not there yet).
+    await assert.rejects(shared.connect(), testMatch.error({ code: 'leyyo.cache.not-open' }));
+    assert.equal(opened.mock.calls.length, 1);
+    assert.equal(own.mock.calls.length, 0);
+  });
+
   test('[search-t312] several matching cache connections stop connect with a developer error', async () => {
     CacheRedis.create('one').configure({ url: NOWHERE }).attach();
     CacheRedis.create('two').configure({ url: NOWHERE }).attach();

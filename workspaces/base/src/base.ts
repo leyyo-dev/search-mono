@@ -663,13 +663,13 @@ export abstract class SearchBase<
     attached: readonly R[],
     area: string,
   ): R | undefined {
-    const wanted = plain(own.$leyyo.options());
+    const wanted = this._parametersOf(own);
     const matches = attached.filter(
       (r) =>
         r !== own &&
         r.constructor === own.constructor &&
         isDeepStrictEqual(r.$leyyo.library, own.$leyyo.library) &&
-        isDeepStrictEqual(plain(r.$leyyo.options()), wanted),
+        isDeepStrictEqual(this._parametersOf(r), wanted),
     );
     if (matches.length > 1) {
       throw new DeveloperError(
@@ -693,6 +693,16 @@ export abstract class SearchBase<
       });
     }
     return shared;
+  }
+
+  /**
+   * The connection parameters of a root connection, as plain data (`dsr.5.5`): its options without
+   * `eager`, which says when it opens, not where.
+   */
+  private _parametersOf(root: SearchRoot): unknown {
+    const parameters: Record<string, unknown> = { ...root.$leyyo.options() };
+    delete parameters['eager'];
+    return plain(parameters);
   }
 
   /**
