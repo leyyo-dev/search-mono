@@ -4,11 +4,11 @@ import { testMatch } from '@leyyo/core/testing';
 import { config, envSource, registry, Sealed } from '@leyyo/core';
 import { documents } from '@leyyo/document';
 import {
-  couchbase,
   DocumentCouchbase,
   type DocumentCouchbaseNative,
   type DocumentCouchbaseOptions,
 } from '@leyyo/document-couchbase';
+import { couchbase } from '@leyyo/document-couchbase/sdk';
 import {
   SearchEngineError,
   SearchQueryError,
