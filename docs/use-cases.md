@@ -219,7 +219,7 @@ connection by hand.
 **What Leyyo offers.** `SearchPostgres`, `SearchMongo`, `SearchCouchbase` and `SearchRedis` build
 on `@leyyo/sql-postgres`, `@leyyo/document-mongodb`, `@leyyo/document-couchbase` and
 `@leyyo/cache-redis`, fall back to their config keys and share an attached connection with the same
-parameters when they open; the root keys `SQL_POSTGRES_EAGER` and `CACHE_REDIS_EAGER` fall back into the search engine too.
+parameters when they open; the root keys `SQL_POSTGRES_EAGER`, `DOCUMENT_MONGODB_EAGER`, `DOCUMENT_COUCHBASE_EAGER` and `CACHE_REDIS_EAGER` fall back into the search engine too.
 
 **What it brings.**
 

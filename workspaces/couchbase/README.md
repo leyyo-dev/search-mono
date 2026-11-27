@@ -60,12 +60,13 @@ the options (`_default` when missing; another scope is made when missing). The e
 `SEARCH_COUCHBASE_EAGER`, whether it opens at bootstrap.
 
 An engine opens on its first call (a search, a write, `ensureIndex`, a ping); `eager`
-(`SEARCH_COUCHBASE_EAGER`, or `SEARCH_EAGER` for every engine, which wins) opens it at bootstrap;
-`@leyyo/document-couchbase` has no `eager` key yet, so this key has no fallback. Its config is read
+(`SEARCH_COUCHBASE_EAGER`, or `SEARCH_EAGER` for every engine, which wins) opens it at bootstrap; like the other keys,
+`SEARCH_COUCHBASE_EAGER` falls back to `DOCUMENT_COUCHBASE_EAGER` when it is not set (its own key wins). Its config is read
 and checked at bootstrap either way. When it opens, the engine shares an attached
 `DocumentCouchbase` with the same parameters and the same `.native(...)` (`waitMs`, `prefix` and
-`timeoutMs` don't count), or opens one of its own, which it closes with itself; a shared one stays
-its own host's. `store` gives that store once the engine is open; the native client is the scope.
+`timeoutMs` don't count), opening it when it has not opened yet (a document store opens on its
+first call unless it is eager), or opens one of its own, which it closes with itself; a shared one
+stays its own host's. `store` gives that store once the engine is open; the native client is the scope.
 
 ## Mapping
 
@@ -143,11 +144,11 @@ between (`CasMismatchError`, `DocumentNotFoundError`: `false`).
 
 ## Environment variables
 
-| Key                           | Type                 | Default    | Secret | Aliases |
-| ----------------------------- | -------------------- | ---------- | ------ | ------- |
-| `SEARCH_COUCHBASE_WAIT_MS`    | integer \| undefined | (optional) |        |         |
-| `SEARCH_COUCHBASE_TIMEOUT_MS` | integer \| undefined | (optional) |        |         |
-| `SEARCH_COUCHBASE_EAGER`      | boolean \| undefined | (optional) |        |         |
+| Key                           | Type                 | Default                                     | Secret | Aliases |
+| ----------------------------- | -------------------- | ------------------------------------------- | ------ | ------- |
+| `SEARCH_COUCHBASE_WAIT_MS`    | integer \| undefined | (optional)                                  |        |         |
+| `SEARCH_COUCHBASE_TIMEOUT_MS` | integer \| undefined | (optional)                                  |        |         |
+| `SEARCH_COUCHBASE_EAGER`      | boolean \| undefined | (optional), else `DOCUMENT_COUCHBASE_EAGER` |        |         |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
 
