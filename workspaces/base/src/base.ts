@@ -843,7 +843,7 @@ export abstract class SearchBase<
   async getRecord(key: string): Promise<string | undefined> {
     this._checkRecords(key);
     if (this.keepsRecordsInProcess) {
-      return this._processRecords.get(key);
+      return this._inProcess('get-record', () => this._processRecords.get(key));
     }
     return this._call('get-record', async (n) => {
       await this._prepareRecords(n);
@@ -867,20 +867,43 @@ export abstract class SearchBase<
   ): Promise<boolean> {
     this._checkRecords(key);
     if (this.keepsRecordsInProcess) {
-      if (this._processRecords.get(key) !== expected) {
-        return false;
-      }
-      if (next === undefined) {
-        this._processRecords.delete(key);
-      } else {
-        this._processRecords.set(key, next);
-      }
-      return true;
+      return this._inProcess('set-record', () => {
+        if (this._processRecords.get(key) !== expected) {
+          return false;
+        }
+        if (next === undefined) {
+          this._processRecords.delete(key);
+        } else {
+          this._processRecords.set(key, next);
+        }
+        return true;
+      });
     }
     return this._call('set-record', async (n) => {
       await this._prepareRecords(n);
       return (await this.writeRecordIf?.(n, key, expected, next)) === true;
     });
+  }
+
+  /**
+   * Runs a record operation of an engine in the process as a call on the engine: a down optional
+   * engine fails at once, an engine left for its first call opens here, and the operation is
+   * measured (`searchMetrics`). So the lease and the history of a migration or a seed run are its
+   * first use of the engine, as on an engine that keeps its records in the server. An engine not
+   * known to `connections` (no host) keeps its records closed too.
+   * @throws {BaseError} what its open throws; `SearchUnavailableError` for a down engine.
+   */
+  private async _inProcess<T>(op: string, work: () => T): Promise<T> {
+    const connection = connections.find('search', this.name);
+    connection?.assertUp();
+    if (connection !== undefined && this._native === undefined) {
+      await connection.ensureOpen();
+    }
+    const startedAt = performance.now();
+    const value = work();
+    searchMetrics.measured(this.name, op, 'ok', (performance.now() - startedAt) / 1000);
+    connection?.report();
+    return value;
   }
 
   /**

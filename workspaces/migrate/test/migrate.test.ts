@@ -238,7 +238,7 @@ describe('the migrations at start', () => {
       version: 1,
       name: 'demo-reviews',
       run: async (engine) => {
-        // Idle until the seed's first call on it.
+        // Opened by the run's first call on it (its history record), before the step.
         seeded.push(`${engine.name}:${String(engine.isConnected)}`);
         await engine.ensureIndex('reviews', { fields: { text: 'text' } });
       },
@@ -250,11 +250,57 @@ describe('the migrations at start', () => {
     testMatch.same([main.isConnected, reviews.isConnected], [false, false]);
     assert.equal(connections.find('search', 'reviews')?.isIdle, true);
     await new SearchSeedHost().seed();
-    testMatch.same(seeded, ['reviews:false']);
+    testMatch.same(seeded, ['reviews:true']);
     assert.equal(reviews.isConnected, true);
     assert.equal(connections.find('search', 'reviews')?.isIdle, false);
     // An engine without seeds is not opened by the run.
     assert.equal(main.isConnected, false);
     await Promise.all([main.close(), reviews.close()]);
+  });
+
+  test("[search-t376] SEARCH_SEED_ON_START records a seed in the engine's history; a second start skips it", async () => {
+    config.$testReset();
+    config.load({
+      sources: [testTool.source({ DEPLOY_ENV: 'test', SEARCH_SEED_ON_START: 'true' }, 'env')],
+    });
+    let runs = 0;
+    searchSeeds.define({
+      connection: 'reviews',
+      environments: ['test'],
+      version: 1,
+      name: 'demo-reviews',
+      run: () => {
+        runs++;
+        return Promise.resolve();
+      },
+    });
+    const reviews = SearchMemory.create('reviews').configure({ eager: false }).attach();
+    await new SearchHost().connect();
+    await new SearchSeedHost().seed();
+    await new SearchSeedHost().seed();
+    assert.equal(runs, 1);
+    const history = JSON.parse(
+      (await reviews.getRecord(SEARCH_MIGRATE_HISTORY_KEY)) ?? '{}',
+    ) as Record<string, { name: string }>;
+    testMatch.same(Object.keys(history), ['seed:1']);
+    assert.equal(history['seed:1']?.name, 'demo-reviews');
+    // The lease is given back once the run ends.
+    assert.equal(await reviews.getRecord(SEARCH_MIGRATE_LEASE_KEY), undefined);
+    await reviews.close();
+  });
+
+  test('[search-t377] the records of an engine in the process open it on their first use; without a host they need no open', async () => {
+    const engine = SearchMemory.create('records').configure({ eager: false }).attach();
+    await new SearchHost().connect();
+    assert.equal(engine.isConnected, false);
+    assert.equal(await engine.setRecordIf('lease:x', undefined, 'a'), true);
+    assert.equal(engine.isConnected, true);
+    assert.equal(connections.find('search', 'records')?.isIdle, false);
+    assert.equal(await engine.getRecord('lease:x'), 'a');
+    await engine.close();
+    // Without a host the engine keeps its records in the process, closed or not.
+    const plain = SearchMemory.create('plain').configure({ eager: false }).attach();
+    assert.equal(await plain.setRecordIf('lease:y', undefined, 'b'), true);
+    assert.equal(plain.isConnected, false);
   });
 });
