@@ -20,8 +20,8 @@ them.
 
 **What Leyyo offers.** Sixteen drivers and a memory engine behind one base: indexes with typed
 fields (`ensureIndex`, `define`, `hasIndex`, `dropIndex`), documents (`upsert`, `get`, `delete`,
-`count`) and `search`, with the same setup chain, opened at bootstrap and closed at shutdown, and
-injected by name:
+`count`) and `search`, with the same setup chain, opened on their first call (at bootstrap when
+eager) and closed at shutdown, and injected by name:
 
 ```ts
 import { SearchMeili } from '@leyyo/search-meili';
@@ -219,7 +219,7 @@ connection by hand.
 **What Leyyo offers.** `SearchPostgres`, `SearchMongo`, `SearchCouchbase` and `SearchRedis` build
 on `@leyyo/sql-postgres`, `@leyyo/document-mongodb`, `@leyyo/document-couchbase` and
 `@leyyo/cache-redis`, fall back to their config keys and share an attached connection with the same
-parameters.
+parameters when they open; the root keys `SQL_POSTGRES_EAGER` and `CACHE_REDIS_EAGER` fall back into the search engine too.
 
 **What it brings.**
 
@@ -263,7 +263,8 @@ the suite on a real account yet (`acc`). One test fails on a real Atlas cluster 
 **In NestJS.** A custom terminus indicator (one exists for Elasticsearch through its client) and
 counters per engine.
 
-**What Leyyo offers.** A non-critical health check `search-<name>` per engine and the operation
+**What Leyyo offers.** A non-critical health check `search-<name>` per engine (`UP` and idle until
+the engine opens, so readiness never waits for an engine not yet used) and the operation
 metrics (`search_operations_total`, ...) through `metricFactory` of `@leyyo/core`, measured in the
 base; `searches.hook(...)` for `search.opened` / `search.closed`, with the secrets of the config as
 HMAC digests.
@@ -303,7 +304,43 @@ searchMigrations.define({ connection: 'main', version: 2, name: 'products-with-b
 a SQL or Redis connection the application may not have; one process of a deploy job is the plain
 way to run once where the engine cannot help.
 
-**search-u26**
+**search-u26** search-t367
+
+## Search engines that open on their first call (2026-11-27)
+
+**Situation.** One image runs web pods and worker pods. Only the workers index and search
+Elasticsearch; the web pods import the same modules but never touch search. An engine opened at
+start would make every web pod load the Elasticsearch client and connect, and a wrong secret would
+stop pods that never search.
+
+**In NestJS.** `ElasticsearchModule.register(...)` creates its client when the module is
+instantiated, so every pod that imports the module loads the library and holds a client; deferring
+it means a provider of its own with a lazy getter, and the library is loaded by the import anyway.
+
+**What Leyyo offers.** An engine opens on its first call: the driver loads its library with
+`await import(...)` then, and concurrent first calls share one open. The config is still read and
+checked at start. `eager` (`.configure({ eager: true })`, `SEARCH_{DRIVER}_EAGER`) opens an engine
+at bootstrap; `SEARCH_EAGER` decides for every engine of the process, either way. `SearchMemory`
+is eager by default; the in-process drivers (FlexSearch, Fuse.js, Orama, MiniSearch) are lazy like
+the others.
+
+```ts
+import { SEARCH_ELASTIC_CONFIG, SearchElastic } from '@leyyo/search-elastic'; // loads no library
+import { elasticsearch } from '@leyyo/search-elastic/sdk'; // the library, only where needed
+
+SearchElastic.create('catalog').configure(SEARCH_ELASTIC_CONFIG).attach(); // opens on a search
+// SEARCH_EAGER=true   in a deployment that wants a wrong secret to stop the start
+```
+
+**What it brings.**
+
+- Web pods that never touch search never load the SDK nor connect; their start is shorter.
+- Readiness does not wait for an engine not yet used: its health check is `UP` and idle.
+- `SEARCH_EAGER=true` fails fast on a wrong secret or an unreachable server, where that matters
+  more than a fast start.
+- A wrong config is still a failed start, opened or not.
+
+**search-u368** search-t364, search-t365, search-t366
 
 ## At parity with NestJS
 

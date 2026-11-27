@@ -28,11 +28,11 @@
 # @leyyo/search-mono
 
 Search engines of the Leyyo platform for Node.js: the search base and its drivers. An engine is
-named, set up the same way for every engine, opens at bootstrap and closes at shutdown, and is
-injected into services. It makes indexes with typed fields, writes documents and searches them
-with a free-text query and the filters, sorts and pages of the leyyo list filters; everything else
-goes through the library's own client (`native`). Errors of every library come out as the same
-error classes. Each workspace versions on its own.
+named, set up the same way for every engine, opens on its first call (at bootstrap when it is eager)
+and closes at shutdown, and is injected into services. It makes indexes with typed fields, writes
+documents and searches them with a free-text query and the filters, sorts and pages of the leyyo
+list filters; everything else goes through the library's own client (`native`). Errors of every
+library come out as the same error classes. Each workspace versions on its own.
 
 | Workspace  | Folder                  | Package                    | What it is                                                                                                                                                                                           |
 | ---------- | ----------------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

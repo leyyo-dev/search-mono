@@ -32,8 +32,9 @@
 
 # @leyyo/search-elastic
 
-The Elasticsearch driver of `@leyyo/search`, on `@elastic/elasticsearch` 9. Applications import
-the client from here (`elasticsearch`) and never install it themselves.
+The Elasticsearch driver of `@leyyo/search`, on `@elastic/elasticsearch` 9. Applications import the
+client from the `/sdk` entry (`import { elasticsearch } from '@leyyo/search-elastic/sdk'`) and never
+install it themselves; the main entry exports no library, so importing the driver loads none.
 
 ```ts
 import { SEARCH_ELASTIC_CONFIG, SearchElastic } from '@leyyo/search-elastic';
@@ -45,13 +46,14 @@ SearchElastic.create('catalog')
   .attach();
 ```
 
-| Key                         | Field       | Notes                                             |
-| --------------------------- | ----------- | ------------------------------------------------- |
-| `SEARCH_ELASTIC_NODES`      | `nodes`     | required; the addresses of the nodes, `;` between |
-| `SEARCH_ELASTIC_API_KEY`    | `apiKey`    | secret; wins over the user                        |
-| `SEARCH_ELASTIC_USERNAME`   | `username`  | the user of Basic auth; missing without security  |
-| `SEARCH_ELASTIC_PASSWORD`   | `password`  | secret; the password of the user                  |
-| `SEARCH_ELASTIC_TIMEOUT_MS` | `timeoutMs` | how long a call may take                          |
+| Key                         | Field       | Notes                                              |
+| --------------------------- | ----------- | -------------------------------------------------- |
+| `SEARCH_ELASTIC_NODES`      | `nodes`     | required; the addresses of the nodes, `;` between  |
+| `SEARCH_ELASTIC_API_KEY`    | `apiKey`    | secret; wins over the user                         |
+| `SEARCH_ELASTIC_USERNAME`   | `username`  | the user of Basic auth; missing without security   |
+| `SEARCH_ELASTIC_PASSWORD`   | `password`  | secret; the password of the user                   |
+| `SEARCH_ELASTIC_TIMEOUT_MS` | `timeoutMs` | how long a call may take                           |
+| `SEARCH_ELASTIC_EAGER`      | `eager`     | opens at bootstrap; on its first call when missing |
 
 An engine named other than `main` reads `SEARCH_ELASTIC_<NAME>_*`. The client reads no
 environment variable for its connection, so there are no aliases. `.native(...)` takes the rest of
@@ -86,6 +88,14 @@ typos `true` as `fuzziness: 'AUTO'` (`best_fields`, so the words of one chunk mu
 field), `false` and none as exact words. The analyzer of a mapped text field never changes: a
 later language of an existing field is ignored (make a new index to change it).
 
+An engine opens on its first call (a search, a write, `ensureIndex`, a ping), and the driver loads
+its library then; `eager` (`SEARCH_ELASTIC_EAGER`, or `SEARCH_EAGER` for every engine, which wins)
+opens it at bootstrap. Its config is read and checked at bootstrap either way, and `.native` exists
+once it is open (after a call or `await engine.connect()`).
+
+The main entry exports no library: a project that has `import { elasticsearch } from
+'@leyyo/search-elastic'` changes it to `import { elasticsearch } from '@leyyo/search-elastic/sdk'`.
+
 ## Records
 
 `getRecord` and `setRecordIf` (`hasRecords` is true) keep small keyed texts for leases and locks
@@ -108,6 +118,7 @@ one writes.
 | `SEARCH_ELASTIC_USERNAME`   | text \| undefined    | (optional) |        |         |
 | `SEARCH_ELASTIC_PASSWORD`   | text \| undefined    | (optional) | secret |         |
 | `SEARCH_ELASTIC_TIMEOUT_MS` | integer \| undefined | (optional) |        |         |
+| `SEARCH_ELASTIC_EAGER`      | boolean \| undefined | (optional) |        |         |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
 

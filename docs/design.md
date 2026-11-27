@@ -10,7 +10,7 @@ application through DI. It follows the shape of leyyo/sql-mono and leyyo/vector-
 layer:
 
 - one setup chain per engine, with the same Leyyo options for all of them,
-- named engines, opened at bootstrap and closed at shutdown,
+- named engines, opened on their first call (at bootstrap when eager) and closed at shutdown,
 - indexes with typed fields (`ensureIndex`, `define`, `dropIndex`, `hasIndex`), documents
   (`upsert`, `get`, `delete`, `count`) and searches (`search`) in the shape of the leyyo list
   filters (`pag`: `query`, `where`, `orderBy`, `limit`, `offset`), the driver's own client
@@ -33,13 +33,13 @@ Search engines are remote systems (`prv.6.1`): several of a kind, each owning co
 in-process ones (FlexSearch, Fuse.js, the memory engine) take the same shape, like the in-process
 vector stores.
 
-| sql-mono     | search-mono     | Role                                                        |
-| ------------ | --------------- | ----------------------------------------------------------- |
-| `SqlBase`    | `SearchBase`    | abstract base of an engine; drivers extend it               |
-| `SqlSetup`   | `SearchSetup`   | the setup chain, ending with `.attach()`                    |
-| `sqls`       | `searches`      | the pool of attached engines, by name (`prv.6.4`)           |
-| `SqlHost`    | `SearchHost`    | joins the lifecycle: opens at bootstrap, closes at shutdown |
-| `@InjectSql` | `@InjectSearch` | lazy accessor over the pool                                 |
+| sql-mono     | search-mono     | Role                                                                                                |
+| ------------ | --------------- | --------------------------------------------------------------------------------------------------- |
+| `SqlBase`    | `SearchBase`    | abstract base of an engine; drivers extend it                                                       |
+| `SqlSetup`   | `SearchSetup`   | the setup chain, ending with `.attach()`                                                            |
+| `sqls`       | `searches`      | the pool of attached engines, by name (`prv.6.4`)                                                   |
+| `SqlHost`    | `SearchHost`    | joins the lifecycle: checks the config and opens the eager engines at bootstrap, closes at shutdown |
+| `@InjectSql` | `@InjectSearch` | lazy accessor over the pool                                                                         |
 
 ## 3. Packages
 

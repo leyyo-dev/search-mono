@@ -32,8 +32,9 @@
 
 # @leyyo/search-flex
 
-The FlexSearch driver of `@leyyo/search`, on `flexsearch` 0.8, in the process. Applications
-import FlexSearch from here (`FlexSearch`) and never install it themselves.
+The FlexSearch driver of `@leyyo/search`, on `flexsearch` 0.8, in the process. Applications import
+FlexSearch from the `/sdk` entry (`import { FlexSearch } from '@leyyo/search-flex/sdk'`) and never
+install it themselves; the main entry exports no library, so importing the driver loads none.
 
 ```ts
 import { SEARCH_FLEX_CONFIG, SearchFlex } from '@leyyo/search-flex';
@@ -54,6 +55,7 @@ SearchFlex.create('docs')
 | `SEARCH_FLEX_RESOLUTION` | `resolution` | the steps of relevance                                       |
 | `SEARCH_FLEX_RTL`        | `rtl`        | texts written right to left                                  |
 | `SEARCH_FLEX_TIMEOUT_MS` | `timeoutMs`  | how long a call may take                                     |
+| `SEARCH_FLEX_EAGER`      | `eager`      | opens at bootstrap; on its first call when missing           |
 
 An engine named other than `main` reads `SEARCH_FLEX_<NAME>_*`. FlexSearch reads no environment
 variable of its own, so there are no aliases. `.native(...)` takes the options of FlexSearch's
@@ -64,6 +66,15 @@ driver.
 Every index keeps its documents in a `Map` in the process, next to a FlexSearch `Index` over the
 texts of their `text` fields (array items included), one entry per document. The documents are
 gone when the engine closes; it suits tests, small sets and data rebuilt at start.
+
+An engine opens on its first call (a search, a write, `ensureIndex`, a ping), and the driver loads
+its library then; `eager` (`SEARCH_FLEX_EAGER`, or `SEARCH_EAGER` for every engine, which wins)
+opens it at bootstrap. Running in the process does not change it. Its config is read and checked at
+bootstrap either way, and `.native` exists once it is open (after a call or `await
+engine.connect()`).
+
+The main entry exports no library: a project that has `import { FlexSearch } from
+'@leyyo/search-flex'` changes it to `import { FlexSearch } from '@leyyo/search-flex/sdk'`.
 
 ## Matching
 
@@ -99,6 +110,7 @@ gone when the engine closes; it suits tests, small sets and data rebuilt at star
 | `SEARCH_FLEX_RESOLUTION` | integer \| undefined                        | (optional) |        |         |
 | `SEARCH_FLEX_RTL`        | boolean \| undefined                        | (optional) |        |         |
 | `SEARCH_FLEX_TIMEOUT_MS` | integer \| undefined                        | (optional) |        |         |
+| `SEARCH_FLEX_EAGER`      | boolean \| undefined                        | (optional) |        |         |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
 

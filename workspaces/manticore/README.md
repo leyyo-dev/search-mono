@@ -33,9 +33,10 @@
 # @leyyo/search-manticore
 
 The Manticore Search driver of `@leyyo/search`, on the official client `manticoresearch` 10. It
-talks SQL over the HTTP endpoint (`/sql`) of the server. Applications import the client from here
-(`manticoresearch`, typed by this package: the client ships no types) and never install it
-themselves.
+talks SQL over the HTTP endpoint (`/sql`) of the server. Applications import the client from the
+`/sdk` entry (`import { manticoresearch } from '@leyyo/search-manticore/sdk'`, typed by this
+package: the client ships no types) and never install it themselves; the main entry exports no
+library, so importing the driver loads none.
 
 ```ts
 import { SEARCH_MANTICORE_CONFIG, SearchManticore } from '@leyyo/search-manticore';
@@ -47,19 +48,30 @@ SearchManticore.create('catalog')
   .attach();
 ```
 
-| Key                           | Field       | Notes                                      |
-| ----------------------------- | ----------- | ------------------------------------------ |
-| `SEARCH_MANTICORE_URL`        | `url`       | required; the address of the HTTP endpoint |
-| `SEARCH_MANTICORE_USERNAME`   | `username`  | the user of Basic auth; missing without it |
-| `SEARCH_MANTICORE_PASSWORD`   | `password`  | secret; the password of the user           |
-| `SEARCH_MANTICORE_TOKEN`      | `token`     | secret; the bearer token, instead          |
-| `SEARCH_MANTICORE_TIMEOUT_MS` | `timeoutMs` | how long a call may take                   |
+| Key                           | Field       | Notes                                              |
+| ----------------------------- | ----------- | -------------------------------------------------- |
+| `SEARCH_MANTICORE_URL`        | `url`       | required; the address of the HTTP endpoint         |
+| `SEARCH_MANTICORE_USERNAME`   | `username`  | the user of Basic auth; missing without it         |
+| `SEARCH_MANTICORE_PASSWORD`   | `password`  | secret; the password of the user                   |
+| `SEARCH_MANTICORE_TOKEN`      | `token`     | secret; the bearer token, instead                  |
+| `SEARCH_MANTICORE_TIMEOUT_MS` | `timeoutMs` | how long a call may take                           |
+| `SEARCH_MANTICORE_EAGER`      | `eager`     | opens at bootstrap; on its first call when missing |
 
 An engine named other than `main` reads `SEARCH_MANTICORE_<NAME>_*`. The client reads no
 environment variable, so there are no aliases. `.native(...)` takes the options of the HTTP
 client: `timeout` of every HTTP call (`timeoutMs` of the options when missing, 60 s without
 either) and `defaultHeaders`. `native` holds the client (`client`) and its SQL, document and
 search endpoints (`utils`, `index`, `search`).
+
+An engine opens on its first call (a search, a write, `ensureIndex`, a ping), and the driver loads
+its library then; `eager` (`SEARCH_MANTICORE_EAGER`, or `SEARCH_EAGER` for every engine, which wins)
+opens it at bootstrap. Its config is read and checked at bootstrap either way, and `.native` exists
+once it is open (after a call or `await engine.connect()`).
+
+The main entry exports no library: a project that has `import { manticoresearch } from
+'@leyyo/search-manticore'` changes it to `import { manticoresearch } from
+'@leyyo/search-manticore/sdk'`; the types (`ManticoreLibrary`, `ManticoreApiClient`,
+`ManticoreSearchApi`, ...) stay in the main entry.
 
 ## Indexes
 
@@ -138,6 +150,7 @@ skipped.
 | `SEARCH_MANTICORE_PASSWORD`   | text \| undefined    | (optional) | secret |         |
 | `SEARCH_MANTICORE_TOKEN`      | text \| undefined    | (optional) | secret |         |
 | `SEARCH_MANTICORE_TIMEOUT_MS` | integer \| undefined | (optional) |        |         |
+| `SEARCH_MANTICORE_EAGER`      | boolean \| undefined | (optional) |        |         |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
 

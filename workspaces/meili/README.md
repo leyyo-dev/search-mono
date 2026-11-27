@@ -32,8 +32,9 @@
 
 # @leyyo/search-meili
 
-The Meilisearch driver of `@leyyo/search`, on `meilisearch`. Applications import the client from
-here (`meilisearch`) and never install it themselves.
+The Meilisearch driver of `@leyyo/search`, on `meilisearch`. Applications import the client from the
+`/sdk` entry (`import { meilisearch } from '@leyyo/search-meili/sdk'`) and never install it
+themselves; the main entry exports no library, so importing the driver loads none.
 
 ```ts
 import { SEARCH_MEILI_CONFIG, SearchMeili } from '@leyyo/search-meili';
@@ -45,11 +46,12 @@ SearchMeili.create('docs')
   .attach();
 ```
 
-| Key                       | Field       | Notes                                      |
-| ------------------------- | ----------- | ------------------------------------------ |
-| `SEARCH_MEILI_URL`        | `url`       | required; the address of the server        |
-| `SEARCH_MEILI_API_KEY`    | `apiKey`    | secret; missing for a server without a key |
-| `SEARCH_MEILI_TIMEOUT_MS` | `timeoutMs` | how long a call may take                   |
+| Key                       | Field       | Notes                                              |
+| ------------------------- | ----------- | -------------------------------------------------- |
+| `SEARCH_MEILI_URL`        | `url`       | required; the address of the server                |
+| `SEARCH_MEILI_API_KEY`    | `apiKey`    | secret; missing for a server without a key         |
+| `SEARCH_MEILI_TIMEOUT_MS` | `timeoutMs` | how long a call may take                           |
+| `SEARCH_MEILI_EAGER`      | `eager`     | opens at bootstrap; on its first call when missing |
 
 An engine named other than `main` reads `SEARCH_MEILI_<NAME>_*`. The client reads no environment
 variable, so there are no aliases. `.native(...)` takes the rest of the client's options (its
@@ -65,6 +67,14 @@ Meilisearch's typo tolerance stays on unless the spec says `typos: false`. Every
 call, and a write to a missing index fails instead of making it. A search asks for one page from
 the start, so its total is exact up to the index's `maxTotalHits` (1000 by default).
 
+An engine opens on its first call (a search, a write, `ensureIndex`, a ping), and the driver loads
+its library then; `eager` (`SEARCH_MEILI_EAGER`, or `SEARCH_EAGER` for every engine, which wins)
+opens it at bootstrap. Its config is read and checked at bootstrap either way, and `.native` exists
+once it is open (after a call or `await engine.connect()`).
+
+The main entry exports no library: a project that has `import { meilisearch } from
+'@leyyo/search-meili'` changes it to `import { meilisearch } from '@leyyo/search-meili/sdk'`.
+
 <!-- lists:start -->
 
 ## Environment variables
@@ -74,6 +84,7 @@ the start, so its total is exact up to the index's `maxTotalHits` (1000 by defau
 | `SEARCH_MEILI_URL`        | text                 | (required) |        |         |
 | `SEARCH_MEILI_API_KEY`    | text \| undefined    | (optional) | secret |         |
 | `SEARCH_MEILI_TIMEOUT_MS` | integer \| undefined | (optional) |        |         |
+| `SEARCH_MEILI_EAGER`      | boolean \| undefined | (optional) |        |         |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
 

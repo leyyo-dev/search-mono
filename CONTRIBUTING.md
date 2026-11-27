@@ -12,9 +12,13 @@ The developer tools (version, commit, publish, banner) come from the global leyy
 - `@leyyo/core` comes from the registry (leyyo/common-mono publishes it). It is a peer dependency
   of every package, and a dev dependency for its own tests.
 - `@leyyo/search` is a peer dependency of every driver, linked with `"*"` as a dev dependency.
-- The library of a driver is installed by that driver only and re-exported from it
-  (`elasticsearch`, `opensearch`, `meilisearch`, `typesense`, FlexSearch, `Fuse`,
-  `algoliasearch`, `manticoresearch`, Orama, `MiniSearch`, `@azure/search-documents`).
+- The library of a driver is installed by that driver only. A driver loads it when the engine
+  opens (`await import(...)`, types with `import type`; `manticoresearch` through its loader), so
+  importing the driver loads no library, and re-exports it only from its `/sdk` entry
+  (`@leyyo/search-elastic/sdk`: `elasticsearch`, `opensearch`, `meilisearch`, `typesense`,
+  `FlexSearch`, `Fuse`, `algolia`, `manticoresearch`, `orama`, `MiniSearch`, `azure`), never from
+  its main entry. An error mapping of a library error (`errorClassOf`) works once the engine
+  opened; before that no error is one of the library's.
 - The drivers on a database of another leyyo area take its connection as a peer dependency and
   never install the library themselves: Couchbase on `@leyyo/document-couchbase`, PostgreSQL on
   `@leyyo/sql-postgres`, MongoDB on `@leyyo/document-mongodb`, Redis on `@leyyo/cache-redis` (a
@@ -37,7 +41,11 @@ standard TC39 decorators, `@leyyo/core` imported first.
   `Search{Driver}` extends `SearchBase`, its setup `SearchSetup` (`.configure(...)`,
   `.native(...)`, `.attach()`); its config `Search{Driver}Config` (`SEARCH_{DRIVER}_*`) is on
   demand. `.attach()` adds the engine to the pool (`searches.get(name)`, `main` by default,
-  `@InjectSearch`), and `SearchHost` opens and closes them with the lifecycle. A driver reads its
+  `@InjectSearch`), and `SearchHost` reads every config at start, opens the eager engines then
+  (`eager`, `SEARCH_{DRIVER}_EAGER`, `SEARCH_EAGER` which wins; `SearchMemory` by default,
+  `static defaultEager`) and leaves the others for their first call (`connection.ensureOpen()` in
+  the base's call path; `static direction` is `outbound`, `dsr.3.8`); it closes them with the
+  lifecycle. `SEARCH_MIGRATE_ON_START` opens every engine at start before it migrates. A driver reads its
   options when it opens, never in its constructor.
 - The fields of a config that name, reach or authenticate the engine, or shape what it keeps
   (nodes, url, endpoint, app id, user, password, keys, token, schema, key prefix, an in-process

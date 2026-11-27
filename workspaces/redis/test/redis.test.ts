@@ -3,7 +3,8 @@ import { strict as assert } from 'node:assert';
 import { config, envSource, registry, Sealed } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { cache } from '@leyyo/cache';
-import { CacheRedis, ErrorReply, SocketClosedUnexpectedlyError } from '@leyyo/cache-redis';
+import { CacheRedis } from '@leyyo/cache-redis';
+import { ErrorReply, SocketClosedUnexpectedlyError } from '@leyyo/cache-redis/sdk';
 import {
   SearchAuthenticationError,
   SearchEngineError,

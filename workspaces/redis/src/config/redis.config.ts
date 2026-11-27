@@ -34,5 +34,5 @@ export class SearchRedisConfig extends CacheRedisConfig implements SearchRedisOp
    * `SEARCH_REDIS_EAGER`: the engine opens at start; off when missing (it opens on its first call).
    * `SEARCH_EAGER` wins over it.
    */
-  @Field('boolean | undefined') eager: boolean | undefined;
+  @Field('boolean | undefined') override eager: boolean | undefined = undefined;
 }

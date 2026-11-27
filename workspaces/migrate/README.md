@@ -90,6 +90,11 @@ searchMigrations.define({
 | `SEARCH_SEED_ON_START`     | seeds at start (`leyyo start --seed`), engines with records         |
 | `searchMigrate.migrate()`  | the same from code; `.seed(...)`                                    |
 
+With `SEARCH_MIGRATE_ON_START` on, every attached engine opens at start, before the migrations
+run, as an eager one does: a required engine that cannot open stops the start, an optional one is
+marked down and tried again in the background. Without it an engine opens on its first call. With
+`SEARCH_SEED_ON_START`, an engine with seeds opens at its first seed call, as on any first use.
+
 ## Testing
 
 `SearchMemory` of `@leyyo/search/testing` keeps its records in the process, so the migrations of a

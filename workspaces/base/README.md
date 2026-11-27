@@ -27,8 +27,10 @@
 The search base of the Leyyo platform: named engines, indexes with typed fields, documents,
 full-text search with the filters, sorts and pages of the leyyo list filters, one set of errors, a
 memory engine and the shared driver tests with their helpers (`@leyyo/search/testing/suite`:
-`searchSuite`, `searchKeys`). Drivers extend `SearchBase`; the application attaches them (`.configure(...)` with the options or the driver's
-config, `SEARCH_{DRIVER}_*`) and injects them with `@InjectSearch`.
+`searchSuite`, `searchKeys`). Drivers extend `SearchBase`; the application attaches them
+(`.configure(...)` with the options or the driver's config, `SEARCH_{DRIVER}_*`) and injects them
+with `@InjectSearch`. An engine opens on its first call, or at bootstrap when it is eager ([When an
+engine opens](#when-an-engine-opens)).
 
 ```ts
 import { InjectSearch, SearchMemory, type SearchBase } from '@leyyo/search';
@@ -235,27 +237,68 @@ A hook runs after the work and is never awaited by it; a failing hook is logged 
 never fails `connect` or `close`. Nothing is built while no hook is attached. Only the application
 attaches.
 
+## When an engine opens
+
+`SearchHost` reads and checks the config of every attached engine at bootstrap, then opens only
+the eager ones; the others stay closed until they are used.
+
+| Engine                                                                         | Opens                                                        |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------ |
+| eager: `.configure({ eager: true })`, `SEARCH_{DRIVER}_EAGER`, `SEARCH_EAGER`  | at bootstrap                                                 |
+| `SearchMemory`, unless `eager: false`                                          | at bootstrap                                                 |
+| any other, the in-process drivers too (FlexSearch, Fuse.js, Orama, MiniSearch) | on its first call (a search, a write, `ensureIndex`, a ping) |
+
+```ts
+SearchMeili.configure({ url, apiKey, eager: true }); // opens at bootstrap
+SearchMemory.named('scratch').configure({ eager: false }); // opens on its first call
+```
+
+- An engine that opens on its first call loads its driver's library then (the driver imports it
+  with `await import(...)`), so a service whose engine is never used never loads its SDK. That
+  first call pays the connect and the load, and a wrong secret or an unreachable server shows on
+  it, not at start; a wrong config still stops the start. Concurrent first calls share one open.
+- A required engine whose first open fails gives that call the error of its open (the error class
+  mapped from the library's error); it is not marked down, so its next call tries to open it again.
+  An optional one (`.optional()`) is marked down, as when it fails at bootstrap: its calls fail at
+  once with `SearchUnavailableError` and it is opened again in the background.
+- `SEARCH_EAGER` (`SearchConfig`, `SEARCH_CONFIG`) wins over `SEARCH_{DRIVER}_EAGER` and `eager`
+  of every engine, the memory engine's default included: `true` opens every engine at bootstrap,
+  `false` leaves every engine for its first call. Turn it on where a wrong secret should stop the
+  start rather than fail the first search.
+- An engine not yet open is healthy: its check `search-<name>` answers `UP` with
+  `{ connection: 'idle' }` and does not open it, so readiness never waits for it.
+- `.native` of an engine that has not opened yet throws `leyyo.search.not-open`, whose hint says
+  how it opens: await `engine.connect()` first, read it after a call, or make the engine eager. The
+  memory engine is eager by default, so its `native` reads right after the start.
+- A driver says what it does with its server in `static direction`: `outbound` for every search
+  engine, so nothing inbound may be mounted on one.
+- `SEARCH_MIGRATE_ON_START` of `@leyyo/search-migrate` opens every attached engine at start, before
+  it migrates.
+
 ## Optional connections
 
-Every connection is required: one that cannot open at bootstrap stops the start. A connection the
+Every connection is required: an eager one that cannot open at bootstrap stops the start, any other
+fails its first call with the error of its open and is tried again on the next. A connection the
 application can run without says so where it is defined:
 
 ```ts
 SearchMeili.named('products').configure(SearchMeiliConfig).optional();
 ```
 
-When it cannot open, it is logged once as down (`connections` of `@leyyo/core`) and tried again in
-the background; its operations fail at once with `SearchUnavailableError` until it is back, logged
-once too. An operation that fails with `SearchUnavailableError` marks it down the same way; refused
-credentials or grants (`SearchAuthenticationError`, 500) and a call that ran out of time
-(`SearchTimeoutError`, 504) fail that call only. Its health check shows `required: false`, and `usedBy` lists the
-classes that inject it (`@InjectSearch`).
+When it cannot open (at bootstrap or on its first call), it is logged once as down (`connections` of
+`@leyyo/core`) and tried again in the background; its operations fail at once with
+`SearchUnavailableError` until it is back, logged once too. An operation that fails with
+`SearchUnavailableError` marks it down the same way; refused credentials or grants
+(`SearchAuthenticationError`, 500) and a call that ran out of time (`SearchTimeoutError`, 504) fail
+that call only. Its health check shows `required: false`, and `usedBy` lists the classes that inject
+it (`@InjectSearch`).
 
 ## Health and metrics
 
-`SearchHost` gives every engine a non-critical health check, `search-<name>` (`ping()`), through
-`healthChecks` of `@leyyo/core`, and `searchMetrics` measures the operations through
-`metricFactory` of `@leyyo/core`, in the base, so every driver is covered:
+`SearchHost` gives every engine a non-critical health check, `search-<name>` (`ping()` once the
+engine is open; `UP` with `{ connection: 'idle' }` before), through `healthChecks` of `@leyyo/core`,
+and `searchMetrics` measures the operations through `metricFactory` of `@leyyo/core`, in the base,
+so every driver is covered:
 
 | Metric                              | Labels                       |
 | ----------------------------------- | ---------------------------- |
@@ -271,7 +314,12 @@ The checks run and the metrics reach the metrics endpoint once the application i
 
 ## Environment variables
 
-None: the package reads no environment variable.
+| Key            | Type                 | Default    | Secret | Aliases |
+| -------------- | -------------------- | ---------- | ------ | ------- |
+| `SEARCH_EAGER` | boolean \| undefined | (optional) |        |         |
+
+`SearchConfig` (`SEARCH_CONFIG`), for every search engine of the process; it wins over the same
+key of a driver's config (`SEARCH_{DRIVER}_EAGER`) and over `.configure(...)`.
 
 ## Errors
 
