@@ -200,7 +200,10 @@ driver written so far.
     keeps its lease and history in them. Meilisearch, Typesense, Algolia, Azure AI Search and
     Manticore have none: their migrations run only from a task of a deploy job (the user's choice
     over refusing them or a lease in another data source), with the history a document of
-    `leyyo_migrations`.
+    `leyyo_migrations`. A record call goes through the engine like any other call (2026-11-27):
+    on an engine in the process too it opens an engine left for its first call, fails at once on a
+    down optional one and is measured, so the history read of a seed run opens the engine it seeds,
+    as on an engine that keeps its records on a server.
 14. **Prefixed names on shared databases** (2026-11-26). MongoDB, Couchbase and PostgreSQL keep an
     index in a collection or a table of a database the application may use for its entities, so
     they name it after the index behind a sealed `prefix` (`search_` by default, `''` for none;

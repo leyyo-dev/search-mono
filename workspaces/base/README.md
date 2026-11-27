@@ -195,6 +195,12 @@ if (catalog.hasRecords) {
   Elasticsearch and OpenSearch, `_version_` on Solr), a duplicate key or a matched count (MongoDB,
   PostgreSQL), a CAS (Couchbase), one script (Redis); the engines in the process (memory,
   FlexSearch, Fuse.js, MiniSearch, Orama) keep them in the connection's memory.
+- A record call is a call on the engine, on every engine: an engine left for its first call opens
+  on its first record call, an optional engine that is down fails it at once with
+  `SearchUnavailableError`, and it is measured (`get-record`, `set-record`). So the lease and the
+  history of a migration or a seed run are its first use of the engine, in the process as on a
+  server. An engine not attached to a host (`SearchHost`) keeps its records in the process without
+  opening.
 - Meilisearch, Typesense, Algolia, Azure AI Search and Manticore have no conditional write:
   `hasRecords` is `false` and the records are refused (`leyyo.search.no-compare-and-set`).
 - Keys are letters, digits and `:._-`, at most 200 characters (`leyyo.search.invalid-record-key`).
@@ -242,11 +248,11 @@ attaches.
 `SearchHost` reads and checks the config of every attached engine at bootstrap, then opens only
 the eager ones; the others stay closed until they are used.
 
-| Engine                                                                         | Opens                                                        |
-| ------------------------------------------------------------------------------ | ------------------------------------------------------------ |
-| eager: `.configure({ eager: true })`, `SEARCH_{DRIVER}_EAGER`, `SEARCH_EAGER`  | at bootstrap                                                 |
-| `SearchMemory`, unless `eager: false`                                          | at bootstrap                                                 |
-| any other, the in-process drivers too (FlexSearch, Fuse.js, Orama, MiniSearch) | on its first call (a search, a write, `ensureIndex`, a ping) |
+| Engine                                                                         | Opens                                                                  |
+| ------------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
+| eager: `.configure({ eager: true })`, `SEARCH_{DRIVER}_EAGER`, `SEARCH_EAGER`  | at bootstrap                                                           |
+| `SearchMemory`, unless `eager: false`                                          | at bootstrap                                                           |
+| any other, the in-process drivers too (FlexSearch, Fuse.js, Orama, MiniSearch) | on its first call (a search, a write, `ensureIndex`, a record, a ping) |
 
 ```ts
 SearchMeili.configure({ url, apiKey, eager: true }); // opens at bootstrap
@@ -305,8 +311,8 @@ so every driver is covered:
 | `search_operations_total`           | `connection`, `op`, `result` |
 | `search_operation_duration_seconds` | `connection`, `op`           |
 
-`op` is `ensure-index`, `has-index`, `drop-index`, `upsert`, `get`, `delete`, `count`, `search`
-or `ping`; `result` is `ok` or `error`. Index names, document ids and query text are never labels.
+`op` is `ensure-index`, `has-index`, `drop-index`, `upsert`, `get`, `delete`, `count`, `search`,
+`get-record`, `set-record` or `ping`; `result` is `ok` or `error`. Index names, document ids and query text are never labels.
 The checks run and the metrics reach the metrics endpoint once the application imports
 `@leyyo/app-infra`, which plugs into these contracts; without it nothing is checked or measured.
 

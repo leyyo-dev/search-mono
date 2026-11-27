@@ -94,8 +94,9 @@ With `SEARCH_MIGRATE_ON_START` on, every attached engine opens at start, before 
 run, as an eager one does: a required engine that cannot open stops the start, an optional one is
 marked down and tried again in the background. Without it an engine opens on its first call.
 `SEARCH_SEED_ON_START` opens nothing by itself, unlike `SEARCH_MIGRATE_ON_START`: the seeds run at
-the end of bootstrap, an engine that has seeds opens on their first call to it, as on any first
-use, and an engine without seeds stays idle.
+the end of bootstrap, an engine that has seeds opens on the run's first call to it (the read of
+its history, on every engine, those in the process too), and an engine without seeds stays idle.
+A seed is recorded in the history (`seed:<version>`), so a second start skips it.
 
 ## Testing
 
