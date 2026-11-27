@@ -92,8 +92,10 @@ searchMigrations.define({
 
 With `SEARCH_MIGRATE_ON_START` on, every attached engine opens at start, before the migrations
 run, as an eager one does: a required engine that cannot open stops the start, an optional one is
-marked down and tried again in the background. Without it an engine opens on its first call. With
-`SEARCH_SEED_ON_START`, an engine with seeds opens at its first seed call, as on any first use.
+marked down and tried again in the background. Without it an engine opens on its first call.
+`SEARCH_SEED_ON_START` opens nothing by itself, unlike `SEARCH_MIGRATE_ON_START`: the seeds run at
+the end of bootstrap, an engine that has seeds opens on their first call to it, as on any first
+use, and an engine without seeds stays idle.
 
 ## Testing
 

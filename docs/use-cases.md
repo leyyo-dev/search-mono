@@ -304,7 +304,7 @@ searchMigrations.define({ connection: 'main', version: 2, name: 'products-with-b
 a SQL or Redis connection the application may not have; one process of a deploy job is the plain
 way to run once where the engine cannot help.
 
-**search-u26** search-t367
+**search-u26** search-t367, search-t370
 
 ## Search engines that open on their first call (2026-11-27)
 
@@ -340,7 +340,7 @@ SearchElastic.create('catalog').configure(SEARCH_ELASTIC_CONFIG).attach(); // op
   more than a fast start.
 - A wrong config is still a failed start, opened or not.
 
-**search-u368** search-t364, search-t365, search-t366
+**search-u368** search-t364, search-t365, search-t366, search-t369, search-t371
 
 ## At parity with NestJS
 
