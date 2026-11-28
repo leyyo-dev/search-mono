@@ -26,6 +26,7 @@ import { SearchConfig } from './search.config.ts';
 import { searchMetrics } from './metrics.ts';
 import { searchHighlighter } from './highlighter.ts';
 import { searchMatcher } from './matcher.ts';
+import type { SearchConnectionScope } from './search-connection-scope.ts';
 import { SearchDirectionItems, type SearchDirection } from './search-direction.ts';
 import { SearchFieldTypeItems, type SearchFieldType } from './search-field-type.ts';
 import { SearchFilterOpItems, type SearchFilterOp } from './search-filter-op.ts';
@@ -359,6 +360,13 @@ export interface SearchOptions {
    * shows there. Its config is still read and checked at start. `SEARCH_EAGER` wins over it.
    */
   readonly eager?: boolean | undefined;
+  /**
+   * How long the client of the connection lives: `process` (default), one client for the process;
+   * `request`, one client per request, only on a driver that runs per request
+   * (`connectionScopes`), else a developer error (`leyyo.search.unsupported-scope`). Given in code
+   * only: no driver config reads it, as it follows the runtime, not the deployment.
+   */
+  readonly connectionScope?: SearchConnectionScope | undefined;
 }
 
 /** A connection of another repo's driver that a search driver builds on (`dsr.5`). */
@@ -424,6 +432,8 @@ const DEFAULT_BATCH = 500;
 const DEFAULT_TIMEOUT_MS = 300_000;
 /** The longest Node.js timer: a longer one fires at once. */
 const MAX_TIMEOUT_MS = 2_147_483_647;
+/** The scopes of a driver that opens one client for the process. */
+const PROCESS_SCOPE: readonly SearchConnectionScope[] = Object.freeze(['process']);
 
 /** The running call of a driver: its signal and its deadline. */
 interface CallScope {
@@ -579,8 +589,9 @@ export abstract class SearchBase<
 
   /**
    * Takes the driver, the name, where the settings come from and what `.native(...)` gave,
-   * and the hooks `.hook(...)` gave.
-   * @throws {DeveloperError} `leyyo.search.invalid-name`.
+   * and the hooks `.hook(...)` gave. Options given in code are checked here; a config when it is
+   * read.
+   * @throws {DeveloperError} `leyyo.search.invalid-name`, `leyyo.search.unsupported-scope`.
    */
   protected constructor(
     tech: string,
@@ -602,6 +613,9 @@ export abstract class SearchBase<
     this._searchSettings = settings;
     this._searchLibrary = library;
     this._searchHooks = hooks;
+    if ('options' in settings) {
+      this._checkScope(settings.options);
+    }
   }
 
   /**
@@ -628,13 +642,18 @@ export abstract class SearchBase<
   /**
    * The options, resolved once: those given in code, or the values of the config, read after the
    * config is loaded. Drivers read them when they open, never in their constructor.
-   * @throws {ConfigLoadError}, {DeveloperError} `leyyo.search.wrong-config`.
+   * @throws {ConfigLoadError}, {DeveloperError} `leyyo.search.wrong-config`,
+   * `leyyo.search.unsupported-scope`.
    */
   protected resolved(): O {
     if (this._searchResolved === undefined) {
       const read = sourceSettings.read(this._searchSettings, { area: 'search', name: this.name });
       const options = 'options' in read ? read.options : this.toOptions(read.config);
       this._assertTimeout(options.timeoutMs);
+      if (!('options' in read)) {
+        // Options in code were checked at attach; a driver may turn the config's values.
+        this._checkScope(options);
+      }
       this._searchResolved = options;
     }
     return this._searchResolved;
@@ -706,7 +725,39 @@ export abstract class SearchBase<
   }
 
   /**
-   * The client of the driver's library, for what Leyyo does not offer.
+   * Refuses a `connectionScope` the driver does not run.
+   * @throws {DeveloperError} `leyyo.search.unsupported-scope`.
+   */
+  private _checkScope(options: O): void {
+    const scope = this._scopeOf(options);
+    if (this.connectionScopes.includes(scope)) {
+      return;
+    }
+    const driver = this.constructor.name;
+    throw new DeveloperError(
+      'leyyo.search.unsupported-scope',
+      `${driver} (${this.name}) does not run with the connection scope ${scope}`,
+      {
+        engine: this.name,
+        driver,
+        scope,
+        scopes: [...this.connectionScopes],
+        hint: 'A client per request is for runtimes that forbid reusing a socket across requests (Cloudflare Workers); the drivers of Node.js open one client for the process.',
+        fix: `Leave connectionScope out of the options of ${driver} (process), or use a driver that runs per request.`,
+      },
+    );
+  }
+
+  /** The `connectionScope` of the options; `process` without it. */
+  private _scopeOf(options: O): SearchConnectionScope {
+    return options.connectionScope ?? 'process';
+  }
+
+  /**
+   * The client of the driver's library, for what Leyyo does not offer. With `connectionScope`
+   * `process` it is one object for the process; with `request` it may be the client of the
+   * current request only: read it where it is used, never keep it in a field or across requests
+   * (Workers refuse a socket of another request).
    * @throws {DeveloperError} `leyyo.search.not-open` before `connect`.
    */
   get native(): N {
@@ -722,6 +773,25 @@ export abstract class SearchBase<
       );
     }
     return this.clientOf(this._native);
+  }
+
+  /**
+   * How long the client of the connection lives: `process` (default), one client opened once and
+   * shared by every call until shutdown, so `native` is the same object for every call; `request`,
+   * one client per request (an edge driver), so `native` belongs to the request that reads it and
+   * is never kept beyond it. Read from the options, so after the config is loaded for a config
+   * source.
+   */
+  get connectionScope(): SearchConnectionScope {
+    return this._scopeOf(this.resolved());
+  }
+
+  /**
+   * The connection scopes the driver runs: `process` only; a driver that opens a client per
+   * request adds `request`. Asked while the connection is built, so a getter, never a field.
+   */
+  protected get connectionScopes(): readonly SearchConnectionScope[] {
+    return PROCESS_SCOPE;
   }
 
   /** Whether the connection is open. */

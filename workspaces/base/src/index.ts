@@ -61,6 +61,10 @@ export {
 } from './testing/memory.ts';
 export { searches, type SearchBaseClass, type SearchPool } from './pool.ts';
 export { searchQueryDsl, type SearchDslObject, type SearchQueryDsl } from './query-dsl.ts';
+export {
+  SearchConnectionScopeItems,
+  type SearchConnectionScope,
+} from './search-connection-scope.ts';
 export { SearchDirectionItems, type SearchDirection } from './search-direction.ts';
 export { SearchFieldTypeItems, type SearchFieldType } from './search-field-type.ts';
 export { SearchFilterOpItems, type SearchFilterOp } from './search-filter-op.ts';
