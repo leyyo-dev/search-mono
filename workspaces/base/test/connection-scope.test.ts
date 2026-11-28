@@ -105,9 +105,7 @@ describe('connection scope', () => {
 
   test('[search-t379] a driver that runs per request takes the request scope; every scope has a text', async () => {
     config.load({ sources: [testTool.source()] });
-    const edge = EdgeMemory.edge('edge')
-      .configure({ connectionScope: 'request', eager: false })
-      .attach();
+    const edge = EdgeMemory.edge('edge').configure({ connectionScope: 'request' }).attach();
     assert.equal(edge.connectionScope, 'request');
     const host = new SearchHost();
     await host.connect();
@@ -115,6 +113,24 @@ describe('connection scope', () => {
     await edge.ping();
     assert.equal(edge.isConnected, true);
     await host.close();
+
+    // Never eager with the request scope, not even on a driver that is by default: `eager: true`
+    // is refused at attach, `SEARCH_EAGER` at start.
+    assert.equal(
+      testTool.codeOf(() =>
+        EdgeMemory.edge('eager').configure({ connectionScope: 'request', eager: true }).attach(),
+      ),
+      'leyyo.search.eager-request',
+    );
+    connections.$testReset();
+    searches.$testReset();
+    config.$testReset();
+    EdgeMemory.edge('edge').configure({ connectionScope: 'request' }).attach();
+    config.load({ sources: [testTool.source({ SEARCH_EAGER: 'true' }, 'env')] });
+    assert.equal(
+      await testTool.rejectionCodeOf(new SearchHost().connect()),
+      'leyyo.search.eager-request',
+    );
 
     const texts = (en as Record<string, Record<string, string> | undefined>)[
       'leyyo.search.SearchConnectionScope'

@@ -35,7 +35,7 @@ export interface SearchSetupLeyyo<D extends SearchBase> {
   /**
    * Creates the connection without adding it to the pool, for a package that owns it: no
    * `attachGuard`, no name in `searches`; the package opens and closes it.
-   * @throws {DeveloperError} `leyyo.search.missing-options`, `leyyo.search.no-config`,
+   * @throws {DeveloperError} `leyyo.search.missing-options`, `leyyo.core.config.no-config`,
    * `leyyo.core.setup.attached`.
    */
   build(): D;
@@ -140,7 +140,7 @@ export class SearchSetup<D extends SearchBase, O extends object, C extends objec
    * when it is eager.
    * @throws {DeveloperError} `leyyo.core.pool.attach-in-construction`,
    * `leyyo.core.pool.attach-from-package` (`attachGuard`), `leyyo.search.missing-options` without
-   * `.configure(...)`, `leyyo.search.no-config`, `leyyo.core.setup.attached`,
+   * `.configure(...)`, `leyyo.core.config.no-config`, `leyyo.core.setup.attached`,
    * `leyyo.search.duplicate-name` and the checks of the connection.
    */
   attach(): D {

@@ -365,6 +365,8 @@ export interface SearchOptions {
    * `request`, one client per request, only on a driver that runs per request
    * (`connectionScopes`), else a developer error (`leyyo.search.unsupported-scope`). Given in code
    * only: no driver config reads it, as it follows the runtime, not the deployment.
+   * It never opens at start: with `eager: true` or `SEARCH_EAGER=true` the request scope is a
+   * developer error (`leyyo.search.eager-request`).
    */
   readonly connectionScope?: SearchConnectionScope | undefined;
 }
@@ -591,7 +593,8 @@ export abstract class SearchBase<
    * Takes the driver, the name, where the settings come from and what `.native(...)` gave,
    * and the hooks `.hook(...)` gave. Options given in code are checked here; a config when it is
    * read.
-   * @throws {DeveloperError} `leyyo.search.invalid-name`, `leyyo.search.unsupported-scope`.
+   * @throws {DeveloperError} `leyyo.search.invalid-name`, `leyyo.search.unsupported-scope`,
+   * `leyyo.search.eager-request`.
    */
   protected constructor(
     tech: string,
@@ -627,9 +630,10 @@ export abstract class SearchBase<
       options: () => this.resolved(),
       library: this._searchLibrary,
       isEager: () =>
-        this._areaSettings()?.eager ??
-        (this.resolved().eager ?? (this.constructor as { defaultEager?: boolean }).defaultEager) ===
-          true,
+        !this._isPerRequest(this._areaSettings()?.eager) &&
+        (this._areaSettings()?.eager ??
+          (this.resolved().eager ??
+            (this.constructor as { defaultEager?: boolean }).defaultEager) === true),
     };
     return this._searchLeyyo;
   }
@@ -642,8 +646,9 @@ export abstract class SearchBase<
   /**
    * The options, resolved once: those given in code, or the values of the config, read after the
    * config is loaded. Drivers read them when they open, never in their constructor.
-   * @throws {ConfigLoadError}, {DeveloperError} `leyyo.search.wrong-config`,
-   * `leyyo.search.unsupported-scope`.
+   * @throws {ConfigLoadError}, {DeveloperError} `leyyo.core.config.wrong-config`,
+   * `leyyo.search.unsupported-scope`,
+   * `leyyo.search.eager-request`.
    */
   protected resolved(): O {
     if (this._searchResolved === undefined) {
@@ -729,12 +734,15 @@ export abstract class SearchBase<
   }
 
   /**
-   * Refuses a `connectionScope` the driver does not run.
-   * @throws {DeveloperError} `leyyo.search.unsupported-scope`.
+   * Refuses a `connectionScope` the driver does not run, and `eager: true` with the request scope.
+   * @throws {DeveloperError} `leyyo.search.unsupported-scope`, `leyyo.search.eager-request`.
    */
   private _checkScope(options: O): void {
     const scope = this._scopeOf(options);
     if (this.connectionScopes.includes(scope)) {
+      if (scope === 'request' && (options as { readonly eager?: boolean }).eager === true) {
+        this._refuseEagerRequest('eager: true');
+      }
       return;
     }
     const driver = this.constructor.name;
@@ -755,6 +763,40 @@ export abstract class SearchBase<
   /** The `connectionScope` of the options; `process` without it. */
   private _scopeOf(options: O): SearchConnectionScope {
     return options.connectionScope ?? 'process';
+  }
+
+  /**
+   * Whether the engine has the request scope, so nothing opens it at start: its client opens per
+   * request.
+   * @throws {DeveloperError} `leyyo.search.eager-request` when `SEARCH_EAGER` (`area`) turns it on.
+   */
+  private _isPerRequest(area: boolean | undefined): boolean {
+    if (this._scopeOf(this.resolved()) !== 'request') {
+      return false;
+    }
+    if (area === true) {
+      this._refuseEagerRequest('SEARCH_EAGER=true');
+    }
+    return true;
+  }
+
+  /**
+   * Refuses to open a engine with the request scope at start.
+   * @throws {DeveloperError} `leyyo.search.eager-request`.
+   */
+  private _refuseEagerRequest(given: string): never {
+    const driver = this.constructor.name;
+    throw new DeveloperError(
+      'leyyo.search.eager-request',
+      `${driver} (${this.name}) opens a client per request and cannot open at start (${given})`,
+      {
+        engine: this.name,
+        driver,
+        given,
+        hint: 'With connectionScope request the client opens for each request and closes after it; at start there is no request, so the engine cannot be eager.',
+        fix: `Leave eager out of the options of the "${this.name}" engine (or set it false) and unset SEARCH_EAGER and SEARCH_<DRIVER>_EAGER, or use connectionScope process.`,
+      },
+    );
   }
 
   /**
