@@ -697,7 +697,7 @@ describe('sharing (dsr.5.5)', () => {
     }
   }
 
-  test('[search-t154] an attached connection with the same parameters is shared, another one is not', async () => {
+  test('[search-t154] an attached connection with the same parameters is shared, also one that names the process scope; another one is not', async () => {
     const same = FakeEngine.create('same').configure({ timeoutMs: 5 }).attach();
     FakeEngine.create('other').configure({ timeoutMs: 9 }).attach();
     const own = FakeEngine.create('own').configure({ timeoutMs: 5 }).$leyyo.build();
@@ -708,6 +708,14 @@ describe('sharing (dsr.5.5)', () => {
     const lone = FakeEngine.create('lone').configure({ timeoutMs: 1 }).$leyyo.build();
     await lone.connect();
     assert.equal(driver.pick(lone), undefined);
+    // `connectionScope: 'process'` is the default: named on one side only, still shared (sql-22).
+    const named = FakeEngine.create('named')
+      .configure({ timeoutMs: 3, connectionScope: 'process' })
+      .attach();
+    const plainOwn = FakeEngine.create('plain').configure({ timeoutMs: 3 }).$leyyo.build();
+    await named.connect();
+    await plainOwn.connect();
+    assert.equal(driver.pick(plainOwn), named);
   });
 
   test('[search-t155] several matching connections stop the start', async () => {

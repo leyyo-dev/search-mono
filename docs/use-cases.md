@@ -341,8 +341,17 @@ SearchElastic.create('catalog').configure(SEARCH_ELASTIC_CONFIG).attach(); // op
 - A wrong config is still a failed start, opened or not.
 - The records of an engine in the process (a migration's lease and history) open it on their first
   use and are measured, as on an engine with a server.
+- `connectionScope` (`process`, `request`) is in the options already, so a driver that opens a
+  client per request on an edge runtime comes later without changing the API; the open on the
+  first call stays as it is.
 
 **search-u368** search-t364, search-t365, search-t366, search-t369, search-t371, search-t377
+
+**search-d380** search-t378 — `connectionScope: 'request'` on a driver that runs `process` only:
+refused at attach, or at start when the options come from a config, never ignored.
+
+**search-e381** search-t379 — A driver that lists `request` in its `connectionScopes` runs per
+request, and an engine of that scope still opens on its first call.
 
 ## At parity with NestJS
 

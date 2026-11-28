@@ -281,6 +281,26 @@ SearchMemory.named('scratch').configure({ eager: false }); // opens on its first
 - `SEARCH_MIGRATE_ON_START` of `@leyyo/search-migrate` opens every attached engine at start, before
   it migrates.
 
+### Connection scope
+
+`connectionScope` of the options (`SearchOptions`, a `SearchConnectionScope`) says how long the
+client lives: `process` (the default) opens it once (at bootstrap when an engine is eager, else on
+its first call) and shares it with every call until shutdown, so `native` is one object for the
+process. `request` is for runtimes that forbid reusing a socket across requests (Cloudflare
+Workers): one client per request, so `native` belongs to the request that reads it and is never kept
+in a field or across requests. `engine.connectionScope` tells the scope, once the config is loaded
+for an engine that reads its config.
+
+- It is given in code only (`.configure({ connectionScope })`): no driver config reads it, since it
+  follows the runtime, not the deployment.
+- Every driver runs `process` only today, the in-process ones (FlexSearch, Fuse.js, Orama,
+  MiniSearch) and `SearchMemory` included. `request` on one is the developer error
+  `leyyo.search.unsupported-scope`, never ignored: at `.attach()` for options in code, or at start
+  when a driver turns the values of its config into options that ask for it. A driver that runs per
+  request adds `request` to its `connectionScopes`.
+- The scope does not change when an engine opens: a `process` engine is still left for its first
+  call unless it is eager.
+
 ## Optional connections
 
 Every connection is required: an eager one that cannot open at bootstrap stops the start, any other
@@ -367,15 +387,17 @@ The codes of the `DeveloperError`s the package throws: a mistake in the code or 
 | `leyyo.search.not-open`            | The native client exists once the connection is open                        |
 | `leyyo.core.setup.repeated-option` | .${method}() can be called once on a search setup                           |
 | `leyyo.search.unsupported-filter`  | The engine has no such group or operator                                    |
+| `leyyo.search.unsupported-scope`   | ${driver} (${this.name}) does not run with the connection scope ${scope}    |
 | `leyyo.search.unknown-index`       | The index is not declared in this process; call ensureIndex or define first |
 | `leyyo.search.wrong-class`         | The search engine of this name is of another class                          |
 
 ## Literals
 
-| Type              | List                   | Values                                                                                                                                                               |
-| ----------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SearchDirection` | `SearchDirectionItems` | `asc`, `desc`                                                                                                                                                        |
-| `SearchFieldType` | `SearchFieldTypeItems` | `text`, `keyword`, `number`, `boolean`, `date`                                                                                                                       |
-| `SearchFilterOp`  | `SearchFilterOpItems`  | `eq`, `not-eq`, `gt`, `gte`, `lt`, `lte`, `between`, `in`, `not-in`, `includes`, `intersects`, `not-intersects`, `null`, `not-null`, `starts`, `contains`, `matches` |
+| Type                    | List                         | Values                                                                                                                                                               |
+| ----------------------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SearchConnectionScope` | `SearchConnectionScopeItems` | `process`, `request`                                                                                                                                                 |
+| `SearchDirection`       | `SearchDirectionItems`       | `asc`, `desc`                                                                                                                                                        |
+| `SearchFieldType`       | `SearchFieldTypeItems`       | `text`, `keyword`, `number`, `boolean`, `date`                                                                                                                       |
+| `SearchFilterOp`        | `SearchFilterOpItems`        | `eq`, `not-eq`, `gt`, `gte`, `lt`, `lte`, `between`, `in`, `not-in`, `includes`, `intersects`, `not-intersects`, `null`, `not-null`, `starts`, `contains`, `matches` |
 
 <!-- lists:end -->
