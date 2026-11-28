@@ -11,7 +11,7 @@ import {
   SearchUnavailableError,
   searches,
 } from '@leyyo/search';
-import { searchSuite } from '@leyyo/search/testing/suite';
+import { searchSuite } from '@leyyo/search-testing';
 import { azureCredentials } from '@leyyo/cloud-azure';
 import {
   SEARCH_AZURE_CONFIG,

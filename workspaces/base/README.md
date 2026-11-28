@@ -29,7 +29,7 @@ Stability: stable — follows semantic versioning from 1.0.
 
 The search base of the Leyyo platform: named engines, indexes with typed fields, documents,
 full-text search with the filters, sorts and pages of the leyyo list filters, one set of errors, a
-memory engine and the shared driver tests with their helpers (`@leyyo/search/testing/suite`:
+memory engine and the shared driver tests with their helpers (`@leyyo/search-testing`:
 `searchSuite`, `searchKeys`). Drivers extend `SearchBase`; the application attaches them
 (`.configure(...)` with the options or the driver's config, `SEARCH_{DRIVER}_*`) and injects them
 with `@InjectSearch`. An engine opens on its first call, or at bootstrap when it is eager ([When an

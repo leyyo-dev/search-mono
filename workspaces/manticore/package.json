@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/search-manticore",
-  "version": "2.0.12",
+  "version": "2.0.13",
   "description": "The Manticore Search driver of the Leyyo search base, on manticoresearch",
   "keywords": [
     "leyyo",
@@ -66,7 +66,8 @@
   },
   "devDependencies": {
     "@leyyo/core": "^2.0.112",
-    "@leyyo/search": "*"
+    "@leyyo/search": "*",
+    "@leyyo/search-testing": "*"
   },
   "dependencies": {
     "manticoresearch": "^10.2.0"

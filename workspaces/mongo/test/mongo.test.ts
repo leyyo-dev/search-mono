@@ -12,7 +12,7 @@ import {
   SearchTimeoutError,
   SearchUnavailableError,
 } from '@leyyo/search';
-import { searchKeys, searchSuite } from '@leyyo/search/testing/suite';
+import { searchKeys, searchSuite } from '@leyyo/search-testing';
 import { SEARCH_MONGO_CONFIG, SearchMongo, SearchMongoConfig } from '@leyyo/search-mongo';
 
 // Runs against a MongoDB with Atlas Search (Atlas, `mongodb/mongodb-atlas-local`) when

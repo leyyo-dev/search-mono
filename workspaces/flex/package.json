@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/search-flex",
-  "version": "2.0.13",
+  "version": "2.0.14",
   "description": "The FlexSearch driver of the Leyyo search base, in process, on flexsearch",
   "keywords": [
     "leyyo",
@@ -66,7 +66,8 @@
   },
   "devDependencies": {
     "@leyyo/core": "^2.0.112",
-    "@leyyo/search": "*"
+    "@leyyo/search": "*",
+    "@leyyo/search-testing": "*"
   },
   "dependencies": {
     "flexsearch": "^0.8.212"

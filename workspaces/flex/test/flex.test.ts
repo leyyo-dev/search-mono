@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert';
 import { testMatch } from '@leyyo/core/testing';
 import { config, ConfigLoadError, envSource, registry, Sealed } from '@leyyo/core';
 import { SearchQueryError, searches } from '@leyyo/search';
-import { searchSuite } from '@leyyo/search/testing/suite';
+import { searchSuite } from '@leyyo/search-testing';
 import {
   FlexPresetItems,
   FlexTokenizeItems,

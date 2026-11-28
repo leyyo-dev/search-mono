@@ -104,7 +104,7 @@ standard TC39 decorators, `@leyyo/core` imported first.
   (`contract.test.ts`); `testTool` of `@leyyo/core/testing` gives the config sources, the error
   and rejection readers, `settle`, the recording transport and the server keys (`envOf`).
 - The memory implementation of the base (`prv.6.8`) is `SearchMemory`; the shared suite of
-  `@leyyo/search/testing/suite` (`searchSuite`) runs against it, and every driver runs it too. The
+  `@leyyo/search-testing` (`searchSuite`) runs against it, and every driver runs it too. The
   in-process drivers (FlexSearch, Fuse.js, Orama, MiniSearch) run it always; the others when their
   own keys are set (`dsr.7.1`); the values are in the "Env" blocks of the leyyo catalog
   (`test-containers/README.md` of leyyo/docker-compose):

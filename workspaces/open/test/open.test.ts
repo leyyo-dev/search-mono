@@ -9,7 +9,7 @@ import {
   SearchUnavailableError,
   searches,
 } from '@leyyo/search';
-import { searchSuite } from '@leyyo/search/testing/suite';
+import { searchSuite } from '@leyyo/search-testing';
 import { Transport } from '@opensearch-project/opensearch';
 import { SEARCH_OPEN_CONFIG, SearchOpen, SearchOpenConfig } from '@leyyo/search-open';
 

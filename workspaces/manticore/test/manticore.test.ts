@@ -9,7 +9,7 @@ import {
   SearchUnavailableError,
   searches,
 } from '@leyyo/search';
-import { searchSuite } from '@leyyo/search/testing/suite';
+import { searchSuite } from '@leyyo/search-testing';
 import {
   SEARCH_MANTICORE_CONFIG,
   SearchManticore,

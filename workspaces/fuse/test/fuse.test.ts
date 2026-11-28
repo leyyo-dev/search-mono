@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert';
 import { testMatch } from '@leyyo/core/testing';
 import { config, envSource } from '@leyyo/core';
 import { SearchQueryError, searches } from '@leyyo/search';
-import { searchSuite } from '@leyyo/search/testing/suite';
+import { searchSuite } from '@leyyo/search-testing';
 import { SEARCH_FUSE_CONFIG, SearchFuse } from '@leyyo/search-fuse';
 import { Fuse } from '@leyyo/search-fuse/sdk';
 

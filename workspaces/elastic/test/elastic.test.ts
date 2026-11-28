@@ -9,7 +9,7 @@ import {
   SearchUnavailableError,
   searches,
 } from '@leyyo/search';
-import { searchSuite } from '@leyyo/search/testing/suite';
+import { searchSuite } from '@leyyo/search-testing';
 import { Transport } from '@elastic/elasticsearch';
 import { SEARCH_ELASTIC_CONFIG, SearchElastic, SearchElasticConfig } from '@leyyo/search-elastic';
 

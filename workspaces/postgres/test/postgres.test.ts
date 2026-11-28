@@ -11,7 +11,7 @@ import {
   SearchTimeoutError,
   SearchUnavailableError,
 } from '@leyyo/search';
-import { searchSuite } from '@leyyo/search/testing/suite';
+import { searchSuite } from '@leyyo/search-testing';
 import {
   SEARCH_POSTGRES_CONFIG,
   SearchPostgres,

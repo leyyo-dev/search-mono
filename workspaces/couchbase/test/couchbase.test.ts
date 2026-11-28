@@ -17,7 +17,7 @@ import {
   SearchUnavailableError,
   searches,
 } from '@leyyo/search';
-import { searchKeys, searchSuite } from '@leyyo/search/testing/suite';
+import { searchKeys, searchSuite } from '@leyyo/search-testing';
 import {
   SEARCH_COUCHBASE_CONFIG,
   SearchCouchbase,

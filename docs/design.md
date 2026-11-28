@@ -140,7 +140,7 @@ thrown before the engine is called.
 
 ## 6. The suite
 
-`searchSuite(file, { attach, settleMs?, gaps? })` of `@leyyo/search/testing/suite` runs on the memory
+`searchSuite(file, { attach, settleMs?, gaps? })` of `@leyyo/search-testing` runs on the memory
 engine and on every driver: indexes (made, again, dropped, a field added), documents (written,
 read in the order of the ids, replaced, deleted, undeclared fields kept), searches (every
 document, pages, words, every word, prefixes, nothing, a query with a sort and with a filter),

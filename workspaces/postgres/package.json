@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/search-postgres",
-  "version": "2.0.15",
+  "version": "2.0.16",
   "description": "The PostgreSQL (full-text search) driver of the Leyyo search base, on pg through @leyyo/sql-postgres",
   "keywords": [
     "leyyo",
@@ -65,6 +65,7 @@
   "devDependencies": {
     "@leyyo/core": "^2.0.112",
     "@leyyo/search": "*",
+    "@leyyo/search-testing": "*",
     "@leyyo/sql": "^2.0.0",
     "@leyyo/sql-postgres": "^2.0.0"
   }

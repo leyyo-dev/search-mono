@@ -14,7 +14,7 @@ import {
   SearchUnavailableError,
   searches,
 } from '@leyyo/search';
-import { searchKeys, searchSuite } from '@leyyo/search/testing/suite';
+import { searchKeys, searchSuite } from '@leyyo/search-testing';
 import { SEARCH_REDIS_CONFIG, SearchRedis, SearchRedisConfig } from '@leyyo/search-redis';
 
 // Runs when SEARCH_REDIS_URL names a Redis 8 (or Redis Stack); skipped otherwise. The URL is a

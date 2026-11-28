@@ -12,7 +12,7 @@ import {
   searches,
   type SearchRequest,
 } from '@leyyo/search';
-import { searchSuite } from '@leyyo/search/testing/suite';
+import { searchSuite } from '@leyyo/search-testing';
 import { AxiosProvider } from '@leyyo/http-axios';
 import { SEARCH_SOLR_CONFIG, SearchSolr, SearchSolrConfig } from '@leyyo/search-solr';
 import { FakeSolrServer } from './fake-server.ts';
