@@ -1,12 +1,13 @@
 {
   "name": "@leyyo/search-elastic",
-  "version": "2.0.12",
+  "version": "2.0.13",
   "description": "The Elasticsearch driver of the Leyyo search base, on @elastic/elasticsearch",
   "keywords": [
     "leyyo",
     "search",
     "full-text-search",
     "elasticsearch",
+    "experimental",
     "typescript",
     "x-be-component",
     "x-mr-child"

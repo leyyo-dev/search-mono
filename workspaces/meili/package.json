@@ -1,12 +1,13 @@
 {
   "name": "@leyyo/search-meili",
-  "version": "2.0.12",
+  "version": "2.0.13",
   "description": "The Meilisearch driver of the Leyyo search base, on meilisearch",
   "keywords": [
     "leyyo",
     "search",
     "full-text-search",
     "meilisearch",
+    "experimental",
     "typescript",
     "x-be-component",
     "x-mr-child"

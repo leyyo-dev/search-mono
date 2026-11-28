@@ -24,11 +24,14 @@
 🟩 search
 🟩 full-text-search
 🟩 opensearch
+🟩 experimental
 
 🟦 typescript
 
 🟥 x-be-component
 🟥 x-mr-child
+
+Stability: experimental — 0.x, no stability promise yet.
 
 # @leyyo/search-open
 

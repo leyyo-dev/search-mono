@@ -1,12 +1,13 @@
 {
   "name": "@leyyo/search",
-  "version": "2.0.32",
+  "version": "2.0.33",
   "description": "The search base of the Leyyo platform for Node.js: named engines, indexes, documents, full-text search with filters, sorts and pages, one set of errors, a memory engine and the shared driver tests",
   "keywords": [
     "leyyo",
     "search",
     "full-text-search",
     "search-engine",
+    "stable",
     "typescript",
     "x-be-component",
     "x-mr-child"

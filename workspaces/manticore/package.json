@@ -1,12 +1,13 @@
 {
   "name": "@leyyo/search-manticore",
-  "version": "2.0.11",
+  "version": "2.0.12",
   "description": "The Manticore Search driver of the Leyyo search base, on manticoresearch",
   "keywords": [
     "leyyo",
     "search",
     "full-text-search",
     "manticore",
+    "experimental",
     "typescript",
     "x-be-component",
     "x-mr-child"

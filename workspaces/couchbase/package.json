@@ -1,12 +1,13 @@
 {
   "name": "@leyyo/search-couchbase",
-  "version": "2.0.13",
+  "version": "2.0.14",
   "description": "The Couchbase (Search service) driver of the Leyyo search base, on couchbase through @leyyo/document-couchbase",
   "keywords": [
     "leyyo",
     "search",
     "full-text-search",
     "couchbase",
+    "experimental",
     "typescript",
     "x-be-component",
     "x-mr-child"

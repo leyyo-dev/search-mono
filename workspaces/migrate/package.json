@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/search-migrate",
-  "version": "2.0.13",
+  "version": "2.0.14",
   "description": "Migrations and seeds of the search engines of @leyyo/search: steps in code under a lease record, or from one task where the engine has no records",
   "keywords": [
     "leyyo",
@@ -9,6 +9,7 @@
     "migration",
     "seed",
     "reindex",
+    "stable",
     "typescript",
     "x-be-component",
     "x-mr-child"

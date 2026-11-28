@@ -1,12 +1,13 @@
 {
   "name": "@leyyo/search-typesense",
-  "version": "2.0.11",
+  "version": "2.0.12",
   "description": "The Typesense driver of the Leyyo search base, on typesense",
   "keywords": [
     "leyyo",
     "search",
     "full-text-search",
     "typesense",
+    "experimental",
     "typescript",
     "x-be-component",
     "x-mr-child"

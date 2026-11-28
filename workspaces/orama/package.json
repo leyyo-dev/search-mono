@@ -1,12 +1,13 @@
 {
   "name": "@leyyo/search-orama",
-  "version": "2.0.11",
+  "version": "2.0.12",
   "description": "The Orama driver of the Leyyo search base, in process, on @orama/orama",
   "keywords": [
     "leyyo",
     "search",
     "full-text-search",
     "orama",
+    "experimental",
     "typescript",
     "x-be-component",
     "x-mr-child"

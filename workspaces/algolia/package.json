@@ -1,12 +1,13 @@
 {
   "name": "@leyyo/search-algolia",
-  "version": "2.0.9",
+  "version": "2.0.10",
   "description": "The Algolia driver of the Leyyo search base, on algoliasearch",
   "keywords": [
     "leyyo",
     "search",
     "full-text-search",
     "algolia",
+    "experimental",
     "typescript",
     "x-be-component",
     "x-mr-child"
