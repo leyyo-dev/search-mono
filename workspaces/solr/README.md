@@ -120,7 +120,7 @@ A timeout is `SearchTimeoutError`, no answer `SearchUnavailableError`; 401 and 4
 
 ## Tests
 
-`SEARCH_SOLR_URL=http://localhost:8983/solr npm test` runs the shared suite with `@leyyo/http-axios`;
+`SEARCH_SOLR_URL=http://localhost:38983/solr npm test` runs the shared suite with `@leyyo/http-axios`;
 without it, it is skipped. A fake server checks the status mapping either way. Solr makes a
 collection in seconds (tens of seconds on a slow Docker), so the tests have long timeouts.
 

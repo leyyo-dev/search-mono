@@ -106,25 +106,27 @@ standard TC39 decorators, `@leyyo/core` imported first.
 - The memory implementation of the base (`prv.6.8`) is `SearchMemory`; the shared suite of
   `@leyyo/search/testing/suite` (`searchSuite`) runs against it, and every driver runs it too. The
   in-process drivers (FlexSearch, Fuse.js, Orama, MiniSearch) run it always; the others when their
-  own keys are set (`dsr.7.1`); the values are in the "Env" blocks of the Docker catalog:
+  own keys are set (`dsr.7.1`); the values are in the "Env" blocks of the leyyo catalog
+  (`test-containers/README.md` of leyyo/docker-compose):
   | Keys                                                                                             | Local container      |
   | ------------------------------------------------------------------------------------------------ | -------------------- |
-  | `SEARCH_ELASTIC_NODES` (`;`-separated), `_API_KEY` or `_USERNAME`/`_PASSWORD`                    | `my-elasticsearch`   |
-  | `SEARCH_OPEN_NODES`, `_USERNAME`, `_PASSWORD`                                                    | `my-opensearch`      |
-  | `SEARCH_MEILI_URL`, `_API_KEY`                                                                   | `my-meilisearch`     |
-  | `SEARCH_TYPESENSE_NODES`, `_API_KEY`                                                             | `my-typesense`       |
-  | `SEARCH_MANTICORE_URL`                                                                           | `my-manticore`       |
-  | `SEARCH_SOLR_URL`                                                                                | `my-solr`            |
-  | `SEARCH_POSTGRES_PASSWORD`; the rest falls back to `SQL_POSTGRES_*`                              | `my-postgres`        |
-  | `SEARCH_COUCHBASE_PASSWORD`; the rest falls back to `DOCUMENT_COUCHBASE_*` (bucket `leyyo_test`) | `my-couchbase`       |
-  | `SEARCH_MONGO_URL` (a secret, no fallback), `_DATABASE`                                          | `my-mongo-atlas`     |
-  | `SEARCH_REDIS_URL` (a secret, no fallback)                                                       | `my-redis` (Redis 8) |
+  | `SEARCH_ELASTIC_NODES` (`;`-separated), `_API_KEY` or `_USERNAME`/`_PASSWORD`                    | `ly-elasticsearch`   |
+  | `SEARCH_OPEN_NODES`, `_USERNAME`, `_PASSWORD`                                                    | `ly-opensearch`      |
+  | `SEARCH_MEILI_URL`, `_API_KEY`                                                                   | `ly-meilisearch`     |
+  | `SEARCH_TYPESENSE_NODES`, `_API_KEY`                                                             | `ly-typesense`       |
+  | `SEARCH_MANTICORE_URL`                                                                           | `ly-manticore`       |
+  | `SEARCH_SOLR_URL`                                                                                | `ly-solr`            |
+  | `SEARCH_POSTGRES_PASSWORD`; the rest falls back to `SQL_POSTGRES_*`                              | `ly-postgres`        |
+  | `SEARCH_COUCHBASE_PASSWORD`; the rest falls back to `DOCUMENT_COUCHBASE_*` (bucket `leyyo_test`) | `ly-couchbase`       |
+  | `SEARCH_MONGO_URL` (a secret, no fallback), `_DATABASE`                                          | `ly-mongo-atlas`     |
+  | `SEARCH_REDIS_URL` (a secret, no fallback)                                                       | `ly-redis` (Redis 8) |
   | `SEARCH_ALGOLIA_APP_ID`, `_API_KEY`                                                              | none (an account)    |
   | `SEARCH_AZURE_ENDPOINT`, `_API_KEY`                                                              | none (a service)     |
-- A local run, on the containers of `~/projects/manage/docker/README.md`, whose Env blocks give
-  the variables: `my-elasticsearch`, `my-opensearch`, `my-meilisearch`, `my-typesense`,
-  `my-couchbase` (Couchbase 8, with the Search service), `my-postgres`, `my-mongo-atlas`,
-  `my-redis`, `my-manticore` and `my-solr`.
+- A local run, on the containers of the leyyo catalog, whose Env blocks give the variables:
+  `ly-elasticsearch`, `ly-opensearch`, `ly-meilisearch`, `ly-typesense`, `ly-couchbase`
+  (Couchbase 8, with the Search service; `couchbase://127.0.0.1:41210?network=external`),
+  `ly-postgres`, `ly-mongo-atlas`, `ly-redis`, `ly-manticore` and `ly-solr`. Start one with
+  `docker compose -f ~/projects/leyyo/docker-compose/test-containers/compose.yaml --profile solr up -d`.
 
 ## Before committing
 

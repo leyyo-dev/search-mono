@@ -224,8 +224,9 @@ parameters when they open; the root keys `SQL_POSTGRES_EAGER`, `DOCUMENT_MONGODB
 **What it brings.**
 
 - One pool per server, and no second set of config keys.
+- Naming the default `connectionScope: 'process'` on one side still shares the connection.
 
-**search-u23**
+**search-u23** search-t154
 
 ## A shared suite every driver passes, and a memory engine for tests (2026-11-07)
 

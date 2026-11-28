@@ -136,7 +136,7 @@ with Manticore's reason (an unknown table, a wrong statement) `SearchQueryError`
 
 ## Tests
 
-`SEARCH_MANTICORE_URL=http://localhost:9308 npm test` runs the shared suite; without it, it is
+`SEARCH_MANTICORE_URL=http://localhost:39308 npm test` runs the shared suite; without it, it is
 skipped.
 
 <!-- lists:start -->
