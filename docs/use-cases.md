@@ -354,6 +354,10 @@ refused at attach, or at start when the options come from a config, never ignore
 **search-e381** search-t379 — A driver that lists `request` in its `connectionScopes` runs per
 request, and an engine of that scope still opens on its first call.
 
+**search-d382** search-t379 — `eager` with `connectionScope: 'request'`: refused
+(`leyyo.search.eager-request`), the option at attach, or `SEARCH_EAGER=true` at start; never
+ignored.
+
 ## At parity with NestJS
 
 - **The engine's own client.** `native` gives the library's client, as `@nestjs/elasticsearch`
