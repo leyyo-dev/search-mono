@@ -170,7 +170,7 @@ describe('hooks', () => {
     const opened: SourceOpened[] = [];
     searches.hook({ opened: (e) => void opened.push(e) }, { digestKey: key });
     const engine = SearchMeili.create()
-      .configure({ url: 'http://meili:7700', apiKey: 'Fener77!!' })
+      .configure({ url: 'http://meili:7700', apiKey: 'Foobar123!!' })
       .attach();
     await engine.connect();
     await engine.close();
@@ -181,8 +181,8 @@ describe('hooks', () => {
       given: 'options',
       fields: { url: 'http://meili:7700' },
     });
-    testMatch.same(opened[0]?.fields['apiKey'], sourceHookTool.digest('Fener77!!', key));
-    assert.ok(!JSON.stringify(opened).includes('Fener77'));
+    testMatch.same(opened[0]?.fields['apiKey'], sourceHookTool.digest('Foobar123!!', key));
+    assert.ok(!JSON.stringify(opened).includes('Foobar123'));
   });
 });
 
