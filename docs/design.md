@@ -17,7 +17,7 @@ layer:
   (`native`) for everything else,
 - one set of error classes, mapped from every driver.
 
-The first user is leyyo/entity-mono: its `FilterRequest.query` and the pair search go through an
+The first user is leyyo/entity-mono: its `FilterRequest.query` and the lookup search go through an
 index, then the store by id (see `docs/todo.md` of leyyo/common-mono, "Search").
 
 Out of scope, for good or for now:
