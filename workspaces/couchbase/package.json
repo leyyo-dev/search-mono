@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/search-couchbase",
-  "version": "2.0.16",
+  "version": "2.0.17",
   "description": "The Couchbase (Search service) driver of the Leyyo search base, on couchbase through @leyyo/document-couchbase",
   "keywords": [
     "leyyo",
@@ -56,13 +56,13 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.137",
+    "@leyyo/core": "^2.0.141",
     "@leyyo/search": "^2.0.0",
     "@leyyo/document": "^2.0.24",
     "@leyyo/document-couchbase": "^2.0.10"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.137",
+    "@leyyo/core": "^2.0.141",
     "@leyyo/document": "^2.0.24",
     "@leyyo/document-couchbase": "^2.0.10",
     "@leyyo/search": "*",
