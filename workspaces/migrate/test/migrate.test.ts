@@ -4,6 +4,7 @@ import { config, connections, tasks, type DeveloperError, type HookSet } from '@
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   SearchHost,
+  SearchUnavailableError,
   searches,
   type SearchBase,
   type SearchHook,
@@ -302,5 +303,99 @@ describe('the migrations at start', () => {
     const plain = SearchMemory.create('plain').configure({ eager: false }).attach();
     assert.equal(await plain.setRecordIf('lease:y', undefined, 'b'), true);
     assert.equal(plain.isConnected, false);
+  });
+});
+
+/** A memory engine whose open fails while `FlakyMemory.isDown`: a server that is down. */
+class FlakyMemory extends SearchMemory {
+  static isDown = false;
+
+  static override create(name?: string): SearchMemorySetup {
+    return new SearchMemorySetup(
+      name,
+      (settings, n, _library, hooks) => new FlakyMemory(n, settings, hooks),
+      undefined,
+    );
+  }
+
+  protected constructor(
+    name: string,
+    settings: SearchSettings<SearchOptions, SearchOptions>,
+    hooks: HookSet<SearchHook> | undefined,
+  ) {
+    super(name, settings, hooks);
+  }
+
+  protected override open(): ReturnType<SearchMemory['open']> {
+    return FlakyMemory.isDown
+      ? Promise.reject(new SearchUnavailableError({ engine: this.name, op: 'connect' }))
+      : super.open();
+  }
+}
+
+describe('an engine down at start', () => {
+  afterEach(() => {
+    FlakyMemory.isDown = false;
+  });
+
+  /** Loads the config with the migrations and the seeds at start. */
+  const onStart = (): void => {
+    config.$testReset();
+    config.load({
+      sources: [
+        testTool.source(
+          { DEPLOY_ENV: 'test', SEARCH_MIGRATE_ON_START: 'true', SEARCH_SEED_ON_START: 'true' },
+          'env',
+        ),
+      ],
+    });
+  };
+
+  test('[search-t383] an optional engine that is down stops nothing; it is migrated, then seeded, when it is back', async () => {
+    vi.useFakeTimers();
+    onStart();
+    const ran: string[] = [];
+    productsMigration(ran);
+    searchSeeds.define({
+      connection: 'main',
+      environments: ['test'],
+      version: 1,
+      name: 'demo-products',
+      run: () => {
+        ran.push('seed');
+        return Promise.resolve();
+      },
+    });
+    FlakyMemory.isDown = true;
+    FlakyMemory.create().configure({}).optional().attach();
+    const host = new SearchHost();
+    await host.connect();
+    await new SearchMigrateHost().migrate();
+    await new SearchSeedHost().seed();
+    testMatch.same(ran, []);
+    const connection = connections.find('search', 'main');
+    assert.equal(connection?.isUp, false);
+    FlakyMemory.isDown = false;
+    await vi.advanceTimersByTimeAsync(1000);
+    assert.equal(connection.isUp, true);
+    testMatch.same(ran, ['1', 'seed']);
+    assert.equal(connection.isRestoring, false);
+    // Done once: a later return runs nothing again.
+    connection.report(new SearchUnavailableError({ engine: 'main', op: 'test' }));
+    connection.report();
+    await vi.advanceTimersByTimeAsync(0);
+    testMatch.same(ran, ['1', 'seed']);
+    await host.close();
+  });
+
+  test('[search-t384] a required engine that is down still stops the start', async () => {
+    onStart();
+    const ran: string[] = [];
+    productsMigration(ran);
+    FlakyMemory.isDown = true;
+    FlakyMemory.create().configure({ eager: false }).attach();
+    await new SearchHost().connect();
+    await assert.rejects(new SearchMigrateHost().migrate(), SearchUnavailableError);
+    testMatch.same(ran, []);
   });
 });

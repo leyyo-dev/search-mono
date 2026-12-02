@@ -101,6 +101,11 @@ the end of bootstrap, an engine that has seeds opens on the run's first call to 
 its history, on every engine, those in the process too), and an engine without seeds stays idle.
 A seed is recorded in the history (`seed:<version>`), so a second start skips it.
 
+An optional engine (`.optional()`) that is down at start stops neither: it is skipped with a
+warning, and its migrations, then its seeds, run when it is back (`Connection.onRestore` of
+`@leyyo/core`), retried with backoff until they succeed; its health check is `DOWN` meanwhile
+(search-t383). A required engine that is down still stops the start (search-t384).
+
 ## Testing
 
 `SearchMemory` of `@leyyo/search/testing` keeps its records in the process, so the migrations of a
