@@ -197,7 +197,7 @@ driver written so far.
 13. **Records and migrations** (2026-11-20). `getRecord` / `setRecordIf` write a small keyed text
     atomically where the engine can (a version, a CAS, a duplicate key, one script; the memory of
     the connection for the engines in the process); `hasRecords` says so. `@leyyo/search-migrate`
-    keeps its lease and history in them. Meilisearch, Typesense, Algolia, Azure AI Search and
+    keeps its history in them (and its lease, until the lock moved to `@leyyo/lock` on 2026-12-02). Meilisearch, Typesense, Algolia, Azure AI Search and
     Manticore have none: their migrations run only from a task of a deploy job (the user's choice
     over refusing them or a lease in another data source), with the history a document of
     `leyyo_migrations`. A record call goes through the engine like any other call (2026-11-27):

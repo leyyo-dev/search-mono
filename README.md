@@ -54,7 +54,7 @@ library come out as the same error classes. Each workspace versions on its own.
 | orama      | `workspaces/orama`      | `@leyyo/search-orama`      | The Orama driver of the Leyyo search base, in process, on @orama/orama                                                                                                      |
 | minisearch | `workspaces/minisearch` | `@leyyo/search-minisearch` | The MiniSearch driver of the Leyyo search base, in process, on minisearch                                                                                                   |
 | azure      | `workspaces/azure`      | `@leyyo/search-azure`      | The Azure AI Search driver of the Leyyo search base, on @azure/search-documents                                                                                             |
-| migrate    | `workspaces/migrate`    | `@leyyo/search-migrate`    | Migrations and seeds of the search engines on @leyyo/migrate: steps in code under a lease record, or from one task on an engine without records                             |
+| migrate    | `workspaces/migrate`    | `@leyyo/search-migrate`    | Migrations and seeds of the search engines on @leyyo/migrate: steps in code under the lock of @leyyo/lock, or from one task on an engine without records                    |
 
 The packages planned are in `workspaces.md`, the design in `docs/design.md`.
 

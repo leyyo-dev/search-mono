@@ -1,7 +1,7 @@
 {
   "name": "@leyyo/search-migrate",
-  "version": "2.0.16",
-  "description": "Migrations and seeds of the search engines of @leyyo/search: steps in code under a lease record, or from one task where the engine has no records",
+  "version": "2.0.17",
+  "description": "Migrations and seeds of the search engines of @leyyo/search: steps in code under the lock of @leyyo/lock, or from one task where the engine has no records",
   "keywords": [
     "leyyo",
     "search",
@@ -58,14 +58,17 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.141",
-    "@leyyo/search": "^2.0.0",
-    "@leyyo/migrate": "^2.0.5"
+    "@leyyo/core": "^2.0.144",
+    "@leyyo/lock": "^0.1.4",
+    "@leyyo/migrate": "^2.0.20",
+    "@leyyo/search": "^2.0.0"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.141",
+    "@leyyo/core": "^2.0.144",
+    "@leyyo/lock": "^0.1.4",
+    "@leyyo/lock-testing": "^0.1.3",
+    "@leyyo/migrate": "^2.0.20",
     "@leyyo/search": "*",
-    "@leyyo/migrate": "^2.0.5",
     "@leyyo/test": "^2.0.27"
   },
   "peerDependenciesMeta": {

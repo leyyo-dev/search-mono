@@ -192,7 +192,7 @@ describe('Solr on a fake server', () => {
 
   test('[search-t336] maps the HTTP status of an answer', async () => {
     const engine = SearchSolr.create('statuses')
-      .configure({ url: 'http://solr:8983/solr' })
+      .configure({ url: 'https://solr:8983/solr' })
       .attach();
     await engine.connect();
     const cases: [number, typeof SearchQueryError][] = [
@@ -212,19 +212,19 @@ describe('Solr on a fake server', () => {
 
   test('[search-t337] sends no correlation id and asks the collections by the Collections API', async () => {
     const engine = SearchSolr.create('requests')
-      .configure({ url: 'http://solr:8983/solr' })
+      .configure({ url: 'https://solr:8983/solr' })
       .attach();
     await engine.connect();
     assert.equal(await engine.hasIndex('docs'), false);
     const last = server.sent.at(-1);
-    assert.equal(last?.url, 'http://solr:8983/solr/admin/collections?action=LIST');
+    assert.equal(last?.url, 'https://solr:8983/solr/admin/collections?action=LIST');
     const headers = Object.keys(last.headers).map((k) => k.toLowerCase());
     assert.ok(!headers.includes('correlation-id'));
   });
 
   test('[search-t338] the credentials of the options win over those of .native(...)', async () => {
     const basic = SearchSolr.create('basic')
-      .configure({ url: 'http://solr:8983/solr', username: 'user', password: 'secret' })
+      .configure({ url: 'https://solr:8983/solr', username: 'user', password: 'secret' })
       .native({ tokenProvider: () => 'native', headers: { 'Request-Source': 'tests' } })
       .attach();
     await basic.connect();
@@ -235,7 +235,7 @@ describe('Solr on a fake server', () => {
     );
     assert.equal(sentBasic['Request-Source'] ?? sentBasic['request-source'], 'tests');
     const bearer = SearchSolr.create('bearer')
-      .configure({ url: 'http://solr:8983/solr', token: 'token' })
+      .configure({ url: 'https://solr:8983/solr', token: 'token' })
       .native({ basicAuth: { user: 'native', password: 'native' } })
       .attach();
     await bearer.connect();
@@ -245,14 +245,14 @@ describe('Solr on a fake server', () => {
 
   test('[search-t339] a search that runs out of its time aborts its request', async () => {
     const engine = SearchSolr.create('hung')
-      .configure({ url: 'http://solr:8983/solr', timeoutMs: 50 })
+      .configure({ url: 'https://solr:8983/solr', timeoutMs: 50 })
       .attach();
     await engine.connect();
     engine.define('docs', { fields: { title: 'text' } });
     server.hangs = /\/docs\/query/;
     try {
       await assert.rejects(engine.search('docs', { query: 'x' }), SearchTimeoutError);
-      testMatch.same(server.aborted, ['http://solr:8983/solr/docs/query']);
+      testMatch.same(server.aborted, ['https://solr:8983/solr/docs/query']);
     } finally {
       server.hangs = undefined;
     }
@@ -267,23 +267,23 @@ describe('config', () => {
   });
 
   test('[search-t340] reads SEARCH_SOLR_*, and SEARCH_SOLR_<NAME>_* for a named engine', () => {
-    vi.stubEnv('SEARCH_SOLR_URL', 'http://solr:8983/solr');
+    vi.stubEnv('SEARCH_SOLR_URL', 'https://solr:8983/solr');
     vi.stubEnv('SEARCH_SOLR_USERNAME', 'user');
     vi.stubEnv('SEARCH_SOLR_PASSWORD', 'secret');
     vi.stubEnv('SEARCH_SOLR_TOKEN', 'token');
     vi.stubEnv('SEARCH_SOLR_TIMEOUT_MS', '5000');
-    vi.stubEnv('SEARCH_SOLR_DOCS_URL', 'http://docs:8983/solr');
+    vi.stubEnv('SEARCH_SOLR_DOCS_URL', 'https://docs:8983/solr');
     const main = SearchSolr.create().configure(SEARCH_SOLR_CONFIG).attach();
     const docs = SearchSolr.create('docs').configure(SEARCH_SOLR_CONFIG).attach();
     config.load({ sources: [envSource()] });
     testMatch.like(main.$leyyo.options(), {
-      url: 'http://solr:8983/solr',
+      url: 'https://solr:8983/solr',
       username: 'user',
       password: 'secret',
       token: 'token',
       timeoutMs: 5000,
     });
-    testMatch.like(docs.$leyyo.options(), { url: 'http://docs:8983/solr' });
+    testMatch.like(docs.$leyyo.options(), { url: 'https://docs:8983/solr' });
   });
 
   test('[search-t341] a missing config stops connect with the config error', async () => {

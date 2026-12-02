@@ -286,8 +286,9 @@ run it by hand or in CI, with no history of what ran where.
 
 **What Leyyo offers.** `@leyyo/search-migrate`, on the engine of the other areas: steps in code by
 version, once each, with a history in the engine. Where the engine can write a document
-conditionally (Elasticsearch, OpenSearch, Solr, MongoDB, Couchbase, Redis, PostgreSQL) a lease
-record keeps the pods apart; where it cannot (Meilisearch, Typesense, Algolia, Azure AI Search,
+conditionally (Elasticsearch, OpenSearch, Solr, MongoDB, Couchbase, Redis, PostgreSQL) the history
+is a record and `migrateLock` of `@leyyo/lock` keeps the pods apart (a lease record until
+2026-12-02); where it cannot (Meilisearch, Typesense, Algolia, Azure AI Search,
 Manticore) the migrations run only as a task of a deploy job, and a start that asks for them
 fails as a developer error.
 
@@ -340,7 +341,7 @@ SearchElastic.create('catalog').configure(SEARCH_ELASTIC_CONFIG).attach(); // op
 - `SEARCH_EAGER=true` fails fast on a wrong secret or an unreachable server, where that matters
   more than a fast start.
 - A wrong config is still a failed start, opened or not.
-- The records of an engine in the process (a migration's lease and history) open it on their first
+- The records of an engine in the process (a migration's history) open it on their first
   use and are measured, as on an engine with a server.
 - `connectionScope` (`process`, `request`) is in the options already, so a driver that opens a
   client per request on an edge runtime comes later without changing the API; the open on the

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { config, connections, tasks, type DeveloperError, type HookSet } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
@@ -12,11 +13,12 @@ import {
   type SearchSettings,
 } from '@leyyo/search';
 import { SearchMemory, SearchMemorySetup } from '@leyyo/search/testing';
-import { MigrateLeaseLostError, MigrateLockTimeoutError } from '@leyyo/migrate';
+import { locks } from '@leyyo/lock';
+import { fakeLockClock, memoryLockStore } from '@leyyo/lock-testing';
+import { MigrateLeaseLostError } from '@leyyo/migrate';
 import {
   SEARCH_MIGRATE_HISTORY_KEY,
   SEARCH_MIGRATE_INDEX,
-  SEARCH_MIGRATE_LEASE_KEY,
   searchMigrate,
   searchMigrations,
   SearchMigrateHost,
@@ -69,6 +71,7 @@ function productsMigration(ran: string[], version = 1): void {
 
 beforeEach(() => {
   config.load({ sources: [testTool.source({ DEPLOY_ENV: 'test' }, 'env')] });
+  locks.use(memoryLockStore());
 });
 
 afterEach(async () => {
@@ -80,6 +83,7 @@ afterEach(async () => {
   searchMigrations.$testReset();
   searchSeeds.$testReset();
   config.$testReset();
+  locks.$testReset();
 });
 
 describe('an engine with records', () => {
@@ -97,32 +101,25 @@ describe('an engine with records', () => {
       (await engine.getRecord(SEARCH_MIGRATE_HISTORY_KEY)) ?? '{}',
     ) as Record<string, { name: string }>;
     testMatch.same(Object.keys(history).sort(), ['migration:1', 'migration:2']);
-    assert.equal(await engine.getRecord(SEARCH_MIGRATE_LEASE_KEY), undefined);
+    // The lock is freed after the run.
+    assert.notEqual(await locks.tryAcquire('migrate:memory/main'), undefined);
   });
 
-  test('[search-t241] the lease of a process that died is taken once its time is up; a long wait fails', async () => {
-    vi.useFakeTimers();
-    const engine = await catalog();
-    await engine.setRecordIf(
-      SEARCH_MIGRATE_LEASE_KEY,
-      undefined,
-      `dead-pod|${String(Date.now() + 90_000)}`,
-    );
+  test('[search-t385] the run holds migrate:<tech>/<name> of the lock store: it waits for another pod, and takes the lock of a dead one once its lease ends', async () => {
+    locks.$testReset();
+    const clock = fakeLockClock(1_000_000);
+    locks.use(memoryLockStore({ clock }));
+    await catalog();
+    // A pod that died while it held the lock: its lease is never renewed.
+    assert.notEqual(await locks.tryAcquire('migrate:memory/main', { leaseMs: 90_000 }), undefined);
     const ran: string[] = [];
     productsMigration(ran);
     const run = searchMigrate.migrate();
-    await vi.advanceTimersByTimeAsync(91_000);
+    await sleep(100);
+    testMatch.same(ran, []);
+    clock.advance(90_001);
     await run;
     testMatch.same(ran, ['1']);
-    await engine.setRecordIf(
-      SEARCH_MIGRATE_LEASE_KEY,
-      undefined,
-      `busy-pod|${String(Date.now() + 600_000)}`,
-    );
-    productsMigration(ran, 2);
-    const waiting = testTool.rejectionOf(searchMigrate.migrate());
-    await vi.advanceTimersByTimeAsync(301_000);
-    assert.ok((await waiting) instanceof MigrateLockTimeoutError);
   });
 
   test('[search-t242] seeds of DEPLOY_ENV on the engines named, and the tasks of the area', async () => {
@@ -285,8 +282,8 @@ describe('the migrations at start', () => {
     ) as Record<string, { name: string }>;
     testMatch.same(Object.keys(history), ['seed:1']);
     assert.equal(history['seed:1']?.name, 'demo-reviews');
-    // The lease is given back once the run ends.
-    assert.equal(await reviews.getRecord(SEARCH_MIGRATE_LEASE_KEY), undefined);
+    // The lock is freed once the run ends.
+    assert.notEqual(await locks.tryAcquire('migrate:memory/reviews'), undefined);
     await reviews.close();
   });
 

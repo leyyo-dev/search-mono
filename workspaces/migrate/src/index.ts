@@ -16,7 +16,6 @@ export {
 export {
   SEARCH_MIGRATE_HISTORY_KEY,
   SEARCH_MIGRATE_INDEX,
-  SEARCH_MIGRATE_LEASE_KEY,
   SearchMigrateTarget,
 } from './migrate-target.ts';
 export { SearchMigrateHost, SearchSeedHost } from './host.ts';

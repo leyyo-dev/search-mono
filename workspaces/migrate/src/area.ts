@@ -24,8 +24,8 @@ export const searchSeeds = books.seeds;
 
 /**
  * The search area of `@leyyo/migrate`: the attached engines of `@leyyo/search` and their steps in
- * code (an engine has no files of statements), under a lease record per engine, or from one task
- * on an engine without records.
+ * code (an engine has no files of statements), under the lock of `migrateLock` per engine, or
+ * from one task on an engine without records.
  */
 export const searchArea: MigrateArea<SearchBase, SearchBase> = {
   area: 'search',
@@ -33,7 +33,7 @@ export const searchArea: MigrateArea<SearchBase, SearchBase> = {
   seeds: searchSeeds,
   /** The attached search engines. */
   connections: () => searches.list(),
-  /** The target of an engine: its lease, its history and how a step runs. */
+  /** The target of an engine: its lock, its history and how a step runs. */
   target: (engine) => new SearchMigrateTarget(engine),
 };
 
@@ -44,7 +44,7 @@ export interface SearchMigrate {
    * name `main` when it is left out), or of every attached engine that has migrations.
    * @throws {DeveloperError} the developer errors of `migrateRunner.run` of `@leyyo/migrate`,
    * `leyyo.search.migrate.task-only` on an engine without records outside a task.
-   * @throws {MigrateLockTimeoutError} when another process held an engine's lease too long.
+   * @throws {MigrateLockTimeoutError} when another process held an engine's lock too long.
    * @throws {BaseError} the error of a failing step; the steps before it stay applied.
    */
   migrate(args?: readonly string[]): Promise<readonly MigrateReport[]>;

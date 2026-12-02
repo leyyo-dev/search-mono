@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/search-redis",
-  "version": "2.0.20",
+  "version": "2.0.21",
   "description": "The Redis (Redis Query Engine) driver of the Leyyo search base, on node-redis through @leyyo/cache-redis",
   "keywords": [
     "leyyo",
@@ -59,14 +59,14 @@
   "peerDependencies": {
     "@leyyo/cache": "^2.0.0",
     "@leyyo/cache-redis": "^2.0.11",
-    "@leyyo/core": "^2.0.141",
+    "@leyyo/core": "^2.0.144",
     "@leyyo/search": "^2.0.0",
     "@leyyo/util-redis": "^2.0.0"
   },
   "devDependencies": {
     "@leyyo/cache": "^2.0.0",
     "@leyyo/cache-redis": "^2.0.11",
-    "@leyyo/core": "^2.0.141",
+    "@leyyo/core": "^2.0.144",
     "@leyyo/search": "*",
     "@leyyo/search-testing": "*",
     "@leyyo/util-redis": "^2.0.0"
