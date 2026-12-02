@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/search-orama",
-  "version": "2.0.15",
+  "version": "2.0.16",
   "description": "The Orama driver of the Leyyo search base, in process, on @orama/orama",
   "keywords": [
     "leyyo",
