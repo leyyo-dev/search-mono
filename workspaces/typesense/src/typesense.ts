@@ -1,4 +1,4 @@
-import { logger, networkErrors, type HookSet } from '@leyyo/core';
+import { type HookSet, logger, networkErrors, transportPolicy } from '@leyyo/core';
 import { createHash } from 'node:crypto';
 import type * as TypesenseModule from 'typesense';
 import type {
@@ -151,6 +151,41 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
   ) {
     super('typesense', name, settings, library, hooks);
     this._library = library ?? {};
+    // Options given in code are checked at attach; a config section when it is read.
+    if ('options' in settings) {
+      this._checkTransport(settings.options);
+    }
+  }
+
+  /**
+   * The options of the config, checked by the transport policy when they are read (at start).
+   * @throws {DeveloperError} `leyyo.core.transport.refused`, `leyyo.core.transport.no-reason`.
+   */
+  protected override toOptions(values: SearchTypesenseOptions): SearchTypesenseOptions {
+    this._checkTransport(values);
+    return values;
+  }
+
+  /**
+   * Reports the connection to the transport policy of `@leyyo/core` (common-1660): off loopback
+   * every node goes over `https://` with the certificate verified (the API key goes with every
+   * call), unless the engine has an exception (`insecure`).
+   * @throws {DeveloperError} `leyyo.core.transport.refused`, `leyyo.core.transport.no-reason`.
+   */
+  private _checkTransport(options: SearchTypesenseOptions): void {
+    const isUnverified = this._library.httpsAgent?.options.rejectUnauthorized === false;
+    for (const node of options.nodes) {
+      transportPolicy.check({
+        kind: 'typesense',
+        name: this.name,
+        address: node,
+        tls: !/^https:/i.test(node) ? 'none' : isUnverified ? 'unverified' : 'verified',
+        hasCredentials: true,
+        insecure: options.insecure,
+        setting:
+          'SEARCH_TYPESENSE_NODES (https://), the httpsAgent of .native(...) (a private CA: new Agent({ ca })), or SEARCH_TYPESENSE_INSECURE_REASON',
+      });
+    }
   }
 
   /** Every language of the spec: Typesense stems each with its Snowball stemmer. */

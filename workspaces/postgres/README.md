@@ -149,6 +149,17 @@ statement. Errors are mapped through `@leyyo/sql-postgres`: an unreachable serve
 statement `SearchQueryError`, and the SQLSTATE classes `53` (insufficient resources) and `54`
 (program limits, e.g. a text too long for a `tsvector`) `SearchQuotaError`.
 
+## Transport security
+
+The connection is the one of `@leyyo/sql-postgres` (2.0.25 or later), so its transport policy
+applies when it opens (common-1660): TLS on and the certificate verified by default off loopback;
+`ssl: false` off loopback is refused unless the connection has an exception,
+`insecure: { reason }` or `SEARCH_POSTGRES_INSECURE_REASON` (else `SQL_POSTGRES_INSECURE_REASON`),
+passed on to `SqlPostgres` (search-t400).
+
+**Behaviour change (2026-12-02, common-1660):** before, a host off loopback without `ssl` went
+without TLS. See "Behaviour change" in the README of `@leyyo/sql-postgres`.
+
 <!-- lists:start -->
 
 ## Records

@@ -1,4 +1,4 @@
-import { networkErrors, type HookSet } from '@leyyo/core';
+import { type HookSet, networkErrors, transportPolicy } from '@leyyo/core';
 import { createHash } from 'node:crypto';
 import {
   SearchBase,
@@ -155,6 +155,36 @@ export class SearchManticore extends SearchBase<ManticoreClient, SearchManticore
   ) {
     super('manticore', name, settings, library, hooks);
     this._library = library ?? {};
+    // Options given in code are checked at attach; a config section when it is read.
+    if ('options' in settings) {
+      this._checkTransport(settings.options);
+    }
+  }
+
+  /**
+   * The options of the config, checked by the transport policy when they are read (at start).
+   * @throws {DeveloperError} `leyyo.core.transport.refused`, `leyyo.core.transport.no-reason`.
+   */
+  protected override toOptions(values: SearchManticoreOptions): SearchManticoreOptions {
+    this._checkTransport(values);
+    return values;
+  }
+
+  /**
+   * Reports the connection to the transport policy of `@leyyo/core` (common-1660): off loopback the
+   * `url` is `https://`, unless the engine has an exception (`insecure`).
+   * @throws {DeveloperError} `leyyo.core.transport.refused`, `leyyo.core.transport.no-reason`.
+   */
+  private _checkTransport(options: SearchManticoreOptions): void {
+    transportPolicy.check({
+      kind: 'manticore',
+      name: this.name,
+      address: options.url,
+      tls: /^https:/i.test(options.url) ? 'verified' : 'none',
+      hasCredentials: options.username !== undefined || options.token !== undefined,
+      insecure: options.insecure,
+      setting: 'SEARCH_MANTICORE_URL (https://), or SEARCH_MANTICORE_INSECURE_REASON',
+    });
   }
 
   /** The stemmers of Manticore: its own for English and Russian, libstemmer for the others. */

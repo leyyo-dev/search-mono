@@ -193,23 +193,23 @@ describe('config', () => {
   });
 
   test('[search-t226] reads SEARCH_MANTICORE_*, and SEARCH_MANTICORE_<NAME>_* for a named engine', () => {
-    vi.stubEnv('SEARCH_MANTICORE_URL', 'http://manticore:9308');
+    vi.stubEnv('SEARCH_MANTICORE_URL', 'https://manticore:9308');
     vi.stubEnv('SEARCH_MANTICORE_USERNAME', 'user');
     vi.stubEnv('SEARCH_MANTICORE_PASSWORD', 'secret');
     vi.stubEnv('SEARCH_MANTICORE_TOKEN', 'token');
     vi.stubEnv('SEARCH_MANTICORE_TIMEOUT_MS', '5000');
-    vi.stubEnv('SEARCH_MANTICORE_DOCS_URL', 'http://docs:9308');
+    vi.stubEnv('SEARCH_MANTICORE_DOCS_URL', 'https://docs:9308');
     const main = SearchManticore.create().configure(SEARCH_MANTICORE_CONFIG).attach();
     const docs = SearchManticore.create('docs').configure(SEARCH_MANTICORE_CONFIG).attach();
     config.load({ sources: [envSource()] });
     testMatch.like(main.$leyyo.options(), {
-      url: 'http://manticore:9308',
+      url: 'https://manticore:9308',
       username: 'user',
       password: 'secret',
       token: 'token',
       timeoutMs: 5000,
     });
-    testMatch.like(docs.$leyyo.options(), { url: 'http://docs:9308' });
+    testMatch.like(docs.$leyyo.options(), { url: 'https://docs:9308' });
   });
 
   test('[search-t227] a missing config stops connect with the config error', async () => {
@@ -227,10 +227,11 @@ describe('config', () => {
       'password',
       'token',
       'timeoutMs',
+      'insecure',
     ];
     testMatch.same(
       fields.filter((f) => registry.has(SearchManticoreConfig, sealed, f)),
-      ['url', 'username', 'password', 'token'],
+      ['url', 'username', 'password', 'token', 'insecure'],
     );
   });
 });
@@ -241,7 +242,7 @@ describe('errors without a server', () => {
   });
 
   test('[search-t229] a request without an answer: a timeout fails the call, a broken network is unavailable', () => {
-    const engine = SearchManticore.create().configure({ url: 'http://manticore:9308' }).attach();
+    const engine = SearchManticore.create().configure({ url: 'https://manticore:9308' }).attach();
     const failed = (error: object): object => ({ error });
     const timedOut = Object.assign(new Error('Timeout of 60000ms exceeded'), {
       code: 'ECONNABORTED',

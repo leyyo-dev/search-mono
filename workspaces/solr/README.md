@@ -46,19 +46,35 @@ import { SEARCH_SOLR_CONFIG, SearchSolr } from '@leyyo/search-solr';
 AxiosProvider.create().client({ timeoutMs: 60_000 }).attach();
 SearchSolr.configure(SEARCH_SOLR_CONFIG); // reads SEARCH_SOLR_*
 SearchSolr.create('catalog')
-  .configure({ url: 'http://solr:8983/solr', username, password, timeoutMs: 30_000 })
+  .configure({ url: 'https://solr:8983/solr', username, password, timeoutMs: 30_000 })
   .native({ headers: { 'Request-Source': 'catalog' } })
   .attach();
 ```
 
-| Key                      | Field       | Notes                                               |
-| ------------------------ | ----------- | --------------------------------------------------- |
-| `SEARCH_SOLR_URL`        | `url`       | required; the address of Solr with its context path |
-| `SEARCH_SOLR_USERNAME`   | `username`  | the user of Basic auth; missing without it          |
-| `SEARCH_SOLR_PASSWORD`   | `password`  | secret; the password of the user                    |
-| `SEARCH_SOLR_TOKEN`      | `token`     | secret; the bearer token, instead (wins)            |
-| `SEARCH_SOLR_TIMEOUT_MS` | `timeoutMs` | how long a call, and every request, may take        |
-| `SEARCH_SOLR_EAGER`      | `eager`     | opens at bootstrap; on its first call when missing  |
+| Key                           | Field             | Notes                                                    |
+| ----------------------------- | ----------------- | -------------------------------------------------------- |
+| `SEARCH_SOLR_URL`             | `url`             | required; the address of Solr with its context path      |
+| `SEARCH_SOLR_USERNAME`        | `username`        | the user of Basic auth; missing without it               |
+| `SEARCH_SOLR_PASSWORD`        | `password`        | secret; the password of the user                         |
+| `SEARCH_SOLR_TOKEN`           | `token`           | secret; the bearer token, instead (wins)                 |
+| `SEARCH_SOLR_TIMEOUT_MS`      | `timeoutMs`       | how long a call, and every request, may take             |
+| `SEARCH_SOLR_EAGER`           | `eager`           | opens at bootstrap; on its first call when missing       |
+| `SEARCH_SOLR_INSECURE_REASON` | `insecure.reason` | the exception from the transport policy, with its reason |
+
+**Behaviour change (2026-12-02, common-1660):** the connection goes through the transport policy of
+`@leyyo/core` (`transportPolicy`) in every environment. Before, an `http://` url off loopback was
+taken as it was, with its credentials in plain text; the check is the one of `HttpClient` of
+`@leyyo/http`, which now gets the engine's `insecure`.
+
+- An `http://` url off loopback is refused when the engine opens (its `HttpClient` is made) with
+  `leyyo.core.transport.refused` (search-t398). On loopback (`localhost`, `127.0.0.1`, `::1`)
+  nothing changes.
+- Fix: use an `https://` url. Only when something else protects the path (a service mesh doing mTLS,
+  a legacy server on a closed network), give the engine an exception with its reason,
+  `.configure({ ..., insecure: { reason: 'mTLS by the mesh' } })` or `SEARCH_SOLR_INSECURE_REASON`
+  (search-t399), or trust the whole network once with `TRANSPORT_TRUSTED_HOSTS`. The reason is
+  required in `staging` and `production`; every exception is warned about once and listed in the
+  health output (`transport-exceptions`).
 
 An engine named other than `main` reads `SEARCH_SOLR_<NAME>_*`; there are no aliases.
 `.native(...)` takes what the environment cannot carry: `tokenProvider` (a bearer token read
@@ -143,14 +159,15 @@ same value only one writes.
 
 ## Environment variables
 
-| Key                      | Type                 | Default    | Secret | Aliases |
-| ------------------------ | -------------------- | ---------- | ------ | ------- |
-| `SEARCH_SOLR_URL`        | text                 | (required) |        |         |
-| `SEARCH_SOLR_USERNAME`   | text \| undefined    | (optional) |        |         |
-| `SEARCH_SOLR_PASSWORD`   | text \| undefined    | (optional) | secret |         |
-| `SEARCH_SOLR_TOKEN`      | text \| undefined    | (optional) | secret |         |
-| `SEARCH_SOLR_TIMEOUT_MS` | integer \| undefined | (optional) |        |         |
-| `SEARCH_SOLR_EAGER`      | boolean \| undefined | (optional) |        |         |
+| Key                           | Type                 | Default    | Secret | Aliases |
+| ----------------------------- | -------------------- | ---------- | ------ | ------- |
+| `SEARCH_SOLR_URL`             | text                 | (required) |        |         |
+| `SEARCH_SOLR_USERNAME`        | text \| undefined    | (optional) |        |         |
+| `SEARCH_SOLR_PASSWORD`        | text \| undefined    | (optional) | secret |         |
+| `SEARCH_SOLR_TOKEN`           | text \| undefined    | (optional) | secret |         |
+| `SEARCH_SOLR_TIMEOUT_MS`      | integer \| undefined | (optional) |        |         |
+| `SEARCH_SOLR_EAGER`           | boolean \| undefined | (optional) |        |         |
+| `SEARCH_SOLR_INSECURE_REASON` | text \| undefined    | (optional) |        |         |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
 

@@ -1,4 +1,4 @@
-import { logger, networkErrors, type HookSet } from '@leyyo/core';
+import { type HookSet, logger, networkErrors, transportPolicy } from '@leyyo/core';
 import type * as MeiliModule from 'meilisearch';
 import type { Meilisearch, Config, EnqueuedTaskPromise, SearchParams, Settings } from 'meilisearch';
 import {
@@ -98,6 +98,36 @@ export class SearchMeili extends SearchBase<Meilisearch, SearchMeiliOptions> {
   ) {
     super('meili', name, settings, library, hooks);
     this._library = library ?? {};
+    // Options given in code are checked at attach; a config section when it is read.
+    if ('options' in settings) {
+      this._checkTransport(settings.options);
+    }
+  }
+
+  /**
+   * The options of the config, checked by the transport policy when they are read (at start).
+   * @throws {DeveloperError} `leyyo.core.transport.refused`, `leyyo.core.transport.no-reason`.
+   */
+  protected override toOptions(values: SearchMeiliOptions): SearchMeiliOptions {
+    this._checkTransport(values);
+    return values;
+  }
+
+  /**
+   * Reports the connection to the transport policy of `@leyyo/core` (common-1660): off loopback the
+   * `url` is `https://`, unless the engine has an exception (`insecure`).
+   * @throws {DeveloperError} `leyyo.core.transport.refused`, `leyyo.core.transport.no-reason`.
+   */
+  private _checkTransport(options: SearchMeiliOptions): void {
+    transportPolicy.check({
+      kind: 'meilisearch',
+      name: this.name,
+      address: options.url,
+      tls: /^https:/i.test(options.url) ? 'verified' : 'none',
+      hasCredentials: options.apiKey !== undefined,
+      insecure: options.insecure,
+      setting: 'SEARCH_MEILI_URL (https://), or SEARCH_MEILI_INSECURE_REASON',
+    });
   }
 
   /**

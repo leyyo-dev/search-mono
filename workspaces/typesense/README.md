@@ -51,12 +51,30 @@ SearchTypesense.create('docs')
   .attach();
 ```
 
-| Key                           | Field       | Notes                                              |
-| ----------------------------- | ----------- | -------------------------------------------------- |
-| `SEARCH_TYPESENSE_NODES`      | `nodes`     | required; the addresses of the nodes, `;` between  |
-| `SEARCH_TYPESENSE_API_KEY`    | `apiKey`    | required, secret                                   |
-| `SEARCH_TYPESENSE_TIMEOUT_MS` | `timeoutMs` | how long a call may take                           |
-| `SEARCH_TYPESENSE_EAGER`      | `eager`     | opens at bootstrap; on its first call when missing |
+| Key                                | Field             | Notes                                                    |
+| ---------------------------------- | ----------------- | -------------------------------------------------------- |
+| `SEARCH_TYPESENSE_NODES`           | `nodes`           | required; the addresses of the nodes, `;` between        |
+| `SEARCH_TYPESENSE_API_KEY`         | `apiKey`          | required, secret                                         |
+| `SEARCH_TYPESENSE_TIMEOUT_MS`      | `timeoutMs`       | how long a call may take                                 |
+| `SEARCH_TYPESENSE_EAGER`           | `eager`           | opens at bootstrap; on its first call when missing       |
+| `SEARCH_TYPESENSE_INSECURE_REASON` | `insecure.reason` | the exception from the transport policy, with its reason |
+
+**Behaviour change (2026-12-02, common-1660):** the connection goes through the transport policy of
+`@leyyo/core` (`transportPolicy`) in every environment. Before, an `http://` node off loopback was
+taken as it was, with its credentials in plain text.
+
+- An `http://` node off loopback, or an `httpsAgent` of `.native(...)` with
+  `rejectUnauthorized: false`, is refused at attach (or when the config is read, at start) with
+  `leyyo.core.transport.refused` (search-t390). On loopback (`localhost`, `127.0.0.1`, `::1`)
+  nothing changes.
+- Fix: use `https://` nodes; a server signed by a private CA is verified against it,
+  `.native({ httpsAgent: new Agent({ ca }) })`, never `rejectUnauthorized: false`. Only when
+  something else protects the path (a service mesh doing mTLS, a legacy server on a closed network),
+  give the engine an exception with its reason,
+  `.configure({ ..., insecure: { reason: 'mTLS by the mesh' } })` or
+  `SEARCH_TYPESENSE_INSECURE_REASON` (search-t391), or trust the whole network once with
+  `TRANSPORT_TRUSTED_HOSTS`. The reason is required in `staging` and `production`; every exception
+  is warned about once and listed in the health output (`transport-exceptions`).
 
 An engine named other than `main` reads `SEARCH_TYPESENSE_<NAME>_*`. The client reads no
 environment variable, so there are no aliases. `.native(...)` takes the rest of the client's
@@ -102,12 +120,13 @@ The main entry exports no library: a project that has `import { typesense } from
 
 ## Environment variables
 
-| Key                           | Type                 | Default    | Secret | Aliases |
-| ----------------------------- | -------------------- | ---------- | ------ | ------- |
-| `SEARCH_TYPESENSE_NODES`      | List<text>           | (required) |        |         |
-| `SEARCH_TYPESENSE_API_KEY`    | text                 | (required) | secret |         |
-| `SEARCH_TYPESENSE_TIMEOUT_MS` | integer \| undefined | (optional) |        |         |
-| `SEARCH_TYPESENSE_EAGER`      | boolean \| undefined | (optional) |        |         |
+| Key                                | Type                 | Default    | Secret | Aliases |
+| ---------------------------------- | -------------------- | ---------- | ------ | ------- |
+| `SEARCH_TYPESENSE_NODES`           | List<text>           | (required) |        |         |
+| `SEARCH_TYPESENSE_API_KEY`         | text                 | (required) | secret |         |
+| `SEARCH_TYPESENSE_TIMEOUT_MS`      | integer \| undefined | (optional) |        |         |
+| `SEARCH_TYPESENSE_EAGER`           | boolean \| undefined | (optional) |        |         |
+| `SEARCH_TYPESENSE_INSECURE_REASON` | text \| undefined    | (optional) |        |         |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
 

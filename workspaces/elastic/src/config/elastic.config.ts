@@ -1,4 +1,11 @@
-import { Config, Field, Sealed, Secret } from '@leyyo/core';
+import {
+  Config,
+  Field,
+  Sealed,
+  Secret,
+  TransportInsecureConfig,
+  type TransportInsecure,
+} from '@leyyo/core';
 import type { SearchOptions } from '@leyyo/search';
 
 /** The FQN of `SearchElasticConfig`, its token in `.configure(...)`. */
@@ -17,6 +24,12 @@ export interface SearchElasticOptions extends SearchOptions {
   readonly username?: string | undefined;
   /** The password of `username`. */
   readonly password?: string | undefined;
+  /**
+   * The exception from the transport policy of `@leyyo/core` (common-1660): off loopback every node
+   * is `https://` with the certificate verified unless the engine has `insecure: { reason }`. The
+   * reason is required in `staging` and `production`.
+   */
+  readonly insecure?: TransportInsecure | undefined;
 }
 
 /**
@@ -41,4 +54,6 @@ export class SearchElasticConfig implements SearchElasticOptions {
    * `SEARCH_EAGER` wins over it.
    */
   @Field('boolean | undefined') eager: boolean | undefined;
+  /** `SEARCH_ELASTIC_INSECURE_REASON`: the exception from the transport policy, with its reason. */
+  @Field(TransportInsecureConfig) @Sealed() insecure!: TransportInsecureConfig;
 }

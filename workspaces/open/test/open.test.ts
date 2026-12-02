@@ -162,21 +162,21 @@ describe('config', () => {
   });
 
   test('[search-t273] reads SEARCH_OPEN_*, and SEARCH_OPEN_<NAME>_* for a named engine', () => {
-    vi.stubEnv('SEARCH_OPEN_NODES', 'http://a:9200;http://b:9200');
+    vi.stubEnv('SEARCH_OPEN_NODES', 'https://a:9200;https://b:9200');
     vi.stubEnv('SEARCH_OPEN_USERNAME', 'user');
     vi.stubEnv('SEARCH_OPEN_PASSWORD', 'secret');
     vi.stubEnv('SEARCH_OPEN_TIMEOUT_MS', '5000');
-    vi.stubEnv('SEARCH_OPEN_DOCS_NODES', 'http://docs:9200');
+    vi.stubEnv('SEARCH_OPEN_DOCS_NODES', 'https://docs:9200');
     const main = SearchOpen.create().configure(SEARCH_OPEN_CONFIG).attach();
     const docs = SearchOpen.create('docs').configure(SEARCH_OPEN_CONFIG).attach();
     config.load({ sources: [envSource()] });
     testMatch.like(main.$leyyo.options(), {
-      nodes: ['http://a:9200', 'http://b:9200'],
+      nodes: ['https://a:9200', 'https://b:9200'],
       username: 'user',
       password: 'secret',
       timeoutMs: 5000,
     });
-    testMatch.like(docs.$leyyo.options(), { nodes: ['http://docs:9200'] });
+    testMatch.like(docs.$leyyo.options(), { nodes: ['https://docs:9200'] });
   });
 
   test('[search-t274] a missing config stops connect with the config error', async () => {
@@ -188,10 +188,16 @@ describe('config', () => {
 
   test('[search-t275] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
     const sealed = registry.get(Sealed);
-    const fields: (keyof SearchOpenConfig)[] = ['nodes', 'username', 'password', 'timeoutMs'];
+    const fields: (keyof SearchOpenConfig)[] = [
+      'nodes',
+      'username',
+      'password',
+      'timeoutMs',
+      'insecure',
+    ];
     testMatch.same(
       fields.filter((f) => registry.has(SearchOpenConfig, sealed, f)),
-      ['nodes', 'username', 'password'],
+      ['nodes', 'username', 'password', 'insecure'],
     );
   });
 });

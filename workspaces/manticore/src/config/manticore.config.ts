@@ -1,4 +1,11 @@
-import { Config, Field, Sealed, Secret } from '@leyyo/core';
+import {
+  Config,
+  Field,
+  Sealed,
+  Secret,
+  TransportInsecureConfig,
+  type TransportInsecure,
+} from '@leyyo/core';
 import type { SearchOptions } from '@leyyo/search';
 
 /** The FQN of `SearchManticoreConfig`, its token in `.configure(...)`. */
@@ -17,6 +24,12 @@ export interface SearchManticoreOptions extends SearchOptions {
   readonly password?: string | undefined;
   /** The bearer token, when the server takes one; or `username` and `password`. */
   readonly token?: string | undefined;
+  /**
+   * The exception from the transport policy of `@leyyo/core` (common-1660): off loopback the `url`
+   * is `https://` unless the engine has `insecure: { reason }`. The reason is required in `staging`
+   * and `production`.
+   */
+  readonly insecure?: TransportInsecure | undefined;
 }
 
 /**
@@ -41,4 +54,6 @@ export class SearchManticoreConfig implements SearchManticoreOptions {
    * `SEARCH_EAGER` wins over it.
    */
   @Field('boolean | undefined') eager: boolean | undefined;
+  /** `SEARCH_MANTICORE_INSECURE_REASON`: the exception from the transport policy, with its reason. */
+  @Field(TransportInsecureConfig) @Sealed() insecure!: TransportInsecureConfig;
 }

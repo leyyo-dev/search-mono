@@ -301,10 +301,11 @@ describe('config', () => {
       'password',
       'token',
       'timeoutMs',
+      'insecure',
     ];
     testMatch.same(
       fields.filter((f) => registry.has(SearchSolrConfig, sealed, f)),
-      ['url', 'username', 'password', 'token'],
+      ['url', 'username', 'password', 'token', 'insecure'],
     );
   });
 });

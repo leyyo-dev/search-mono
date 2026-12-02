@@ -172,7 +172,7 @@ export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
 
   /** Creates the client; the credentials of the options win over those of `.native(...)`. */
   protected async open(): Promise<HttpClient> {
-    const { url, username, password, token, timeoutMs } = this.resolved();
+    const { url, username, password, token, timeoutMs, insecure } = this.resolved();
     const { headers } = this._library;
     let { tokenProvider, basicAuth } = this._library;
     if (token !== undefined || username !== undefined) {
@@ -198,6 +198,9 @@ export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
       ...(tokenProvider === undefined ? {} : { tokenProvider }),
       ...(basicAuth === undefined ? {} : { basicAuth }),
       ...(headers === undefined ? {} : { headers }),
+      // The client reports itself to the transport policy (common-1660): off loopback an
+      // `http://` url is refused unless the engine has an exception.
+      ...(insecure === undefined ? {} : { insecure }),
     });
     await this.check(client);
     return client;

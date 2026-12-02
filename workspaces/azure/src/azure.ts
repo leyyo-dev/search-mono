@@ -6,7 +6,7 @@ import type {
   SimpleField,
   SearchOptions as AzureSearchOptions,
 } from '@azure/search-documents';
-import { DeveloperError, networkErrors, type HookSet } from '@leyyo/core';
+import { DeveloperError, type HookSet, networkErrors, transportPolicy } from '@leyyo/core';
 import {
   SearchBase,
   SearchQueryError,
@@ -137,6 +137,37 @@ export class SearchAzure extends SearchBase<
   ) {
     super('azure', name, settings, library, hooks);
     this._library = library ?? {};
+    // Options given in code are checked at attach; a config section when it is read.
+    if ('options' in settings) {
+      this._checkTransport(settings.options);
+    }
+  }
+
+  /**
+   * The options of the config, checked by the transport policy when they are read (at start).
+   * @throws {DeveloperError} `leyyo.core.transport.refused`, `leyyo.core.transport.no-reason`.
+   */
+  protected override toOptions(values: SearchAzureConf): SearchAzureOptions {
+    this._checkTransport(values);
+    return values;
+  }
+
+  /**
+   * Reports the connection to the transport policy of `@leyyo/core` (common-1660): off loopback the
+   * `endpoint` is `https://` (`allowInsecureConnection` of `.native(...)` only lets the SDK call an
+   * `http://` one), unless the engine has an exception (`insecure`).
+   * @throws {DeveloperError} `leyyo.core.transport.refused`, `leyyo.core.transport.no-reason`.
+   */
+  private _checkTransport(options: SearchAzureOptions): void {
+    transportPolicy.check({
+      kind: 'azure-search',
+      name: this.name,
+      address: options.endpoint,
+      tls: /^https:/i.test(options.endpoint) ? 'verified' : 'none',
+      hasCredentials: true,
+      insecure: options.insecure,
+      setting: 'SEARCH_AZURE_ENDPOINT (https://), or SEARCH_AZURE_INSECURE_REASON',
+    });
   }
 
   /** Every language of the spec, each with its Lucene analyzer. */

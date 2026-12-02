@@ -1,5 +1,12 @@
 import type { SearchIndexClient } from '@azure/search-documents';
-import { Config, Field, Sealed, Secret } from '@leyyo/core';
+import {
+  Config,
+  Field,
+  Sealed,
+  Secret,
+  TransportInsecureConfig,
+  type TransportInsecure,
+} from '@leyyo/core';
 import { azureCredentials, type AzureCredentialsOptions } from '@leyyo/cloud-azure';
 import type { SearchOptions } from '@leyyo/search';
 
@@ -19,6 +26,13 @@ export interface SearchAzureConf extends SearchOptions, AzureCredentialsOptions 
   readonly endpoint: string;
   /** An admin key of the service; or `credential`, or the Entra ID options. */
   readonly apiKey?: string | undefined;
+  /**
+   * The exception from the transport policy of `@leyyo/core` (common-1660): off loopback the
+   * `endpoint` is `https://` unless the engine has `insecure: { reason }` (`allowInsecureConnection`
+   * of `.native(...)` alone lets an `http://` endpoint through only on loopback). The reason is
+   * required in `staging` and `production`.
+   */
+  readonly insecure?: TransportInsecure | undefined;
 }
 
 /** The options of an Azure AI Search engine: those of the config and a credential object. */
@@ -54,4 +68,6 @@ export class SearchAzureConfig
    * `SEARCH_EAGER` wins over it.
    */
   @Field('boolean | undefined') eager: boolean | undefined;
+  /** `SEARCH_AZURE_INSECURE_REASON`: the exception from the transport policy, with its reason. */
+  @Field(TransportInsecureConfig) @Sealed() insecure!: TransportInsecureConfig;
 }

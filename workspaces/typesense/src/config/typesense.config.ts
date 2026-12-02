@@ -1,4 +1,11 @@
-import { Config, Field, Sealed, Secret } from '@leyyo/core';
+import {
+  Config,
+  Field,
+  Sealed,
+  Secret,
+  TransportInsecureConfig,
+  type TransportInsecure,
+} from '@leyyo/core';
 import type { SearchOptions } from '@leyyo/search';
 
 /** The FQN of `SearchTypesenseConfig`, its token in `.configure(...)`. */
@@ -13,6 +20,12 @@ export interface SearchTypesenseOptions extends SearchOptions {
   readonly nodes: readonly string[];
   /** The API key; every Typesense server takes one. */
   readonly apiKey: string;
+  /**
+   * The exception from the transport policy of `@leyyo/core` (common-1660): off loopback every node
+   * is `https://` with the certificate verified unless the engine has `insecure: { reason }`. The
+   * reason is required in `staging` and `production`.
+   */
+  readonly insecure?: TransportInsecure | undefined;
 }
 
 /**
@@ -33,4 +46,6 @@ export class SearchTypesenseConfig implements SearchTypesenseOptions {
    * `SEARCH_EAGER` wins over it.
    */
   @Field('boolean | undefined') eager: boolean | undefined;
+  /** `SEARCH_TYPESENSE_INSECURE_REASON`: the exception from the transport policy, with its reason. */
+  @Field(TransportInsecureConfig) @Sealed() insecure!: TransportInsecureConfig;
 }

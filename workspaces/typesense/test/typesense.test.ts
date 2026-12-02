@@ -227,27 +227,27 @@ describe('config', () => {
   });
 
   test('[search-t351] reads SEARCH_TYPESENSE_*, and SEARCH_TYPESENSE_<NAME>_* for a named engine', () => {
-    vi.stubEnv('SEARCH_TYPESENSE_NODES', 'http://a:8108;http://b:8108');
+    vi.stubEnv('SEARCH_TYPESENSE_NODES', 'https://a:8108;https://b:8108');
     vi.stubEnv('SEARCH_TYPESENSE_API_KEY', 'secret');
     vi.stubEnv('SEARCH_TYPESENSE_TIMEOUT_MS', '5000');
-    vi.stubEnv('SEARCH_TYPESENSE_DOCS_NODES', 'http://docs:8108');
+    vi.stubEnv('SEARCH_TYPESENSE_DOCS_NODES', 'https://docs:8108');
     vi.stubEnv('SEARCH_TYPESENSE_DOCS_API_KEY', 'docs-secret');
     const main = SearchTypesense.create().configure(SEARCH_TYPESENSE_CONFIG).attach();
     const docs = SearchTypesense.create('docs').configure(SEARCH_TYPESENSE_CONFIG).attach();
     config.load({ sources: [envSource()] });
     testMatch.like(main.$leyyo.options(), {
-      nodes: ['http://a:8108', 'http://b:8108'],
+      nodes: ['https://a:8108', 'https://b:8108'],
       apiKey: 'secret',
       timeoutMs: 5000,
     });
     testMatch.like(docs.$leyyo.options(), {
-      nodes: ['http://docs:8108'],
+      nodes: ['https://docs:8108'],
       apiKey: 'docs-secret',
     });
   });
 
   test('[search-t352] a missing config stops connect with the config error', async () => {
-    vi.stubEnv('SEARCH_TYPESENSE_NODES', 'http://a:8108');
+    vi.stubEnv('SEARCH_TYPESENSE_NODES', 'https://a:8108');
     vi.stubEnv('SEARCH_TYPESENSE_API_KEY', undefined);
     const engine = SearchTypesense.create().configure(SEARCH_TYPESENSE_CONFIG).attach();
     config.load({ sources: [envSource()] });
@@ -256,10 +256,10 @@ describe('config', () => {
 
   test('[search-t353] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
     const sealed = registry.get(Sealed);
-    const fields: (keyof SearchTypesenseConfig)[] = ['nodes', 'apiKey', 'timeoutMs'];
+    const fields: (keyof SearchTypesenseConfig)[] = ['nodes', 'apiKey', 'timeoutMs', 'insecure'];
     testMatch.same(
       fields.filter((f) => registry.has(SearchTypesenseConfig, sealed, f)),
-      ['nodes', 'apiKey'],
+      ['nodes', 'apiKey', 'insecure'],
     );
   });
 });
@@ -275,7 +275,7 @@ describe('calls without a server', () => {
 
   test('[search-t354] a request without an answer is unavailable only when the network broke', () => {
     const engine = SearchTypesense.create()
-      .configure({ nodes: ['http://typesense:8108'], apiKey: 'k' })
+      .configure({ nodes: ['https://typesense:8108'], apiKey: 'k' })
       .attach();
     assert.ok(engine.mapError(axiosError('ECONNREFUSED')) instanceof SearchUnavailableError);
     assert.ok(engine.mapError(axiosError('ECONNABORTED')) instanceof SearchTimeoutError);

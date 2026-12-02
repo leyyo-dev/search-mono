@@ -49,14 +49,32 @@ SearchElastic.create('catalog')
   .attach();
 ```
 
-| Key                         | Field       | Notes                                              |
-| --------------------------- | ----------- | -------------------------------------------------- |
-| `SEARCH_ELASTIC_NODES`      | `nodes`     | required; the addresses of the nodes, `;` between  |
-| `SEARCH_ELASTIC_API_KEY`    | `apiKey`    | secret; wins over the user                         |
-| `SEARCH_ELASTIC_USERNAME`   | `username`  | the user of Basic auth; missing without security   |
-| `SEARCH_ELASTIC_PASSWORD`   | `password`  | secret; the password of the user                   |
-| `SEARCH_ELASTIC_TIMEOUT_MS` | `timeoutMs` | how long a call may take                           |
-| `SEARCH_ELASTIC_EAGER`      | `eager`     | opens at bootstrap; on its first call when missing |
+| Key                              | Field             | Notes                                                    |
+| -------------------------------- | ----------------- | -------------------------------------------------------- |
+| `SEARCH_ELASTIC_NODES`           | `nodes`           | required; the addresses of the nodes, `;` between        |
+| `SEARCH_ELASTIC_API_KEY`         | `apiKey`          | secret; wins over the user                               |
+| `SEARCH_ELASTIC_USERNAME`        | `username`        | the user of Basic auth; missing without security         |
+| `SEARCH_ELASTIC_PASSWORD`        | `password`        | secret; the password of the user                         |
+| `SEARCH_ELASTIC_TIMEOUT_MS`      | `timeoutMs`       | how long a call may take                                 |
+| `SEARCH_ELASTIC_EAGER`           | `eager`           | opens at bootstrap; on its first call when missing       |
+| `SEARCH_ELASTIC_INSECURE_REASON` | `insecure.reason` | the exception from the transport policy, with its reason |
+
+**Behaviour change (2026-12-02, common-1660):** the connection goes through the transport policy of
+`@leyyo/core` (`transportPolicy`) in every environment. Before, an `http://` node off loopback was
+taken as it was, with its credentials in plain text.
+
+- An `http://` node off loopback, or `.native({ tls: { rejectUnauthorized: false } })` without
+  `caFingerprint`, is refused at attach (or when the config is read, at start) with
+  `leyyo.core.transport.refused` (search-t386). On loopback (`localhost`, `127.0.0.1`, `::1`)
+  nothing changes.
+- Fix: use `https://` nodes; a server signed by a private CA is verified against it,
+  `.native({ tls: { ca } })` or `caFingerprint`, never `rejectUnauthorized: false`. Only when
+  something else protects the path (a service mesh doing mTLS, a legacy server on a closed network),
+  give the engine an exception with its reason,
+  `.configure({ ..., insecure: { reason: 'mTLS by the mesh' } })` or
+  `SEARCH_ELASTIC_INSECURE_REASON` (search-t387), or trust the whole network once with
+  `TRANSPORT_TRUSTED_HOSTS`. The reason is required in `staging` and `production`; every exception
+  is warned about once and listed in the health output (`transport-exceptions`).
 
 An engine named other than `main` reads `SEARCH_ELASTIC_<NAME>_*`. The client reads no
 environment variable for its connection, so there are no aliases. `.native(...)` takes the rest of
@@ -114,14 +132,15 @@ one writes.
 
 ## Environment variables
 
-| Key                         | Type                 | Default    | Secret | Aliases |
-| --------------------------- | -------------------- | ---------- | ------ | ------- |
-| `SEARCH_ELASTIC_NODES`      | List<text>           | (required) |        |         |
-| `SEARCH_ELASTIC_API_KEY`    | text \| undefined    | (optional) | secret |         |
-| `SEARCH_ELASTIC_USERNAME`   | text \| undefined    | (optional) |        |         |
-| `SEARCH_ELASTIC_PASSWORD`   | text \| undefined    | (optional) | secret |         |
-| `SEARCH_ELASTIC_TIMEOUT_MS` | integer \| undefined | (optional) |        |         |
-| `SEARCH_ELASTIC_EAGER`      | boolean \| undefined | (optional) |        |         |
+| Key                              | Type                 | Default    | Secret | Aliases |
+| -------------------------------- | -------------------- | ---------- | ------ | ------- |
+| `SEARCH_ELASTIC_NODES`           | List<text>           | (required) |        |         |
+| `SEARCH_ELASTIC_API_KEY`         | text \| undefined    | (optional) | secret |         |
+| `SEARCH_ELASTIC_USERNAME`        | text \| undefined    | (optional) |        |         |
+| `SEARCH_ELASTIC_PASSWORD`        | text \| undefined    | (optional) | secret |         |
+| `SEARCH_ELASTIC_TIMEOUT_MS`      | integer \| undefined | (optional) |        |         |
+| `SEARCH_ELASTIC_EAGER`           | boolean \| undefined | (optional) |        |         |
+| `SEARCH_ELASTIC_INSECURE_REASON` | text \| undefined    | (optional) |        |         |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
 

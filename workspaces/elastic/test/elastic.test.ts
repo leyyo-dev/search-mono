@@ -162,23 +162,23 @@ describe('config', () => {
   });
 
   test('[search-t192] reads SEARCH_ELASTIC_*, and SEARCH_ELASTIC_<NAME>_* for a named engine', () => {
-    vi.stubEnv('SEARCH_ELASTIC_NODES', 'http://a:9200;http://b:9200');
+    vi.stubEnv('SEARCH_ELASTIC_NODES', 'https://a:9200;https://b:9200');
     vi.stubEnv('SEARCH_ELASTIC_API_KEY', 'key');
     vi.stubEnv('SEARCH_ELASTIC_USERNAME', 'user');
     vi.stubEnv('SEARCH_ELASTIC_PASSWORD', 'secret');
     vi.stubEnv('SEARCH_ELASTIC_TIMEOUT_MS', '5000');
-    vi.stubEnv('SEARCH_ELASTIC_DOCS_NODES', 'http://docs:9200');
+    vi.stubEnv('SEARCH_ELASTIC_DOCS_NODES', 'https://docs:9200');
     const main = SearchElastic.create().configure(SEARCH_ELASTIC_CONFIG).attach();
     const docs = SearchElastic.create('docs').configure(SEARCH_ELASTIC_CONFIG).attach();
     config.load({ sources: [envSource()] });
     testMatch.like(main.$leyyo.options(), {
-      nodes: ['http://a:9200', 'http://b:9200'],
+      nodes: ['https://a:9200', 'https://b:9200'],
       apiKey: 'key',
       username: 'user',
       password: 'secret',
       timeoutMs: 5000,
     });
-    testMatch.like(docs.$leyyo.options(), { nodes: ['http://docs:9200'] });
+    testMatch.like(docs.$leyyo.options(), { nodes: ['https://docs:9200'] });
   });
 
   test('[search-t193] a missing config stops connect with the config error', async () => {
@@ -196,10 +196,11 @@ describe('config', () => {
       'username',
       'password',
       'timeoutMs',
+      'insecure',
     ];
     testMatch.same(
       fields.filter((f) => registry.has(SearchElasticConfig, sealed, f)),
-      ['nodes', 'apiKey', 'username', 'password'],
+      ['nodes', 'apiKey', 'username', 'password', 'insecure'],
     );
   });
 });

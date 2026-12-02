@@ -1,4 +1,11 @@
-import { Config, Field, Sealed, Secret } from '@leyyo/core';
+import {
+  Config,
+  Field,
+  Sealed,
+  Secret,
+  TransportInsecureConfig,
+  type TransportInsecure,
+} from '@leyyo/core';
 import type { SearchOptions } from '@leyyo/search';
 
 /** The FQN of `SearchMeiliConfig`, its token in `.configure(...)`. */
@@ -13,6 +20,12 @@ export interface SearchMeiliOptions extends SearchOptions {
   readonly url: string;
   /** The API key (or the master key); missing for a server without one. */
   readonly apiKey?: string | undefined;
+  /**
+   * The exception from the transport policy of `@leyyo/core` (common-1660): off loopback the `url`
+   * is `https://` unless the engine has `insecure: { reason }`. The reason is required in `staging`
+   * and `production`.
+   */
+  readonly insecure?: TransportInsecure | undefined;
 }
 
 /**
@@ -33,4 +46,6 @@ export class SearchMeiliConfig implements SearchMeiliOptions {
    * `SEARCH_EAGER` wins over it.
    */
   @Field('boolean | undefined') eager: boolean | undefined;
+  /** `SEARCH_MEILI_INSECURE_REASON`: the exception from the transport policy, with its reason. */
+  @Field(TransportInsecureConfig) @Sealed() insecure!: TransportInsecureConfig;
 }

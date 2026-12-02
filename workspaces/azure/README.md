@@ -52,12 +52,29 @@ SearchAzure.create('docs')
   .attach();
 ```
 
-| Key                       | Field       | Notes                                              |
-| ------------------------- | ----------- | -------------------------------------------------- |
-| `SEARCH_AZURE_ENDPOINT`   | `endpoint`  | required                                           |
-| `SEARCH_AZURE_API_KEY`    | `apiKey`    | secret; admin key                                  |
-| `SEARCH_AZURE_TIMEOUT_MS` | `timeoutMs` | how long a call may take                           |
-| `SEARCH_AZURE_EAGER`      | `eager`     | opens at bootstrap; on its first call when missing |
+| Key                            | Field             | Notes                                                    |
+| ------------------------------ | ----------------- | -------------------------------------------------------- |
+| `SEARCH_AZURE_ENDPOINT`        | `endpoint`        | required                                                 |
+| `SEARCH_AZURE_API_KEY`         | `apiKey`          | secret; admin key                                        |
+| `SEARCH_AZURE_TIMEOUT_MS`      | `timeoutMs`       | how long a call may take                                 |
+| `SEARCH_AZURE_EAGER`           | `eager`           | opens at bootstrap; on its first call when missing       |
+| `SEARCH_AZURE_INSECURE_REASON` | `insecure.reason` | the exception from the transport policy, with its reason |
+
+**Behaviour change (2026-12-02, common-1660):** the connection goes through the transport policy of
+`@leyyo/core` (`transportPolicy`) in every environment. Before, an `http://` endpoint off loopback
+was taken as it was when `.native({ allowInsecureConnection: true })` let the SDK call it, with the
+admin key or the token in plain text.
+
+- An `http://` endpoint off loopback, with `allowInsecureConnection` or without, is refused at
+  attach (or when the config is read, at start) with `leyyo.core.transport.refused` (search-t396).
+  On loopback (`localhost`, `127.0.0.1`, `::1`) nothing changes.
+- Fix: use the service's `https://` endpoint; `allowInsecureConnection` is for a local emulator on
+  loopback. Only when something else protects the path (a service mesh doing mTLS, a legacy server
+  on a closed network), give the engine an exception with its reason,
+  `.configure({ ..., insecure: { reason: 'mTLS by the mesh' } })` or `SEARCH_AZURE_INSECURE_REASON`
+  (search-t397), or trust the whole network once with `TRANSPORT_TRUSTED_HOSTS`. The reason is
+  required in `staging` and `production`; every exception is warned about once and listed in the
+  health output (`transport-exceptions`).
 
 An engine named other than `main` reads `SEARCH_AZURE_<NAME>_*`. The Azure library reads no
 environment variable of its own, so there are no aliases. The engine authenticates one way: a
@@ -155,6 +172,7 @@ client of the SDK.
 | `SEARCH_AZURE_AUTHORITY_HOST`              | text \| undefined    | (optional) |        |         |
 | `SEARCH_AZURE_TIMEOUT_MS`                  | integer \| undefined | (optional) |        |         |
 | `SEARCH_AZURE_EAGER`                       | boolean \| undefined | (optional) |        |         |
+| `SEARCH_AZURE_INSECURE_REASON`             | text \| undefined    | (optional) |        |         |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
 

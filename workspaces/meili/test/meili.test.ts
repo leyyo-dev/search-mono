@@ -120,19 +120,19 @@ describe('config', () => {
   });
 
   test('[search-t234] reads SEARCH_MEILI_*, and SEARCH_MEILI_<NAME>_* for a named engine', () => {
-    vi.stubEnv('SEARCH_MEILI_URL', 'http://meili:7700');
+    vi.stubEnv('SEARCH_MEILI_URL', 'https://meili:7700');
     vi.stubEnv('SEARCH_MEILI_API_KEY', 'secret');
     vi.stubEnv('SEARCH_MEILI_TIMEOUT_MS', '5000');
-    vi.stubEnv('SEARCH_MEILI_DOCS_URL', 'http://docs:7700');
+    vi.stubEnv('SEARCH_MEILI_DOCS_URL', 'https://docs:7700');
     const main = SearchMeili.create().configure(SEARCH_MEILI_CONFIG).attach();
     const docs = SearchMeili.create('docs').configure(SEARCH_MEILI_CONFIG).attach();
     config.load({ sources: [envSource()] });
     testMatch.like(main.$leyyo.options(), {
-      url: 'http://meili:7700',
+      url: 'https://meili:7700',
       apiKey: 'secret',
       timeoutMs: 5000,
     });
-    testMatch.like(docs.$leyyo.options(), { url: 'http://docs:7700' });
+    testMatch.like(docs.$leyyo.options(), { url: 'https://docs:7700' });
   });
 
   test('[search-t235] a missing config stops connect with the config error', async () => {
@@ -144,10 +144,10 @@ describe('config', () => {
 
   test('[search-t236] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
     const sealed = registry.get(Sealed);
-    const fields: (keyof SearchMeiliConfig)[] = ['url', 'apiKey', 'timeoutMs'];
+    const fields: (keyof SearchMeiliConfig)[] = ['url', 'apiKey', 'timeoutMs', 'insecure'];
     testMatch.same(
       fields.filter((f) => registry.has(SearchMeiliConfig, sealed, f)),
-      ['url', 'apiKey'],
+      ['url', 'apiKey', 'insecure'],
     );
   });
 });
@@ -170,7 +170,7 @@ describe('hooks', () => {
     const opened: SourceOpened[] = [];
     searches.hook({ opened: (e) => void opened.push(e) }, { digestKey: key });
     const engine = SearchMeili.create()
-      .configure({ url: 'http://meili:7700', apiKey: 'Foobar123!!' })
+      .configure({ url: 'https://meili:7700', apiKey: 'Foobar123!!' })
       .attach();
     await engine.connect();
     await engine.close();
@@ -179,7 +179,7 @@ describe('hooks', () => {
       area: 'search',
       tech: 'meili',
       given: 'options',
-      fields: { url: 'http://meili:7700' },
+      fields: { url: 'https://meili:7700' },
     });
     testMatch.same(opened[0]?.fields['apiKey'], sourceHookTool.digest('Foobar123!!', key));
     assert.ok(!JSON.stringify(opened).includes('Foobar123'));
@@ -210,12 +210,12 @@ describe('calls without a server', () => {
     }
     const refused = Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
     const broken = new MeilisearchRequestError(
-      'http://meili:7700',
+      'https://meili:7700',
       new TypeError('fetch failed', { cause: refused }),
     );
     assert.ok(engine.mapError(broken) instanceof SearchUnavailableError);
     const aborted = new MeilisearchRequestError(
-      'http://meili:7700',
+      'https://meili:7700',
       new DOMException('This operation was aborted', 'AbortError'),
     );
     assert.ok(engine.mapError(aborted) instanceof SearchEngineError);

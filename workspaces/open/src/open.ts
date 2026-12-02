@@ -1,4 +1,4 @@
-import { logger, type BaseError, type HookSet } from '@leyyo/core';
+import { type BaseError, type HookSet, logger, transportPolicy } from '@leyyo/core';
 import type * as OpenModule from '@opensearch-project/opensearch';
 import type { Client, ClientOptions, Types } from '@opensearch-project/opensearch';
 import {
@@ -90,6 +90,41 @@ export class SearchOpen extends SearchBase<Client, SearchOpenOptions> {
   ) {
     super('open', name, settings, library, hooks);
     this._library = library ?? {};
+    // Options given in code are checked at attach; a config section when it is read.
+    if ('options' in settings) {
+      this._checkTransport(settings.options);
+    }
+  }
+
+  /**
+   * The options of the config, checked by the transport policy when they are read (at start).
+   * @throws {DeveloperError} `leyyo.core.transport.refused`, `leyyo.core.transport.no-reason`.
+   */
+  protected override toOptions(values: SearchOpenOptions): SearchOpenOptions {
+    this._checkTransport(values);
+    return values;
+  }
+
+  /**
+   * Reports the connection to the transport policy of `@leyyo/core` (common-1660): off loopback
+   * every node goes over `https://` with the certificate verified, unless the engine has an
+   * exception (`insecure`).
+   * @throws {DeveloperError} `leyyo.core.transport.refused`, `leyyo.core.transport.no-reason`.
+   */
+  private _checkTransport(options: SearchOpenOptions): void {
+    const isUnverified = this._library.ssl?.rejectUnauthorized === false;
+    for (const node of options.nodes) {
+      transportPolicy.check({
+        kind: 'opensearch',
+        name: this.name,
+        address: node,
+        tls: !/^https:/i.test(node) ? 'none' : isUnverified ? 'unverified' : 'verified',
+        hasCredentials: options.username !== undefined,
+        insecure: options.insecure,
+        setting:
+          'SEARCH_OPEN_NODES (https://), the ssl of .native(...) (a private CA: ssl: { ca }), or SEARCH_OPEN_INSECURE_REASON',
+      });
+    }
   }
 
   /** The built-in language analyzers, one per text field. */

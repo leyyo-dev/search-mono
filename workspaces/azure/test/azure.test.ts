@@ -689,10 +689,10 @@ describe('config', () => {
 
   test('[search-t61] the connection fields are sealed (dsr.9.1), the tuning ones are not', () => {
     const sealed = registry.get(Sealed);
-    const fields: (keyof SearchAzureConfig)[] = ['endpoint', 'apiKey', 'timeoutMs'];
+    const fields: (keyof SearchAzureConfig)[] = ['endpoint', 'apiKey', 'timeoutMs', 'insecure'];
     testMatch.same(
       fields.filter((f) => registry.has(SearchAzureConfig, sealed, f)),
-      ['endpoint', 'apiKey'],
+      ['endpoint', 'apiKey', 'insecure'],
     );
   });
 

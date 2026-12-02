@@ -1,4 +1,4 @@
-import { logger, type BaseError, type HookSet } from '@leyyo/core';
+import { type BaseError, type HookSet, logger, transportPolicy } from '@leyyo/core';
 import type * as ElasticModule from '@elastic/elasticsearch';
 import type { Client, ClientOptions, estypes } from '@elastic/elasticsearch';
 import {
@@ -90,6 +90,43 @@ export class SearchElastic extends SearchBase<Client, SearchElasticOptions> {
   ) {
     super('elastic', name, settings, library, hooks);
     this._library = library ?? {};
+    // Options given in code are checked at attach; a config section when it is read.
+    if ('options' in settings) {
+      this._checkTransport(settings.options);
+    }
+  }
+
+  /**
+   * The options of the config, checked by the transport policy when they are read (at start).
+   * @throws {DeveloperError} `leyyo.core.transport.refused`, `leyyo.core.transport.no-reason`.
+   */
+  protected override toOptions(values: SearchElasticOptions): SearchElasticOptions {
+    this._checkTransport(values);
+    return values;
+  }
+
+  /**
+   * Reports the connection to the transport policy of `@leyyo/core` (common-1660): off loopback
+   * every node goes over `https://` with the certificate verified, unless the engine has an
+   * exception (`insecure`).
+   * @throws {DeveloperError} `leyyo.core.transport.refused`, `leyyo.core.transport.no-reason`.
+   */
+  private _checkTransport(options: SearchElasticOptions): void {
+    // caFingerprint pins the CA, so the certificate is still checked without rejectUnauthorized.
+    const isUnverified =
+      this._library.tls?.rejectUnauthorized === false && this._library.caFingerprint === undefined;
+    for (const node of options.nodes) {
+      transportPolicy.check({
+        kind: 'elastic',
+        name: this.name,
+        address: node,
+        tls: !/^https:/i.test(node) ? 'none' : isUnverified ? 'unverified' : 'verified',
+        hasCredentials: options.apiKey !== undefined || options.username !== undefined,
+        insecure: options.insecure,
+        setting:
+          'SEARCH_ELASTIC_NODES (https://), the tls of .native(...) (a private CA: tls: { ca }, or caFingerprint), or SEARCH_ELASTIC_INSECURE_REASON',
+      });
+    }
   }
 
   /** The built-in language analyzers, one per text field. */
