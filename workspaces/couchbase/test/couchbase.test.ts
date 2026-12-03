@@ -328,6 +328,32 @@ describe('Couchbase', { timeout: 120_000 }, () => {
     assert.equal(registry.has(SearchCouchbaseConfig, sealed, 'prefix'), true);
   });
 
+  test('[search-t413] a record is read by key from the data service, never through the Search service', async () => {
+    /** The protected method of the driver this test calls on a fake scope. */
+    interface Driver {
+      readRecord(native: unknown, key: string): Promise<string | undefined>;
+    }
+    const read: string[] = [];
+    // The fake scope has no Search service: a search or a search index would fail the read.
+    const scope = {
+      name: 'app',
+      collection: (name: string) => ({
+        get: (key: string) => {
+          read.push(`${name}/${key}`);
+          return key === 'lock'
+            ? Promise.resolve({ content: { value: 'v1' } })
+            : Promise.reject(new couchbase.DocumentNotFoundError());
+        },
+      }),
+    };
+    const engine = SearchCouchbase.create('records')
+      .configure(NOWHERE)
+      .attach() as unknown as Driver;
+    assert.equal(await engine.readRecord(scope, 'lock'), 'v1');
+    assert.equal(await engine.readRecord(scope, 'none'), undefined);
+    testMatch.same(read, ['search_leyyo_search_records/lock', 'search_leyyo_search_records/none']);
+  });
+
   test('[search-t182] a busy or failing server fails the call only; an unreachable one is unavailable', () => {
     const engine = SearchCouchbase.create('errors').configure(NOWHERE).attach();
     assert.ok(engine.mapError(new couchbase.TemporaryFailureError()) instanceof SearchQuotaError);

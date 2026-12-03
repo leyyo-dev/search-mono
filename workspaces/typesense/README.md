@@ -39,7 +39,7 @@ Stability: experimental, no stability promise yet.
 
 The Typesense driver of `@leyyo/search`, on `typesense`. Applications import the client from the
 `/sdk` entry (`import { typesense } from '@leyyo/search-typesense/sdk'`) and never install it
-themselves; the main entry exports no library, so importing the driver loads none.
+themselves; the main entry exports no library, so importing the driver loads none (search-t410).
 
 ```ts
 import { SEARCH_TYPESENSE_CONFIG, SearchTypesense } from '@leyyo/search-typesense';
@@ -68,7 +68,7 @@ taken as it was, with its credentials in plain text.
   `leyyo.core.transport.refused` (search-t390). On loopback (`localhost`, `127.0.0.1`, `::1`)
   nothing changes.
 - Fix: use `https://` nodes; a server signed by a private CA is verified against it,
-  `.native({ httpsAgent: new Agent({ ca }) })`, never `rejectUnauthorized: false`. Only when
+  `.native({ httpsAgent: new Agent({ ca }) })`, never `rejectUnauthorized: false` (search-t390). Only when
   something else protects the path (a service mesh doing mTLS, a legacy server on a closed network),
   give the engine an exception with its reason,
   `.configure({ ..., insecure: { reason: 'mTLS by the mesh' } })` or

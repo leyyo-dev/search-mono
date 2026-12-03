@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/search-manticore",
-  "version": "2.0.18",
+  "version": "2.0.19",
   "description": "The Manticore Search driver of the Leyyo search base, on manticoresearch",
   "keywords": [
     "leyyo",

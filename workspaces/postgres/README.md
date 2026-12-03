@@ -77,7 +77,7 @@ count), or opens one of its own, which it closes with itself; a shared one stays
 
 An index is a table of the schema named after it behind the prefix of the engine: `products` is
 the table `search_products` by default. The search connection may well be the database of the
-application, so an index never takes the name of one of its tables. The prefix (`prefix`,
+application, so an index never takes the name of one of its tables (search-t359). The prefix (`prefix`,
 `SEARCH_POSTGRES_PREFIX`) is lowercase snake_case of up to 30 characters, or `''` for none; it is
 sealed. PostgreSQL cuts names past 63 characters, so an index name that is longer with the prefix
 (over 56 characters with `search_`) is `leyyo.search.long-index-name`.
@@ -91,7 +91,7 @@ sealed. PostgreSQL cuts names past 63 characters, so an index name that is longe
 with a GIN index on `tsv` and a GIN index (`jsonb_path_ops`) on `doc`. The comment of the table
 (`{"leyyo":"search","texts":[...]}`) marks it as an index and keeps the text fields. A table
 without it is never an index: `hasIndex` is false, `ensureIndex` is `SearchQueryError`
-(`not-a-search-index`) and `dropIndex` leaves it. When the text fields change, `ensureIndex` rebuilds `tsv` and its index in one
+(`not-a-search-index`) and `dropIndex` leaves it (search-t292, search-t359). When the text fields change, `ensureIndex` rebuilds `tsv` and its index in one
 transaction; other new fields need nothing, `doc` takes any field. Making an index runs in one
 transaction too; one made by another process meanwhile is brought to the spec instead.
 

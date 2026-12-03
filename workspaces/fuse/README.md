@@ -38,7 +38,7 @@ Stability: experimental, no stability promise yet.
 
 The Fuse.js driver of `@leyyo/search`, on `fuse.js` 7, in the process. Applications import Fuse from
 the `/sdk` entry (`import { Fuse } from '@leyyo/search-fuse/sdk'`) and never install it themselves;
-the main entry exports no library, so importing the driver loads none.
+the main entry exports no library, so importing the driver loads none (search-t404).
 
 ```ts
 import { SEARCH_FUSE_CONFIG, SearchFuse } from '@leyyo/search-fuse';

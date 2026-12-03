@@ -155,6 +155,7 @@ describe('config', () => {
 describe('hooks', () => {
   afterEach(() => {
     searches.$testReset();
+    config.$testReset();
     vi.restoreAllMocks();
   });
 
@@ -183,6 +184,38 @@ describe('hooks', () => {
     });
     testMatch.same(opened[0]?.fields['apiKey'], sourceHookTool.digest('Foobar123!!', key));
     assert.ok(!JSON.stringify(opened).includes('Foobar123'));
+  });
+
+  test('[search-t412] opened tells where each config key came from and that .native(...) was given, never their values', async () => {
+    const proto = SearchMeili.prototype as unknown as {
+      open(): Promise<unknown>;
+      shut(): Promise<void>;
+    };
+    vi.spyOn(proto, 'open').mockResolvedValue({});
+    vi.spyOn(proto, 'shut').mockResolvedValue(undefined);
+    const opened: SourceOpened[] = [];
+    searches.hook({ opened: (e) => void opened.push(e) });
+    const engine = SearchMeili.create()
+      .configure(SEARCH_MEILI_CONFIG)
+      .native({ requestInit: { headers: { 'Native-Marker': 'native-value-42' } } })
+      .attach();
+    config.load({
+      sources: [
+        testTool.source({
+          SEARCH_MEILI_URL: 'https://meili-xyz:7700',
+          SEARCH_MEILI_TIMEOUT_MS: '4321',
+        }),
+      ],
+    });
+    await engine.connect();
+    await engine.close();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    testMatch.like(opened[0], { given: 'config', hasNative: true });
+    const keys = JSON.stringify(opened[0]?.config);
+    assert.ok(keys.includes('SEARCH_MEILI'));
+    assert.ok(!keys.includes('meili-xyz'));
+    assert.ok(!keys.includes('4321'));
+    assert.ok(!JSON.stringify(opened).includes('native-value-42'));
   });
 });
 

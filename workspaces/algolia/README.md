@@ -39,7 +39,7 @@ Stability: experimental, no stability promise yet.
 
 The Algolia driver of `@leyyo/search`, on `algoliasearch` 5. Applications import the client from the
 `/sdk` entry (`import { algolia } from '@leyyo/search-algolia/sdk'`) and never install it
-themselves; the main entry exports no library, so importing the driver loads none.
+themselves; the main entry exports no library, so importing the driver loads none (search-t401).
 
 ```ts
 import { SEARCH_ALGOLIA_CONFIG, SearchAlgolia } from '@leyyo/search-algolia';

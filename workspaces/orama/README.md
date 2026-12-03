@@ -35,7 +35,7 @@ Stability: experimental, no stability promise yet.
 
 The Orama driver of `@leyyo/search`, on `@orama/orama` 3, in the process. Applications import Orama
 from the `/sdk` entry (`import { orama } from '@leyyo/search-orama/sdk'`) and never install it
-themselves; the main entry exports no library, so importing the driver loads none.
+themselves; the main entry exports no library, so importing the driver loads none (search-t409).
 
 ```ts
 import { SEARCH_ORAMA_CONFIG, SearchOrama } from '@leyyo/search-orama';
@@ -81,7 +81,7 @@ changes it to `import { orama } from '@leyyo/search-orama/sdk'`.
 - A query finds the documents that have every word of it, in any `text` field (one field may hold
   one word, another the next). The driver searches Orama once per word and keeps the documents
   every search found: Orama's own `threshold: 0` counts matched words per field, so it misses
-  words spread over several fields.
+  words spread over several fields (search-t278).
 - Each word also matches as the start of a longer one (`lighth` finds _lighthouse_), not only the
   last: Orama matches prefixes for every word.
 - No typo tolerance by default; `tolerance: 1` allows one edit per word. The default tokenizer

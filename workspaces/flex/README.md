@@ -37,7 +37,7 @@ Stability: experimental, no stability promise yet.
 
 The FlexSearch driver of `@leyyo/search`, on `flexsearch` 0.8, in the process. Applications import
 FlexSearch from the `/sdk` entry (`import { FlexSearch } from '@leyyo/search-flex/sdk'`) and never
-install it themselves; the main entry exports no library, so importing the driver loads none.
+install it themselves; the main entry exports no library, so importing the driver loads none (search-t403).
 
 ```ts
 import { SEARCH_FLEX_CONFIG, SearchFlex } from '@leyyo/search-flex';

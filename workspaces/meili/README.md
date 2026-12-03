@@ -37,7 +37,7 @@ Stability: experimental, no stability promise yet.
 
 The Meilisearch driver of `@leyyo/search`, on `meilisearch`. Applications import the client from the
 `/sdk` entry (`import { meilisearch } from '@leyyo/search-meili/sdk'`) and never install it
-themselves; the main entry exports no library, so importing the driver loads none.
+themselves; the main entry exports no library, so importing the driver loads none (search-t406).
 
 ```ts
 import { SEARCH_MEILI_CONFIG, SearchMeili } from '@leyyo/search-meili';

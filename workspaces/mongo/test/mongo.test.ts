@@ -235,6 +235,76 @@ describe('MongoDB Atlas Search', { timeout: 60_000 }, () => {
     assert.equal(registry.has(SearchMongoConfig, sealed, 'prefix'), true);
   });
 
+  test('[search-t414] a record is read by its _id from the collection, never through Atlas Search', async () => {
+    /** The protected method of the driver this test calls on a fake database. */
+    interface Driver {
+      readRecord(native: unknown, key: string): Promise<string | undefined>;
+    }
+    const read: unknown[] = [];
+    // The fake database has no Atlas Search: an aggregate with $search would fail the read.
+    const db = {
+      collection: (name: string) => ({
+        findOne: (filter: { _id: string }) => {
+          read.push([name, filter]);
+          return Promise.resolve(filter._id === 'lock' ? { _id: 'lock', value: 'v1' } : null);
+        },
+      }),
+    };
+    const engine = SearchMongo.create('records').configure(NOWHERE).attach() as unknown as Driver;
+    assert.equal(await engine.readRecord(db, 'lock'), 'v1');
+    assert.equal(await engine.readRecord(db, 'none'), undefined);
+    testMatch.same(read, [
+      ['search_leyyo_search_records', { _id: 'lock' }],
+      ['search_leyyo_search_records', { _id: 'none' }],
+    ]);
+  });
+
+  test('[search-t415] the words of a query carry no wildcard syntax; only the last gets the * of its prefix', async () => {
+    /** The protected method of the driver this test calls on a fake database. */
+    interface Driver {
+      searchDocuments(native: unknown, index: string, query: unknown): Promise<unknown>;
+    }
+    const pipelines: { $search?: { compound: { must: unknown[] } } }[][] = [];
+    const db = {
+      listCollections: (filter: { name: string }) => ({
+        toArray: () => Promise.resolve([filter]),
+      }),
+      collection: () => ({
+        listSearchIndexes: () => ({ toArray: () => Promise.resolve([{ name: 'search' }]) }),
+        aggregate: (pipeline: { $search?: { compound: { must: unknown[] } } }[]) => {
+          pipelines.push(pipeline);
+          return { toArray: () => Promise.resolve([{ items: [], meta: [] }]) };
+        },
+      }),
+    };
+    const engine = SearchMongo.create('words').configure(NOWHERE).attach() as unknown as Driver;
+    await engine.searchDocuments(db, 'docs', {
+      query: 'sea* ha?bor (light)',
+      where: [],
+      orderBy: [],
+      limit: 20,
+      offset: 0,
+      facets: [],
+      shape: { fields: { title: { type: 'text', isArray: false, weight: 1 } }, synonyms: [] },
+    });
+    const queries: string[] = [];
+    const collect = (node: unknown): void => {
+      if (Array.isArray(node)) {
+        node.forEach(collect);
+      } else if (typeof node === 'object' && node !== null) {
+        for (const [key, value] of Object.entries(node)) {
+          if (key === 'query' && typeof value === 'string') {
+            queries.push(value);
+          } else {
+            collect(value);
+          }
+        }
+      }
+    };
+    collect(pipelines[0]?.[0]?.$search?.compound.must);
+    testMatch.same(queries, ['sea', 'ha', 'bor', 'light', 'light*']);
+  });
+
   test('[search-t259] shares an attached store with the same parameters, else opens its own', async () => {
     const root = DocumentMongodb.create('app').configure(NOWHERE).attach();
     const opened = vi.spyOn(root, 'connect').mockResolvedValue();

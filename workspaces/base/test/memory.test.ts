@@ -32,6 +32,21 @@ describe('memory engine', () => {
     await engine.close();
   });
 
+  test('[search-t411] a facet counts a value repeated in an array once per document', async () => {
+    const engine = SearchMemory.create('facets').configure({}).attach();
+    await engine.connect();
+    await engine.ensureIndex('docs', {
+      fields: { tags: { type: 'keyword', isArray: true } },
+    });
+    await engine.upsert('docs', [
+      { id: 'a', tags: ['sea', 'sea', 'sand'] },
+      { id: 'b', tags: ['sea'] },
+    ]);
+    const result = await engine.search('docs', { facets: ['tags'] });
+    testMatch.same(result.facets, { tags: { sea: 2, sand: 1 } });
+    await engine.close();
+  });
+
   test('[search-t162] a missing index is SearchQueryError, and documents are gone after close', async () => {
     const engine = SearchMemory.create('gone').configure({}).attach();
     await engine.connect();

@@ -39,7 +39,7 @@ The Manticore Search driver of `@leyyo/search`, on the official client `manticor
 talks SQL over the HTTP endpoint (`/sql`) of the server. Applications import the client from the
 `/sdk` entry (`import { manticoresearch } from '@leyyo/search-manticore/sdk'`, typed by this
 package: the client ships no types) and never install it themselves; the main entry exports no
-library, so importing the driver loads none.
+library, so importing the driver loads none (search-t405).
 
 ```ts
 import { SEARCH_MANTICORE_CONFIG, SearchManticore } from '@leyyo/search-manticore';
@@ -128,7 +128,7 @@ An index is a real-time table, made with `min_prefix_len='1'`:
 - Sorts read `_doc.<field>`. Manticore puts a missing value first in an ascending sort, so an
   `IS NULL` column is sorted before it. Manticore takes 5 sort keys: these columns are added only
   while they fit (two keys and `id` always fit), and more than four keys besides `id` fail with
-  `SearchQueryError`.
+  `SearchQueryError` (search-t416).
 - The total is `total_found` of `SHOW META`, exact (`cutoff=0`, `max_matches=1000`).
 
 ## Index settings

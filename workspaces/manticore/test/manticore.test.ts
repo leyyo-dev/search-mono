@@ -35,6 +35,25 @@ describe('Manticore Search', { timeout: 60_000 }, () => {
     searches.$testReset();
   });
 
+  test('[search-t416] two ascending keys and the id fit the five sort keys of Manticore, each with its missing column', () => {
+    /** The private method of the driver this test calls. */
+    interface Driver {
+      _sortOf(query: unknown): { columns: string[]; orderBy: string[] };
+    }
+    const engine = SearchManticore.create('sorts')
+      .configure({ url: 'http://127.0.0.1:1' })
+      .attach() as unknown as Driver;
+    const sort = engine._sortOf({
+      orderBy: [
+        { name: 'lang', direction: 'asc' },
+        { name: 'year', direction: 'asc' },
+        { name: 'id', direction: 'asc' },
+      ],
+    });
+    assert.equal(sort.columns.length, 2);
+    assert.equal(sort.orderBy.length, 5);
+  });
+
   test('[search-t221] a server that cannot be reached stops connect', async () => {
     const engine = SearchManticore.create('missing')
       .configure({ url: 'http://127.0.0.1:1' })

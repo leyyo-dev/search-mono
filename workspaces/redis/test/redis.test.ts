@@ -180,6 +180,30 @@ describe('Redis', { timeout: 60_000 }, () => {
     },
   );
 
+  test('[search-t417] the index declares only the id and the fields of the spec; undeclared fields are never indexed', async () => {
+    /** The protected method of the driver this test calls on a fake client. */
+    interface Driver {
+      makeIndex(native: unknown, index: string, shape: unknown): Promise<void>;
+    }
+    const sent: string[][] = [];
+    const client = {
+      sendCommand: (command: string[]) => {
+        sent.push(command);
+        return Promise.resolve('OK');
+      },
+    };
+    const engine = SearchRedis.create('schema')
+      .configure({ url: NOWHERE })
+      .attach() as unknown as Driver;
+    await engine.makeIndex(client, 'docs', {
+      fields: { title: { type: 'text', isArray: false, weight: 1 } },
+      synonyms: [],
+    });
+    const command = sent[0] ?? [];
+    const paths = command.slice(command.indexOf('SCHEMA') + 1).filter((w) => w.startsWith('$.'));
+    testMatch.same(paths, ['$.id', '$.title']);
+  });
+
   test('[search-t311] shares an attached cache connection with the same url, prefix and options', async () => {
     const root = CacheRedis.create('app').configure({ url: NOWHERE }).attach();
     const opened = vi.spyOn(root, 'connect').mockResolvedValue();

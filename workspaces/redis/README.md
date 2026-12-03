@@ -85,7 +85,7 @@ Redis keeps data in memory: use a Redis kept for search, with persistence, never
 ## Mapping
 
 A document is the JSON `search:<index>:<id>` (`JSON.SET`), kept exactly as it was given, dates as
-epoch milliseconds; undeclared fields are stored, never indexed. The index is the query engine
+epoch milliseconds; undeclared fields are stored, never indexed (search-t71, search-t417). The index is the query engine
 index `search:<index>` (`FT.CREATE ... ON JSON PREFIX 1 search:<index>:`), without stop words:
 
 | Field            | Attribute                                                                                     |
