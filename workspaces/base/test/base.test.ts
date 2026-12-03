@@ -663,10 +663,14 @@ describe('injection', () => {
   test('[search-t153] injects an engine by its name and by its class', () => {
     @Injectable()
     class CatalogService {
-      @InjectSearch() accessor main!: SearchBase;
-      @InjectSearch('docs') accessor docs!: SearchBase;
-      @InjectSearch(FakeEngine, 'docs') accessor typed!: FakeEngine;
-      @InjectSearch(OtherEngine, 'docs') accessor wrong!: OtherEngine;
+      @InjectSearch()
+      accessor main!: SearchBase;
+      @InjectSearch('docs')
+      accessor docs!: SearchBase;
+      @InjectSearch(FakeEngine, 'docs')
+      accessor typed!: FakeEngine;
+      @InjectSearch(OtherEngine, 'docs')
+      accessor wrong!: OtherEngine;
     }
     const service = new CatalogService();
     const main = FakeEngine.create().configure({}).attach();

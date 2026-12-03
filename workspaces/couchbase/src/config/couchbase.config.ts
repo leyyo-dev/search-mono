@@ -40,14 +40,19 @@ export class SearchCouchbaseConfig
   implements SearchCouchbaseOptions
 {
   /** `SEARCH_COUCHBASE_WAIT_MS`: how long the engine waits for the Search service; 60 s when missing. */
-  @Field('leyyo.core.Integer | undefined') waitMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  waitMs: number | undefined;
   /** `SEARCH_COUCHBASE_PREFIX`: the start of the name of every collection; `search_` when missing. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() prefix: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  prefix: string | undefined;
   /** `SEARCH_COUCHBASE_TIMEOUT_MS`: how long a call may take; 5 minutes when missing, `0` for no limit. */
-  @Field('leyyo.core.Integer | undefined') timeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  timeoutMs: number | undefined;
   /**
    * `SEARCH_COUCHBASE_EAGER`: the engine opens at start; off when missing (it opens on its first call).
    * `SEARCH_EAGER` wins over it.
    */
-  @Field('boolean | undefined') override eager: boolean | undefined = undefined;
+  @Field('boolean | undefined')
+  override eager: boolean | undefined = undefined;
 }

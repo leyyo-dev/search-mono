@@ -13,7 +13,8 @@ export class SearchMigrateConfig {
    * `SEARCH_MIGRATE_ON_START` (`leyyo start --migrate`): applies the pending migrations of every
    * attached search engine at bootstrap, once it is open and before anything serves.
    */
-  @Field('boolean') onStart = false;
+  @Field('boolean')
+  onStart = false;
 }
 
 /** Whether the seeds of the search engines run at start, `SEARCH_SEED_*`. */
@@ -24,5 +25,6 @@ export class SearchSeedConfig {
    * every attached search engine at the end of bootstrap, after the migrations, before anything
    * serves.
    */
-  @Field('boolean') onStart = false;
+  @Field('boolean')
+  onStart = false;
 }

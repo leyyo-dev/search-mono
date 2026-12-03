@@ -27,12 +27,16 @@ export interface SearchRedisOptions extends CacheRedisOptions, SearchOptions {
 })
 export class SearchRedisConfig extends CacheRedisConfig implements SearchRedisOptions {
   /** `SEARCH_REDIS_KEY_PREFIX`: the start of every key and index; `search:` when missing. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() keyPrefix: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  keyPrefix: string | undefined;
   /** `SEARCH_REDIS_TIMEOUT_MS`: how long a call may take; 5 minutes when missing, `0` for no limit. */
-  @Field('leyyo.core.Integer | undefined') timeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  timeoutMs: number | undefined;
   /**
    * `SEARCH_REDIS_EAGER`: the engine opens at start; off when missing (it opens on its first call).
    * `SEARCH_EAGER` wins over it.
    */
-  @Field('boolean | undefined') override eager: boolean | undefined = undefined;
+  @Field('boolean | undefined')
+  override eager: boolean | undefined = undefined;
 }

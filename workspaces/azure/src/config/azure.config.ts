@@ -58,16 +58,25 @@ export class SearchAzureConfig
   implements SearchAzureConf
 {
   /** `SEARCH_AZURE_ENDPOINT`: the endpoint of the search service. */
-  @Field('leyyo.core.PlainText') @Sealed() endpoint!: string;
+  @Field('leyyo.core.PlainText')
+  @Sealed()
+  endpoint!: string;
   /** `SEARCH_AZURE_API_KEY`: an admin key of the service; the Entra ID options without it. */
-  @Field('leyyo.core.PlainText | undefined') @Secret() @Sealed() apiKey: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Secret()
+  @Sealed()
+  apiKey: string | undefined;
   /** `SEARCH_AZURE_TIMEOUT_MS`: how long a call may take; 5 minutes when missing, `0` for no limit. */
-  @Field('leyyo.core.Integer | undefined') timeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  timeoutMs: number | undefined;
   /**
    * `SEARCH_AZURE_EAGER`: the engine opens at start; off when missing (it opens on its first call).
    * `SEARCH_EAGER` wins over it.
    */
-  @Field('boolean | undefined') eager: boolean | undefined;
+  @Field('boolean | undefined')
+  eager: boolean | undefined;
   /** `SEARCH_AZURE_INSECURE_REASON`: the exception from the transport policy, with its reason. */
-  @Field(TransportInsecureConfig) @Sealed() insecure!: TransportInsecureConfig;
+  @Field(TransportInsecureConfig)
+  @Sealed()
+  insecure!: TransportInsecureConfig;
 }

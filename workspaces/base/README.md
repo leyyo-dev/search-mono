@@ -41,7 +41,8 @@ import { InjectSearch, SearchMemory, type SearchBase } from '@leyyo/search';
 SearchMemory.named('catalog').configure({}); // `main` without a name
 
 class ProductSearch {
-  @InjectSearch('catalog') accessor catalog!: SearchBase;
+  @InjectSearch('catalog')
+  accessor catalog!: SearchBase;
 
   async start(): Promise<void> {
     await this.catalog.ensureIndex('products', {

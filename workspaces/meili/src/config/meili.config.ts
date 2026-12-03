@@ -36,16 +36,25 @@ export interface SearchMeiliOptions extends SearchOptions {
 @Config(SEARCH_MEILI_CONFIG, { prefix: 'SEARCH_MEILI', onDemand: true })
 export class SearchMeiliConfig implements SearchMeiliOptions {
   /** `SEARCH_MEILI_URL`: the address of the server. */
-  @Field('leyyo.core.PlainText') @Sealed() url!: string;
+  @Field('leyyo.core.PlainText')
+  @Sealed()
+  url!: string;
   /** `SEARCH_MEILI_API_KEY`: the API key; missing for a server without one. */
-  @Field('leyyo.core.PlainText | undefined') @Secret() @Sealed() apiKey: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Secret()
+  @Sealed()
+  apiKey: string | undefined;
   /** `SEARCH_MEILI_TIMEOUT_MS`: how long a call may take; 5 minutes when missing, `0` for no limit. */
-  @Field('leyyo.core.Integer | undefined') timeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  timeoutMs: number | undefined;
   /**
    * `SEARCH_MEILI_EAGER`: the engine opens at start; off when missing (it opens on its first call).
    * `SEARCH_EAGER` wins over it.
    */
-  @Field('boolean | undefined') eager: boolean | undefined;
+  @Field('boolean | undefined')
+  eager: boolean | undefined;
   /** `SEARCH_MEILI_INSECURE_REASON`: the exception from the transport policy, with its reason. */
-  @Field(TransportInsecureConfig) @Sealed() insecure!: TransportInsecureConfig;
+  @Field(TransportInsecureConfig)
+  @Sealed()
+  insecure!: TransportInsecureConfig;
 }

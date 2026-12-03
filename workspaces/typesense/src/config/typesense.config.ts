@@ -36,16 +36,25 @@ export interface SearchTypesenseOptions extends SearchOptions {
 @Config(SEARCH_TYPESENSE_CONFIG, { prefix: 'SEARCH_TYPESENSE', onDemand: true })
 export class SearchTypesenseConfig implements SearchTypesenseOptions {
   /** `SEARCH_TYPESENSE_NODES`: the addresses of the nodes, separated by `;`. */
-  @Field('List<leyyo.core.PlainText>') @Sealed() nodes!: string[];
+  @Field('List<leyyo.core.PlainText>')
+  @Sealed()
+  nodes!: string[];
   /** `SEARCH_TYPESENSE_API_KEY`: the API key. */
-  @Field('leyyo.core.PlainText') @Secret() @Sealed() apiKey!: string;
+  @Field('leyyo.core.PlainText')
+  @Secret()
+  @Sealed()
+  apiKey!: string;
   /** `SEARCH_TYPESENSE_TIMEOUT_MS`: how long a call may take; 5 minutes when missing, `0` for no limit. */
-  @Field('leyyo.core.Integer | undefined') timeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  timeoutMs: number | undefined;
   /**
    * `SEARCH_TYPESENSE_EAGER`: the engine opens at start; off when missing (it opens on its first call).
    * `SEARCH_EAGER` wins over it.
    */
-  @Field('boolean | undefined') eager: boolean | undefined;
+  @Field('boolean | undefined')
+  eager: boolean | undefined;
   /** `SEARCH_TYPESENSE_INSECURE_REASON`: the exception from the transport policy, with its reason. */
-  @Field(TransportInsecureConfig) @Sealed() insecure!: TransportInsecureConfig;
+  @Field(TransportInsecureConfig)
+  @Sealed()
+  insecure!: TransportInsecureConfig;
 }

@@ -33,24 +33,33 @@ export interface SearchFuseOptions extends SearchOptions {
 @Config(SEARCH_FUSE_CONFIG, { prefix: 'SEARCH_FUSE', onDemand: true })
 export class SearchFuseConfig implements SearchFuseOptions {
   /** `SEARCH_FUSE_THRESHOLD`: how far a word may be off, `0` to `1`; `0.2` when missing. */
-  @Field('number | undefined') threshold: number | undefined;
+  @Field('number | undefined')
+  threshold: number | undefined;
   /** `SEARCH_FUSE_DISTANCE`: how far from `location` a match may be. */
-  @Field('leyyo.core.Integer | undefined') distance: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  distance: number | undefined;
   /** `SEARCH_FUSE_LOCATION`: where in a text a match is expected. */
-  @Field('leyyo.core.Integer | undefined') location: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  location: number | undefined;
   /** `SEARCH_FUSE_IGNORE_LOCATION`: whether a match counts wherever it stands; `true` when missing. */
-  @Field('boolean | undefined') ignoreLocation: boolean | undefined;
+  @Field('boolean | undefined')
+  ignoreLocation: boolean | undefined;
   /** `SEARCH_FUSE_IS_CASE_SENSITIVE`: whether the case of letters counts. */
-  @Field('boolean | undefined') isCaseSensitive: boolean | undefined;
+  @Field('boolean | undefined')
+  isCaseSensitive: boolean | undefined;
   /** `SEARCH_FUSE_IGNORE_DIACRITICS`: whether accents are ignored. */
-  @Field('boolean | undefined') ignoreDiacritics: boolean | undefined;
+  @Field('boolean | undefined')
+  ignoreDiacritics: boolean | undefined;
   /** `SEARCH_FUSE_MIN_MATCH_CHAR_LENGTH`: the fewest letters a match has. */
-  @Field('leyyo.core.Integer | undefined') minMatchCharLength: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  minMatchCharLength: number | undefined;
   /** `SEARCH_FUSE_TIMEOUT_MS`: how long a call may take; 5 minutes when missing, `0` for no limit. */
-  @Field('leyyo.core.Integer | undefined') timeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  timeoutMs: number | undefined;
   /**
    * `SEARCH_FUSE_EAGER`: the engine opens at start; off when missing (it opens on its first call).
    * `SEARCH_EAGER` wins over it.
    */
-  @Field('boolean | undefined') eager: boolean | undefined;
+  @Field('boolean | undefined')
+  eager: boolean | undefined;
 }

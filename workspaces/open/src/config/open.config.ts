@@ -38,18 +38,29 @@ export interface SearchOpenOptions extends SearchOptions {
 @Config(SEARCH_OPEN_CONFIG, { prefix: 'SEARCH_OPEN', onDemand: true })
 export class SearchOpenConfig implements SearchOpenOptions {
   /** `SEARCH_OPEN_NODES`: the addresses of the nodes, separated by `;`. */
-  @Field('List<leyyo.core.PlainText>') @Sealed() nodes!: string[];
+  @Field('List<leyyo.core.PlainText>')
+  @Sealed()
+  nodes!: string[];
   /** `SEARCH_OPEN_USERNAME`: the user of Basic auth; missing without security. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() username: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  username: string | undefined;
   /** `SEARCH_OPEN_PASSWORD`: the password of the user. */
-  @Field('leyyo.core.PlainText | undefined') @Secret() @Sealed() password: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Secret()
+  @Sealed()
+  password: string | undefined;
   /** `SEARCH_OPEN_TIMEOUT_MS`: how long a call may take; 5 minutes when missing, `0` for no limit. */
-  @Field('leyyo.core.Integer | undefined') timeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  timeoutMs: number | undefined;
   /**
    * `SEARCH_OPEN_EAGER`: the engine opens at start; off when missing (it opens on its first call).
    * `SEARCH_EAGER` wins over it.
    */
-  @Field('boolean | undefined') eager: boolean | undefined;
+  @Field('boolean | undefined')
+  eager: boolean | undefined;
   /** `SEARCH_OPEN_INSECURE_REASON`: the exception from the transport policy, with its reason. */
-  @Field(TransportInsecureConfig) @Sealed() insecure!: TransportInsecureConfig;
+  @Field(TransportInsecureConfig)
+  @Sealed()
+  insecure!: TransportInsecureConfig;
 }

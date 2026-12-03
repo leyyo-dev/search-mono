@@ -14,5 +14,6 @@ export class SearchConfig {
    * `SEARCH_EAGER`: every engine opens at start (`true`) or on its first call (`false`); when
    * unset each engine's own `eager` decides (off by default, on for the memory engine).
    */
-  @Field('boolean | undefined') eager: boolean | undefined;
+  @Field('boolean | undefined')
+  eager: boolean | undefined;
 }

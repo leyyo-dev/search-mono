@@ -29,18 +29,28 @@ export interface SearchFlexOptions extends SearchOptions {
 @Config(SEARCH_FLEX_CONFIG, { prefix: 'SEARCH_FLEX', onDemand: true })
 export class SearchFlexConfig implements SearchFlexOptions {
   /** `SEARCH_FLEX_PRESET`: a preset of FlexSearch. */
-  @Field('leyyo.search.flex.FlexPreset | undefined') @Sealed() preset: FlexPreset | undefined;
+  @Field('leyyo.search.flex.FlexPreset | undefined')
+  @Sealed()
+  preset: FlexPreset | undefined;
   /** `SEARCH_FLEX_TOKENIZE`: how words are matched; `forward` when missing. */
-  @Field('leyyo.search.flex.FlexTokenize | undefined') @Sealed() tokenize: FlexTokenize | undefined;
+  @Field('leyyo.search.flex.FlexTokenize | undefined')
+  @Sealed()
+  tokenize: FlexTokenize | undefined;
   /** `SEARCH_FLEX_RESOLUTION`: how many steps of relevance FlexSearch scores in. */
-  @Field('leyyo.core.Integer | undefined') @Sealed() resolution: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  @Sealed()
+  resolution: number | undefined;
   /** `SEARCH_FLEX_RTL`: whether the texts are written right to left. */
-  @Field('boolean | undefined') @Sealed() rtl: boolean | undefined;
+  @Field('boolean | undefined')
+  @Sealed()
+  rtl: boolean | undefined;
   /** `SEARCH_FLEX_TIMEOUT_MS`: how long a call may take; 5 minutes when missing, `0` for no limit. */
-  @Field('leyyo.core.Integer | undefined') timeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  timeoutMs: number | undefined;
   /**
    * `SEARCH_FLEX_EAGER`: the engine opens at start; off when missing (it opens on its first call).
    * `SEARCH_EAGER` wins over it.
    */
-  @Field('boolean | undefined') eager: boolean | undefined;
+  @Field('boolean | undefined')
+  eager: boolean | undefined;
 }

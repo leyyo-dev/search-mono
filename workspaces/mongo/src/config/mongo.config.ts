@@ -35,14 +35,19 @@ export interface SearchMongoOptions extends DocumentMongodbOptions, SearchOption
 })
 export class SearchMongoConfig extends DocumentMongodbConfig implements SearchMongoOptions {
   /** `SEARCH_MONGO_INDEX_WAIT_MS`: how long the engine waits for Atlas Search; 60 s when missing. */
-  @Field('leyyo.core.Integer | undefined') indexWaitMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  indexWaitMs: number | undefined;
   /** `SEARCH_MONGO_PREFIX`: the start of the name of every collection; `search_` when missing. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() prefix: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  prefix: string | undefined;
   /** `SEARCH_MONGO_TIMEOUT_MS`: how long a call may take; 5 minutes when missing, `0` for no limit. */
-  @Field('leyyo.core.Integer | undefined') timeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  timeoutMs: number | undefined;
   /**
    * `SEARCH_MONGO_EAGER`: the engine opens at start; off when missing (it opens on its first call).
    * `SEARCH_EAGER` wins over it.
    */
-  @Field('boolean | undefined') override eager: boolean | undefined = undefined;
+  @Field('boolean | undefined')
+  override eager: boolean | undefined = undefined;
 }

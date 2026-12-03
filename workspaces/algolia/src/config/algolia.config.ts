@@ -23,14 +23,21 @@ export interface SearchAlgoliaOptions extends SearchOptions {
 @Config(SEARCH_ALGOLIA_CONFIG, { prefix: 'SEARCH_ALGOLIA', onDemand: true })
 export class SearchAlgoliaConfig implements SearchAlgoliaOptions {
   /** `SEARCH_ALGOLIA_APP_ID`: the id of the Algolia application. */
-  @Field('leyyo.core.PlainText') @Sealed() appId!: string;
+  @Field('leyyo.core.PlainText')
+  @Sealed()
+  appId!: string;
   /** `SEARCH_ALGOLIA_API_KEY`: the API key. */
-  @Field('leyyo.core.PlainText') @Secret() @Sealed() apiKey!: string;
+  @Field('leyyo.core.PlainText')
+  @Secret()
+  @Sealed()
+  apiKey!: string;
   /** `SEARCH_ALGOLIA_TIMEOUT_MS`: how long a call may take; 5 minutes when missing, `0` for no limit. */
-  @Field('leyyo.core.Integer | undefined') timeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  timeoutMs: number | undefined;
   /**
    * `SEARCH_ALGOLIA_EAGER`: the engine opens at start; off when missing (it opens on its first call).
    * `SEARCH_EAGER` wins over it.
    */
-  @Field('boolean | undefined') eager: boolean | undefined;
+  @Field('boolean | undefined')
+  eager: boolean | undefined;
 }

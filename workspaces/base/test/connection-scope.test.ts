@@ -24,7 +24,8 @@ afterEach(async () => {
 
 @Config('search.test.ScopedMemoryConfig', { prefix: 'SEARCH_SCOPED_MEMORY', onDemand: true })
 class ScopedMemoryConfig implements SearchOptions {
-  @Field('leyyo.core.Integer') timeoutMs!: number;
+  @Field('leyyo.core.Integer')
+  timeoutMs!: number;
 }
 
 /**
