@@ -7,12 +7,15 @@ import {
   healthChecks,
   OnBootstrap,
   OnShutdown,
+  timeLimits,
+  type HookCall,
 } from '@leyyo/core';
 import { SearchUnavailableError } from './search-unavailable.error.ts';
 import type { SearchBase } from './base.ts';
 import { searches } from './pool.ts';
 
 const log = logger.named('leyyo.search.SearchHost');
+const DEFAULT_SHUTDOWN_MS = 10_000;
 
 // The pool with the methods the package uses itself.
 
@@ -61,18 +64,31 @@ export class SearchHost {
   /**
    * Closes every connection; one that fails to close does not keep the others open, and its error
    * is logged.
+   * One that does not close within half the hook's time (5 s when called outside the lifecycle) is
+   * named in a warning with its area and connection; the others go on.
    */
   @OnShutdown()
-  async close(): Promise<void> {
+  async close(call?: HookCall): Promise<void> {
     connections.stop('search');
-    const list = searches.list();
-    const results = await Promise.allSettled(list.map((d) => d.close()));
-    // A failed close may lose data (a store that writes on close); it is never silent.
-    results.forEach((r, index) => {
-      if (r.status === 'rejected') {
-        log.warn('a search engine failed to close', r.reason, { engine: list[index]?.name });
-      }
-    });
+    // Half the hook's time per connection: a hung one is named here before the lifecycle gives up.
+    const timeoutMs = Math.max(1, Math.floor((call?.timeoutMs ?? DEFAULT_SHUTDOWN_MS) / 2));
+    await Promise.all(
+      searches.list().map(async (connection) => {
+        // A failed close may lose data (a store that writes on close); it is never silent.
+        const disconnecting = Promise.resolve()
+          .then(() => connection.close())
+          .catch((e: unknown) => {
+            log.warn('a search engine failed to close', e, { engine: connection.name });
+          });
+        if (await timeLimits.outlasts(disconnecting, timeoutMs)) {
+          log.warn('a search engine did not close in time', {
+            area: 'search',
+            connection: connection.name,
+            timeoutMs,
+          });
+        }
+      }),
+    );
   }
 
   /** A non-critical check per connection, registered once per process. */

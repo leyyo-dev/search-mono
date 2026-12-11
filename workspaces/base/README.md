@@ -275,8 +275,9 @@ SearchMemory.named('scratch').configure({ eager: false }); // opens on its first
   of every engine, the memory engine's default included: `true` opens every engine at bootstrap,
   `false` leaves every engine for its first call. Turn it on where a wrong secret should stop the
   start rather than fail the first search.
-- An engine not yet open is healthy: its check `search-<name>` answers `UP` with
-  `{ connection: 'idle' }` and does not open it, so readiness never waits for it (search-t369).
+- An optional engine not yet open is healthy: its check `search-<name>` answers `UP` with
+  `{ connection: 'idle' }` and does not open it. A required one (the default) is opened by its
+  check, so a server that is down reads `DOWN` before the first call (search-t369).
 - `.native` of an engine that has not opened yet throws `leyyo.search.not-open`, whose hint says
   how it opens: await `engine.connect()` first, read it after a call, or make the engine eager. The
   memory engine is eager by default, so its `native` reads right after the start.
@@ -340,7 +341,8 @@ it (`@InjectSearch`).
 ## Health and metrics
 
 `SearchHost` gives every engine a non-critical health check, `search-<name>` (`ping()` once the
-engine is open; `UP` with `{ connection: 'idle' }` before), through `healthChecks` of `@leyyo/core`,
+engine is open; before, `UP` with `{ connection: 'idle' }` for an optional engine, while a
+required one is opened by the check), through `healthChecks` of `@leyyo/core`,
 and `searchMetrics` measures the operations through `metricFactory` of `@leyyo/core`, in the base,
 so every driver is covered:
 

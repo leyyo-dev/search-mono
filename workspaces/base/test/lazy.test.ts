@@ -91,10 +91,11 @@ describe('an engine opened on its first call', () => {
     await on.close();
   });
 
-  test('[search-t369] the health check of an idle engine is UP with connection idle and does not open it; once opened, it pings', async () => {
+  test('[search-t369] the health check of an idle optional engine is UP with connection idle and does not open it; once opened, it pings; an idle required one is opened by its check', async () => {
     const infra = testTool.infra();
     config.load({ sources: [testTool.source()] });
-    const lazy = FakeEngine.create('lazy').configure({}).attach();
+    const lazy = FakeEngine.create('lazy').configure({}).optional().attach();
+    const needed = FakeEngine.create('needed').configure({}).attach();
     const host = new SearchHost();
     await host.connect();
     try {
@@ -114,6 +115,14 @@ describe('an engine opened on its first call', () => {
       await check?.check(new AbortController().signal);
       assert.equal(ping.mock.calls.length, 1);
       assert.equal(lazy.opened.length, 1);
+      // A required engine left idle is opened by its check, so a server that is down reads DOWN.
+      assert.equal(needed.isConnected, false);
+      const neededCheck = infra.checks.get('search-needed');
+      assert.ok(neededCheck !== undefined);
+      // The check resolves (UP) with what the ping gives, nothing.
+      assert.equal(await neededCheck.check(new AbortController().signal), undefined);
+      assert.equal(needed.opened.length, 1);
+      assert.equal(needed.isConnected, true);
     } finally {
       await host.close();
     }

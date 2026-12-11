@@ -109,6 +109,29 @@ describe('host', () => {
     assert.notEqual(failed[0]?.error, undefined);
   });
 
+  test('[search-t418] a connection that does not close in time is named in a warning; the others still close', async () => {
+    const hung = FakeEngine.create('hung').configure({}).attach();
+    const other = FakeEngine.create('other').configure({}).attach();
+    await hung.connect();
+    await other.connect();
+    vi.spyOn(hung, 'close').mockReturnValue(new Promise<void>(() => undefined));
+    const lines = logger.$testCapture();
+    try {
+      const signal = new AbortController().signal;
+      await new SearchHost().close({ stage: 'shutdown', signal, timeoutMs: 20 });
+    } finally {
+      logger.$testReset();
+      vi.restoreAllMocks();
+    }
+    assert.equal(other.isConnected, false);
+    const late = lines.filter((l) => l.level === 'warn');
+    assert.equal(late.length, 1);
+    testMatch.like(late[0], {
+      message: 'a search engine did not close in time',
+      fields: { area: 'search', connection: 'hung', timeoutMs: 10 },
+    });
+  });
+
   test('[search-t122] a client that opens after the timeout of connect is closed when it arrives', async () => {
     const engine = FakeEngine.create('late').configure({ timeoutMs: 10 }).attach();
     let release = (): void => undefined;
