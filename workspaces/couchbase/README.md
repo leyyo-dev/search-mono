@@ -25,6 +25,7 @@
 🟩 full-text-search
 🟩 couchbase
 🟩 experimental
+🟩 node-only
 
 🟦 typescript
 
@@ -32,6 +33,8 @@
 🟥 x-mr-child
 
 Stability: experimental, no stability promise yet.
+
+Runtime: Node.js only (@leyyo/document-couchbase).
 
 # @leyyo/search-couchbase
 
