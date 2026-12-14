@@ -1,0 +1,7 @@
+{
+  "leyyo.search.algolia.SearchAlgoliaConfig": "2.0.0",
+  "leyyo.search.algolia.SearchAlgoliaConfig.apiKey": "2.0.0",
+  "leyyo.search.algolia.SearchAlgoliaConfig.appId": "2.0.0",
+  "leyyo.search.algolia.SearchAlgoliaConfig.eager": "2.0.0",
+  "leyyo.search.algolia.SearchAlgoliaConfig.timeoutMs": "2.0.0"
+}

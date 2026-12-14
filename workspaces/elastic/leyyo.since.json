@@ -1,0 +1,10 @@
+{
+  "leyyo.search.elastic.SearchElasticConfig": "2.0.0",
+  "leyyo.search.elastic.SearchElasticConfig.apiKey": "2.0.0",
+  "leyyo.search.elastic.SearchElasticConfig.eager": "2.0.0",
+  "leyyo.search.elastic.SearchElasticConfig.insecure": "2.0.0",
+  "leyyo.search.elastic.SearchElasticConfig.nodes": "2.0.0",
+  "leyyo.search.elastic.SearchElasticConfig.password": "2.0.0",
+  "leyyo.search.elastic.SearchElasticConfig.timeoutMs": "2.0.0",
+  "leyyo.search.elastic.SearchElasticConfig.username": "2.0.0"
+}

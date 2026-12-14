@@ -1,0 +1,7 @@
+{
+  "leyyo.search.orama.SearchOramaConfig": "2.0.0",
+  "leyyo.search.orama.SearchOramaConfig.eager": "2.0.0",
+  "leyyo.search.orama.SearchOramaConfig.language": "2.0.0",
+  "leyyo.search.orama.SearchOramaConfig.timeoutMs": "2.0.0",
+  "leyyo.search.orama.SearchOramaConfig.tolerance": "2.0.0"
+}

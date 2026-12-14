@@ -1,0 +1,8 @@
+{
+  "leyyo.search.typesense.SearchTypesenseConfig": "2.0.0",
+  "leyyo.search.typesense.SearchTypesenseConfig.apiKey": "2.0.0",
+  "leyyo.search.typesense.SearchTypesenseConfig.eager": "2.0.0",
+  "leyyo.search.typesense.SearchTypesenseConfig.insecure": "2.0.0",
+  "leyyo.search.typesense.SearchTypesenseConfig.nodes": "2.0.0",
+  "leyyo.search.typesense.SearchTypesenseConfig.timeoutMs": "2.0.0"
+}

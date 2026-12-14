@@ -1,0 +1,12 @@
+{
+  "leyyo.search.fuse.SearchFuseConfig": "2.0.0",
+  "leyyo.search.fuse.SearchFuseConfig.distance": "2.0.0",
+  "leyyo.search.fuse.SearchFuseConfig.eager": "2.0.0",
+  "leyyo.search.fuse.SearchFuseConfig.ignoreDiacritics": "2.0.0",
+  "leyyo.search.fuse.SearchFuseConfig.ignoreLocation": "2.0.0",
+  "leyyo.search.fuse.SearchFuseConfig.isCaseSensitive": "2.0.0",
+  "leyyo.search.fuse.SearchFuseConfig.location": "2.0.0",
+  "leyyo.search.fuse.SearchFuseConfig.minMatchCharLength": "2.0.0",
+  "leyyo.search.fuse.SearchFuseConfig.threshold": "2.0.0",
+  "leyyo.search.fuse.SearchFuseConfig.timeoutMs": "2.0.0"
+}

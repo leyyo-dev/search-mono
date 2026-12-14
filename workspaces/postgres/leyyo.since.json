@@ -1,0 +1,7 @@
+{
+  "leyyo.search.postgres.SearchPostgresConfig": "2.0.0",
+  "leyyo.search.postgres.SearchPostgresConfig.eager": "2.0.0",
+  "leyyo.search.postgres.SearchPostgresConfig.prefix": "2.0.0",
+  "leyyo.search.postgres.SearchPostgresConfig.schema": "2.0.0",
+  "leyyo.search.postgres.SearchPostgresConfig.timeoutMs": "2.0.0"
+}

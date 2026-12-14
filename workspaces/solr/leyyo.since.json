@@ -1,0 +1,10 @@
+{
+  "leyyo.search.solr.SearchSolrConfig": "2.0.0",
+  "leyyo.search.solr.SearchSolrConfig.eager": "2.0.0",
+  "leyyo.search.solr.SearchSolrConfig.insecure": "2.0.0",
+  "leyyo.search.solr.SearchSolrConfig.password": "2.0.0",
+  "leyyo.search.solr.SearchSolrConfig.timeoutMs": "2.0.0",
+  "leyyo.search.solr.SearchSolrConfig.token": "2.0.0",
+  "leyyo.search.solr.SearchSolrConfig.url": "2.0.0",
+  "leyyo.search.solr.SearchSolrConfig.username": "2.0.0"
+}

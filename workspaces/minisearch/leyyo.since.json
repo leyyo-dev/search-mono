@@ -1,0 +1,8 @@
+{
+  "leyyo.search.minisearch.SearchMinisearchConfig": "2.0.0",
+  "leyyo.search.minisearch.SearchMinisearchConfig.eager": "2.0.0",
+  "leyyo.search.minisearch.SearchMinisearchConfig.fuzzy": "2.0.0",
+  "leyyo.search.minisearch.SearchMinisearchConfig.maxFuzzy": "2.0.0",
+  "leyyo.search.minisearch.SearchMinisearchConfig.prefix": "2.0.0",
+  "leyyo.search.minisearch.SearchMinisearchConfig.timeoutMs": "2.0.0"
+}

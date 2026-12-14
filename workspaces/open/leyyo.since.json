@@ -1,0 +1,9 @@
+{
+  "leyyo.search.open.SearchOpenConfig": "2.0.0",
+  "leyyo.search.open.SearchOpenConfig.eager": "2.0.0",
+  "leyyo.search.open.SearchOpenConfig.insecure": "2.0.0",
+  "leyyo.search.open.SearchOpenConfig.nodes": "2.0.0",
+  "leyyo.search.open.SearchOpenConfig.password": "2.0.0",
+  "leyyo.search.open.SearchOpenConfig.timeoutMs": "2.0.0",
+  "leyyo.search.open.SearchOpenConfig.username": "2.0.0"
+}

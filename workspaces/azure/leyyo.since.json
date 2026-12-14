@@ -1,0 +1,8 @@
+{
+  "leyyo.search.azure.SearchAzureConfig": "2.0.0",
+  "leyyo.search.azure.SearchAzureConfig.apiKey": "2.0.0",
+  "leyyo.search.azure.SearchAzureConfig.eager": "2.0.0",
+  "leyyo.search.azure.SearchAzureConfig.endpoint": "2.0.0",
+  "leyyo.search.azure.SearchAzureConfig.insecure": "2.0.0",
+  "leyyo.search.azure.SearchAzureConfig.timeoutMs": "2.0.0"
+}

@@ -1,0 +1,7 @@
+{
+  "leyyo.search.couchbase.SearchCouchbaseConfig": "2.0.0",
+  "leyyo.search.couchbase.SearchCouchbaseConfig.eager": "2.0.0",
+  "leyyo.search.couchbase.SearchCouchbaseConfig.prefix": "2.0.0",
+  "leyyo.search.couchbase.SearchCouchbaseConfig.timeoutMs": "2.0.0",
+  "leyyo.search.couchbase.SearchCouchbaseConfig.waitMs": "2.0.0"
+}

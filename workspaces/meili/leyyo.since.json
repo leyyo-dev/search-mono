@@ -1,0 +1,8 @@
+{
+  "leyyo.search.meili.SearchMeiliConfig": "2.0.0",
+  "leyyo.search.meili.SearchMeiliConfig.apiKey": "2.0.0",
+  "leyyo.search.meili.SearchMeiliConfig.eager": "2.0.0",
+  "leyyo.search.meili.SearchMeiliConfig.insecure": "2.0.0",
+  "leyyo.search.meili.SearchMeiliConfig.timeoutMs": "2.0.0",
+  "leyyo.search.meili.SearchMeiliConfig.url": "2.0.0"
+}
