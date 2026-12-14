@@ -1,4 +1,6 @@
 import { afterEach, describe, test, vi } from 'vitest';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { strict as assert } from 'node:assert';
 import { config, ConfigLoadError, envSource, registry, Sealed } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
@@ -61,6 +63,34 @@ describe('Manticore Search', { timeout: 60_000 }, () => {
       .attach();
     await assert.rejects(engine.connect(), SearchUnavailableError);
     assert.equal(engine.isConnected, false);
+  });
+
+  test('[search-t420] an ok answer that is no JSON fails as SearchEngineError of its own, never a wrapped SyntaxError', async () => {
+    const server = createServer((request, response) => {
+      let body = '';
+      request.on('data', (c: Buffer) => (body += c.toString()));
+      request.on('end', () => {
+        // A page of a proxy in front of the engine.
+        const isPing = body.includes('SHOW VERSION');
+        response.writeHead(200, { 'content-type': isPing ? 'application/json' : 'text/html' });
+        response.end(isPing ? '[{"data":[]}]' : '<html>secret page');
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    const engine = SearchManticore.create('no-json')
+      .configure({ url: `http://127.0.0.1:${String(port)}` })
+      .attach();
+    try {
+      await engine.connect();
+      const error = await testTool.rejectionOf(engine.hasIndex('docs'));
+      assert.ok(error instanceof SearchEngineError);
+      // Made here, not wrapped from the SyntaxError, whose message holds a part of the body.
+      testMatch.same(error.params, { engine: 'no-json', op: 'has-index', reason: 'no-json' });
+    } finally {
+      await engine.close();
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 
   test.skipIf(url === undefined)(

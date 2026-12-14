@@ -2,6 +2,7 @@ import { type HookSet, networkErrors, transportPolicy } from '@leyyo/core';
 import { createHash } from 'node:crypto';
 import {
   SearchBase,
+  SearchEngineError,
   SearchQueryError,
   SearchQuotaError,
   SearchTimeoutError,
@@ -570,13 +571,29 @@ export class SearchManticore extends SearchBase<ManticoreClient, SearchManticore
       null,
       null,
     );
-    const answer: unknown = response.text === '' ? [] : JSON.parse(response.text);
+    const answer = this._answerOf(op, response.text);
     const results = (Array.isArray(answer) ? answer : [answer]) as SqlResult[];
     const failed = results.find((r) => typeof r.error === 'string' && r.error !== '');
     if (failed !== undefined) {
       throw new SearchQueryError({ engine: this.name, op, reason: failed.error });
     }
     return results;
+  }
+
+  /**
+   * The JSON of an answer of `/sql`; `[]` when it is empty.
+   * @throws {SearchEngineError} for an ok answer that is no JSON (a page of a proxy, a cut body),
+   * without the body, which may hold data.
+   */
+  private _answerOf(op: string, text: string): unknown {
+    if (text === '') {
+      return [];
+    }
+    try {
+      return JSON.parse(text) as unknown;
+    } catch {
+      throw new SearchEngineError({ engine: this.name, op, reason: 'no-json' });
+    }
   }
 
   /** The names of the `text` fields of a shape. */
