@@ -1,7 +1,8 @@
 # leyyo/search-mono design
 
-Status: written 2026-11-07; the base and seven drivers. The decisions are in section 8; what is
-left is in `todo.md`.
+Status: written 2026-11-07 with the base and seven drivers; 16 drivers now (the folders of
+`workspaces/` but `base`, `testing` and `migrate`). The decisions are in section 8; what is left is
+in `docs/todo.md` of leyyo/common-mono.
 
 ## 1. Goal and scope
 
@@ -22,10 +23,14 @@ index, then the store by id (see `docs/todo.md` of leyyo/common-mono, "Search").
 
 Out of scope, for good or for now:
 
-- **Facets, highlights, synonyms, analyzers, ranking rules.** Through `native` (see `todo.md`).
 - **Vectors and hybrid search.** leyyo/vector-mono.
 - **Environment variables.** The application passes the options.
-- **Metrics.** With the infra / OpenTelemetry phase.
+
+Came later, once thought out of scope: facets (`facets` of a search, counts per value over every
+match), highlights (`highlight`, the words of the query marked in the page), synonyms, the
+language of a `text` field (stems and stop words), typo tolerance and the weight of a field
+(`ensureIndex`), and the metrics `search_operations_total` and
+`search_operation_duration_seconds`.
 
 ## 2. Not providers
 
@@ -103,14 +108,16 @@ const { items, total } = await catalog.search('products', {
 - **Conditions** use the names of the list filters: `eq`, `not-eq`, `in`, `not-in` on keywords;
   these and `gt`, `gte`, `lt`, `lte`, `between` on numbers and dates; `eq`, `not-eq` on booleans;
   `includes`, `intersects`, `not-intersects` on arrays; `eq`, `not-eq`, `in`, `not-in` on `id`.
-  They are joined with AND. A document without the field meets the negations in some engines and
+  They are joined with AND, and grouped with `{ or: [...] }` / `{ and: [...] }` (`SearchGroup`),
+  nested as deep as needed. A document without the field meets the negations in some engines and
   not in others.
 - **Sorts** take keyword, number and date fields and `id`; `id` is always the last key, so pages
   are stable. A search without a query and a sort is sorted by `id`.
 - **Pages.** `limit` is 1 to 250 (Typesense's page size), 20 by default; `offset + limit` is at
   most 1000 (the default window of Meilisearch and Algolia). Deeper reads go through `native`.
 - **Writes** wait until the engine shows them to searches (Meilisearch and Algolia tasks,
-  Elasticsearch's refresh), so a read after a write sees it.
+  Elasticsearch's refresh), so a read after a write sees it. A bulk load skips the wait with
+  `isWaiting: false` and sets the size of its requests with `batchSize` (500 by default).
 - **Timeout.** `timeoutMs` limits every call (`SearchTimeoutError`, the connection stays up) and
   the open (`SearchUnavailableError`); 5 minutes by default (`dsr.10.3`), `0` for none, an
   integer up to 2^31-1 (else `leyyo.search.invalid-timeout`). A call that runs out of its time
@@ -125,18 +132,23 @@ const { items, total } = await catalog.search('products', {
 
 ## 5. Errors
 
-| Class                       | Base                      | When                                                        |
-| --------------------------- | ------------------------- | ----------------------------------------------------------- |
-| `SearchUnavailableError`    | `ServiceUnavailableError` | not reachable, connection lost, not open, 502, 503          |
-| `SearchAuthenticationError` | `BaseError`               | credentials refused (401, 403)                              |
-| `SearchQuotaError`          | `TooManyRequestsError`    | a rate limit or quota (429)                                 |
-| `SearchQueryError`          | `BaseError`               | an index the engine does not have, a field it cannot change |
-| `SearchTimeoutError`        | `GatewayTimeoutError`     | a call past `timeoutMs` or the engine's limit (408, 504)    |
-| `SearchEngineError`         | `BaseError`               | anything else, other 5xx answers of the engine              |
+| Class                       | Base                        | When                                                                 |
+| --------------------------- | --------------------------- | -------------------------------------------------------------------- |
+| `SearchUnavailableError`    | `ServiceUnavailableError`   | not reachable, connection lost, not open, 502, 503                   |
+| `SearchAuthenticationError` | `BaseError`                 | credentials refused (401, 403)                                       |
+| `SearchQuotaError`          | `TooManyRequestsError`      | a rate limit or quota (429)                                          |
+| `SearchQueryError`          | `BaseError`                 | an index the engine does not have, a field it cannot change          |
+| `SearchTimeoutError`        | `GatewayTimeoutError`       | a call past `timeoutMs` or the engine's limit (408, 504)             |
+| `SearchEngineError`         | `BaseError`                 | anything else, other 5xx answers of the engine                       |
+| `SearchRequestError`        | `UnprocessableContentError` | a condition, sort or facet of the caller that does not fit the index |
+| `SearchPatternLengthError`  | `UnprocessableContentError` | a `matches` pattern longer than the limit                            |
+| `SearchRegexRefusedError`   | `UnprocessableContentError` | a regular expression where the engine takes none                     |
 
-Mistakes of the code (a wrong name, a document or a condition that does not fit the index, an
-index not declared, a page outside the window) are `DeveloperError`s with keys `leyyo.search.*`,
-thrown before the engine is called.
+Mistakes of the code (a wrong name, a document that does not fit the index, an index not
+declared) are `DeveloperError`s with keys `leyyo.search.*`, thrown before the engine is called. A
+search request comes from the user, so a condition, a sort or a facet that does not fit the index
+is `SearchRequestError` (422), and a `limit` or an `offset` outside the window is corrected to the
+nearest allowed value (`pag.2.7`), which the result gives back.
 
 ## 6. The suite
 
@@ -174,7 +186,7 @@ driver written so far.
    that only reads.
 4. **Dates as epoch milliseconds in every engine**, converted by the base.
 5. **Ids restricted** to what every engine takes as it is.
-6. **Writes wait** for the engine, so reads see them; an option to skip it is in `todo.md`.
+6. **Writes wait** for the engine, so reads see them; `isWaiting: false` skips it for a bulk load.
 7. **Every word must match**, the last as a prefix, in every driver.
 8. **A window of 1000** for `offset + limit` and a page of at most 250.
 9. **A subset of the list operators** that every engine can run; the rest is in `todo.md`.
