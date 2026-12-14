@@ -154,7 +154,9 @@ op: 'eq', values: [true] }, { name: 'year', op: 'gt', values: [2021] }] }]`. `nu
   `snippetWords` cuts a field to that many words around its first match (`…` where it is cut),
   and the text is HTML-escaped before it is marked unless `isHtmlEscaped: false`. The marking is
   done here, the same on every engine: a word of the query, the last one also as a prefix,
-  compared in lower case; the typos and stems an engine also matches are not marked.
+  compared in lower case; the typos and stems an engine also matches are not marked. A tag in the
+  text (`<b>`, `</b>`, `<a href="x">`) is no word and is kept whole, so a snippet never ends
+  inside one (search-t419).
 - Without a sort a search with a query gives the best matches first; one without a query is sorted
   by `id`. `limit` is 1 to 250 (20 by default), `offset + limit` at most 1000; a value outside is
   corrected to the nearest allowed one and the search goes on (the `pag` rule), and the result

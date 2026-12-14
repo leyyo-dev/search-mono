@@ -21,8 +21,12 @@ export interface SearchHighlighter {
   ): SearchHighlights;
 }
 
-/** A word: letters and digits with their combining marks, as `searchMatcher.words` splits them. */
-const WORD = /[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu;
+/**
+ * A tag of the text (`<b>`, `</b>`, `<a href="x">`, `<br/>`), or a word: letters and digits with
+ * their combining marks, as `searchMatcher.words` splits them. A tag is kept whole, never a word,
+ * so a snippet never ends inside one (search-15). A `<` with a space after it is no tag.
+ */
+const TOKEN = /(<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>)|[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu;
 const HTML: Readonly<Record<string, string>> = {
   '&': '&amp;',
   '<': '&lt;',
@@ -82,14 +86,14 @@ class SearchHighlighterImpl implements SearchHighlighter {
     const post = highlight.post ?? '</em>';
     const escape = (part: string): string =>
       highlight.isHtmlEscaped === false ? part : part.replace(/[&<>"']/g, (c) => HTML[c] ?? c);
-    // The text in parts: words and what is between them.
+    // The text in parts: words, whole tags and what is between them.
     const parts: { readonly text: string; readonly isWord: boolean }[] = [];
     let at = 0;
-    for (const found of text.matchAll(WORD)) {
+    for (const found of text.matchAll(TOKEN)) {
       if (found.index > at) {
         parts.push({ text: text.slice(at, found.index), isWord: false });
       }
-      parts.push({ text: found[0], isWord: true });
+      parts.push({ text: found[0], isWord: found[1] === undefined });
       at = found.index + found[0].length;
     }
     if (at < text.length) {

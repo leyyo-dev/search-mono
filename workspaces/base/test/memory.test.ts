@@ -253,4 +253,29 @@ describe('wildcard patterns', () => {
     assert.equal(like('', '*'), true);
     assert.equal(like('a*b?c', '*a*'), true);
   });
+
+  test('[search-t419] a snippet keeps a tag of the text whole: never a word, never cut in two', async () => {
+    const engine = SearchMemory.create('tags').configure({}).attach();
+    await engine.connect();
+    await engine.ensureIndex('docs', { fields: { title: 'text' } });
+    await engine.upsert('docs', [
+      { id: 'a', title: 'alpha <b>harbor</b> beta gamma' },
+      { id: 'b', title: 'a < b and c > d harbor' },
+    ]);
+    const found = await engine.search('docs', {
+      query: 'harbor',
+      highlight: { pre: '[', post: ']', snippetWords: 2 },
+    });
+    testMatch.same(found.highlights, {
+      // Before: `… [harbor]&lt;/b …`, the tag cut after its name.
+      a: { title: '… [harbor]&lt;/b&gt; beta …' },
+      b: { title: '… [harbor]' },
+    });
+    const b = await engine.search('docs', { query: 'b', highlight: { pre: '[', post: ']' } });
+    // `b` inside a tag is no word of the text (`beta` matches as the prefix); after `< ` it is.
+    testMatch.same(b.highlights, {
+      a: { title: 'alpha &lt;b&gt;harbor&lt;/b&gt; [beta] gamma' },
+      b: { title: 'a &lt; [b] and c &gt; d harbor' },
+    });
+  });
 });
