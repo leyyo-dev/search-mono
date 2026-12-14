@@ -1,0 +1,7 @@
+{
+  "leyyo.search.mongo.SearchMongoConfig": "2.0.0",
+  "leyyo.search.mongo.SearchMongoConfig.eager": "2.0.0",
+  "leyyo.search.mongo.SearchMongoConfig.indexWaitMs": "2.0.0",
+  "leyyo.search.mongo.SearchMongoConfig.prefix": "2.0.0",
+  "leyyo.search.mongo.SearchMongoConfig.timeoutMs": "2.0.0"
+}

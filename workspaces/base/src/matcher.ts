@@ -74,6 +74,7 @@ class SearchMatcherImpl implements SearchMatcher {
    * Whether a text matches a pattern of `*` (any text) and `?` (one character, by code point),
    * every other character as it is: two pointers that go back only to the last `*`, so a pattern
    * costs at most its length times the text's, never a backtracking blow-up.
+   * @see Unicode
    */
   private _isLike(text: string, clause: SearchClause): boolean {
     const pattern = this._patternOf(clause);

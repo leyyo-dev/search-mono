@@ -1,0 +1,10 @@
+{
+  "leyyo.search.manticore.SearchManticoreConfig": "2.0.0",
+  "leyyo.search.manticore.SearchManticoreConfig.eager": "2.0.0",
+  "leyyo.search.manticore.SearchManticoreConfig.insecure": "2.0.0",
+  "leyyo.search.manticore.SearchManticoreConfig.password": "2.0.0",
+  "leyyo.search.manticore.SearchManticoreConfig.timeoutMs": "2.0.0",
+  "leyyo.search.manticore.SearchManticoreConfig.token": "2.0.0",
+  "leyyo.search.manticore.SearchManticoreConfig.url": "2.0.0",
+  "leyyo.search.manticore.SearchManticoreConfig.username": "2.0.0"
+}

@@ -715,7 +715,10 @@ export class SearchManticore extends SearchBase<ManticoreClient, SearchManticore
     return String(hash === 0n ? 1n : hash);
   }
 
-  /** The hex of the UTF-8 of a text: compared exactly by Manticore, sorted as code points. */
+  /**
+   * The hex of the UTF-8 of a text: compared exactly by Manticore, sorted as code points.
+   * @see Unicode
+   */
   private _hex(text: string): string {
     return Buffer.from(text).toString('hex');
   }

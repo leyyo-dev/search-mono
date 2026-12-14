@@ -12,6 +12,7 @@ const TEXT_END = '(?![\\s\\S])';
  * (`(?>[\s\S]*abc)`), and the end of the text follows. The first place is the best one for the
  * rest of the pattern, so it matches what the matcher matches, in time linear in the text for each
  * part of the pattern. A run of `*` is one.
+ * @see PCRE
  */
 export class MongoWildcard {
   /** The regular expression of a pattern, anchored to the whole text. */
