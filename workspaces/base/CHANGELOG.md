@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.43 (2026-12-16)
+
+Host starts its connections with connections.startAll (llm-12)
+
 ## 2.0.42 (2026-12-14)
 
 A snippet keeps a tag of the text whole (search-15)
