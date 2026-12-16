@@ -205,7 +205,7 @@ export class FakeEngine extends SearchBase<FakeClient> {
   /** Records the call, waits for `hold`, then throws `next` once or gives the value. */
   private async _next<T>(native: FakeClient, call: string, value: T): Promise<T> {
     if (this.isDropped) {
-      throw new SearchUnavailableError({ engine: this.name, op: call });
+      throw new SearchUnavailableError({ connection: this.name, driver: this.tech, op: call });
     }
     native.calls.push(call);
     const timeLeftMs = this.callTimeLeftMs;

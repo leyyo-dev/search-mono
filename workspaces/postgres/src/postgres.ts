@@ -628,7 +628,13 @@ export class SearchPostgres extends SearchBase<PgPool, SearchPostgresOptions> {
     );
     const parsed = this._parsedOf(result.rows[0]?.comment);
     if (parsed === undefined) {
-      throw new SearchQueryError({ engine: this.name, op, index, reason: 'not-a-search-index' });
+      throw new SearchQueryError({
+        connection: this.name,
+        driver: this.tech,
+        op,
+        index,
+        reason: 'not-a-search-index',
+      });
     }
     return parsed;
   }
@@ -661,7 +667,9 @@ export class SearchPostgres extends SearchBase<PgPool, SearchPostgresOptions> {
     } catch (e) {
       await client.query('ROLLBACK').catch((f: unknown) => {
         broken =
-          f instanceof Error ? f : new SearchEngineError({ engine: this.name, op: 'rollback' });
+          f instanceof Error
+            ? f
+            : new SearchEngineError({ connection: this.name, driver: this.tech, op: 'rollback' });
       });
       throw e;
     } finally {
@@ -816,7 +824,7 @@ export class SearchPostgres extends SearchBase<PgPool, SearchPostgresOptions> {
     const cls =
       SQL_CLASSES.find(([sql]) => e instanceof (sql as typeof SqlQueryError))?.[1] ??
       SearchEngineError;
-    return cls.from(e, { engine: this.name, op });
+    return cls.from(e, { connection: this.name, driver: this.tech, op });
   }
 
   /** The connection parameters of the options: those of `@leyyo/sql-postgres` (`dsr.5.5`). */

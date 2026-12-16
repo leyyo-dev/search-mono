@@ -493,7 +493,8 @@ export function searchSuite(_file: number, target: SearchSuiteTarget): void {
       );
       assert.ok(error instanceof SearchQueryError);
       testMatch.like(error.params, {
-        engine: engine.name,
+        connection: engine.name,
+        driver: engine.tech,
         op: 'search',
       });
     });

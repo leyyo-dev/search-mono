@@ -327,7 +327,7 @@ export class SearchMinisearch extends SearchBase<MiniSearchData, SearchMinisearc
   private _loaded(): typeof MiniSearch {
     if (this._miniClass === undefined) {
       // Only an open engine indexes and searches; MiniSearch is loaded by then.
-      throw new SearchUnavailableError({ engine: this.name, op: 'search' });
+      throw new SearchUnavailableError({ connection: this.name, driver: this.tech, op: 'search' });
     }
     return this._miniClass;
   }
@@ -361,7 +361,13 @@ export class SearchMinisearch extends SearchBase<MiniSearchData, SearchMinisearc
   private _indexOf(native: MiniSearchData, index: string, op: string): MiniSearchIndex {
     const found = native.get(index);
     if (found === undefined) {
-      throw new SearchQueryError({ engine: this.name, op, index, reason: 'no-index' });
+      throw new SearchQueryError({
+        connection: this.name,
+        driver: this.tech,
+        op,
+        index,
+        reason: 'no-index',
+      });
     }
     return found;
   }

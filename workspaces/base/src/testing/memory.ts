@@ -168,7 +168,13 @@ export class SearchMemory extends SearchBase<MemorySearchData> {
   private _indexOf(native: MemorySearchData, index: string, op: string): MemorySearchIndex {
     const found = native.get(index);
     if (found === undefined) {
-      throw new SearchQueryError({ engine: this.name, op, index, reason: 'no-index' });
+      throw new SearchQueryError({
+        connection: this.name,
+        driver: this.tech,
+        op,
+        index,
+        reason: 'no-index',
+      });
     }
     return found;
   }

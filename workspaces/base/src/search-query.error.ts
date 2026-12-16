@@ -6,6 +6,6 @@ import { FQN } from './namespace.ts';
  * filter the engine cannot run.
  */
 @ErrorDef(FQN, {
-  message: 'Search engine {{engine}} could not run the call ({{op}})',
+  message: 'Search engine {{connection}} could not run the call ({{op}})',
 })
 export class SearchQueryError extends BaseError {}

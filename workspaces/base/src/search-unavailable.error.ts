@@ -6,6 +6,6 @@ import { FQN } from './namespace.ts';
  * may help. The only class that marks an optional connection down (503).
  */
 @ErrorDef(FQN, {
-  message: 'Search engine {{engine}} is unavailable ({{op}})',
+  message: 'Search engine {{connection}} is unavailable ({{op}})',
 })
 export class SearchUnavailableError extends ServiceUnavailableError {}

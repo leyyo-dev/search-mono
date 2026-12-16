@@ -55,7 +55,8 @@ export class SearchHost {
       name: engine.name,
       open: () => engine.connect(),
       probe: () => connections.probe(engine),
-      unavailable: () => new SearchUnavailableError({ engine: engine.name, op: 'down' }),
+      unavailable: () =>
+        new SearchUnavailableError({ connection: engine.name, driver: engine.tech, op: 'down' }),
       direction: engine.direction,
       isEager: engine.$leyyo.isEager(),
     };

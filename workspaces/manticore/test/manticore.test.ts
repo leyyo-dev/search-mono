@@ -86,7 +86,12 @@ describe('Manticore Search', { timeout: 60_000 }, () => {
       const error = await testTool.rejectionOf(engine.hasIndex('docs'));
       assert.ok(error instanceof SearchEngineError);
       // Made here, not wrapped from the SyntaxError, whose message holds a part of the body.
-      testMatch.same(error.params, { engine: 'no-json', op: 'has-index', reason: 'no-json' });
+      testMatch.same(error.params, {
+        connection: 'no-json',
+        driver: 'manticore',
+        op: 'has-index',
+        reason: 'no-json',
+      });
     } finally {
       await engine.close();
       await new Promise((resolve) => server.close(resolve));

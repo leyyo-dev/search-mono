@@ -217,7 +217,13 @@ export class SearchOpen extends SearchBase<Client, SearchOpenOptions> {
   ): Promise<void> {
     // A bulk write would make a missing index with a dynamic mapping.
     if (!(await native.indices.exists({ index })).body) {
-      throw new SearchQueryError({ engine: this.name, op: 'upsert', index, reason: 'no-index' });
+      throw new SearchQueryError({
+        connection: this.name,
+        driver: this.tech,
+        op: 'upsert',
+        index,
+        reason: 'no-index',
+      });
     }
     const result = await native.bulk({
       refresh: write.isWaiting ? 'wait_for' : false,
@@ -458,7 +464,8 @@ export class SearchOpen extends SearchBase<Client, SearchOpenOptions> {
     const failed = result._shards.failed;
     if (result.timed_out) {
       throw new SearchTimeoutError({
-        engine: this.name,
+        connection: this.name,
+        driver: this.tech,
         op: 'search',
         index,
         reason: 'shard-timeout',
@@ -466,7 +473,8 @@ export class SearchOpen extends SearchBase<Client, SearchOpenOptions> {
     }
     if (failed > 0) {
       throw new SearchEngineError({
-        engine: this.name,
+        connection: this.name,
+        driver: this.tech,
         op: 'search',
         index,
         reason: 'shards-failed',
@@ -486,7 +494,15 @@ export class SearchOpen extends SearchBase<Client, SearchOpenOptions> {
     id: string | null | undefined,
   ): BaseError {
     const cls = this.classOfStatus(status) ?? SearchQueryError;
-    return new cls({ engine: this.name, op, index, id, type: cause.type, reason: cause.reason });
+    return new cls({
+      connection: this.name,
+      driver: this.tech,
+      op,
+      index,
+      id,
+      type: cause.type,
+      reason: cause.reason,
+    });
   }
 
   /**

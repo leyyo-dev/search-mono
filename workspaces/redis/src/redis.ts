@@ -327,7 +327,8 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
         added.push(...this._attributeOf(field, spec));
       } else if (type !== this._typeOf(spec)) {
         throw new SearchQueryError({
-          engine: this.name,
+          connection: this.name,
+          driver: this.tech,
           op: 'ensure-index',
           index,
           field,
@@ -539,7 +540,12 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
     const counts: (readonly [string, number])[] = [];
     for (let start = 0; start < tags.length; start += FACET_CONCURRENCY) {
       if (this.callSignal?.aborted === true) {
-        throw new SearchTimeoutError({ engine: this.name, op: 'search', reason: 'facets' });
+        throw new SearchTimeoutError({
+          connection: this.name,
+          driver: this.tech,
+          op: 'search',
+          reason: 'facets',
+        });
       }
       const part = tags.slice(start, start + FACET_CONCURRENCY);
       counts.push(...(await this._countTags(native, name, where, field, part)));
@@ -584,7 +590,8 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
     const warning = (reply.warning ?? []).map(String).find((w) => /timeout/i.test(w));
     if (warning !== undefined) {
       throw new SearchTimeoutError({
-        engine: this.name,
+        connection: this.name,
+        driver: this.tech,
         op: args[0] ?? 'search',
         reason: 'partial-result',
         warning,
@@ -665,7 +672,13 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
     if (this._known.has(index) || (await this.existsIndex(native, index))) {
       return;
     }
-    throw new SearchQueryError({ engine: this.name, op, index, reason: 'no-index' });
+    throw new SearchQueryError({
+      connection: this.name,
+      driver: this.tech,
+      op,
+      index,
+      reason: 'no-index',
+    });
   }
 
   /** The documents of the ids that exist, in the order of the ids. */

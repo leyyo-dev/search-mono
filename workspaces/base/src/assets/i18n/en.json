@@ -45,14 +45,14 @@
     "ru": "Russian"
   },
   "leyyo.search.error": {
-    "SearchUnavailableError": "Search engine {{engine}} is unavailable ({{op}})",
-    "SearchAuthenticationError": "Search engine {{engine}} refused the credentials or a grant ({{op}})",
-    "SearchQuotaError": "Search engine {{engine}} refused the call: a limit was reached ({{op}})",
-    "SearchQueryError": "Search engine {{engine}} could not run the call ({{op}})",
-    "SearchEngineError": "Search engine {{engine}} failed ({{op}})",
+    "SearchUnavailableError": "Search engine {{connection}} is unavailable ({{op}})",
+    "SearchAuthenticationError": "Search engine {{connection}} refused the credentials or a grant ({{op}})",
+    "SearchQuotaError": "Search engine {{connection}} refused the call: a limit was reached ({{op}})",
+    "SearchQueryError": "Search engine {{connection}} could not run the call ({{op}})",
+    "SearchEngineError": "Search engine {{connection}} failed ({{op}})",
     "SearchPatternLengthError": "The pattern of {{field}} is longer than {{limit}} characters",
     "SearchRegexRefusedError": "The pattern of {{field}} may not be a regular expression",
     "SearchRequestError": "The search on {{index}} is invalid: {{reason}}",
-    "SearchTimeoutError": "Search engine {{engine}} did not finish the call in time ({{op}})"
+    "SearchTimeoutError": "Search engine {{connection}} did not finish the call in time ({{op}})"
   }
 }

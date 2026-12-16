@@ -23,7 +23,7 @@ dataSourceContractSuite(10, {
   unavailable: SearchUnavailableError,
   failOpen: (engine, isFailing) => {
     (engine as FakeEngine).failOpen = isFailing
-      ? new SearchUnavailableError({ engine: engine.name, op: 'connect' })
+      ? new SearchUnavailableError({ connection: engine.name, driver: engine.tech, op: 'connect' })
       : undefined;
   },
   drop: (engine, isDropped) => {

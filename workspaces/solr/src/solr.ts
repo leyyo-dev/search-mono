@@ -507,7 +507,12 @@ export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
     });
     const body = response.body as { failure?: unknown; exception?: unknown } | undefined;
     if (body?.failure !== undefined || body?.exception !== undefined) {
-      throw new SearchEngineError({ engine: this.name, op, action: query['action'] });
+      throw new SearchEngineError({
+        connection: this.name,
+        driver: this.tech,
+        op,
+        action: query['action'],
+      });
     }
     return response;
   }

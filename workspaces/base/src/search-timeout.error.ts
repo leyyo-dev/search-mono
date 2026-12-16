@@ -6,6 +6,6 @@ import { FQN } from './namespace.ts';
  * engine. Retrying later may help (504); the connection stays up.
  */
 @ErrorDef(FQN, {
-  message: 'Search engine {{engine}} did not finish the call in time ({{op}})',
+  message: 'Search engine {{connection}} did not finish the call in time ({{op}})',
 })
 export class SearchTimeoutError extends GatewayTimeoutError {}

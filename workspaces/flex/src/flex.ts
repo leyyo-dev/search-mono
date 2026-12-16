@@ -314,7 +314,11 @@ export class SearchFlex extends SearchBase<FlexSearchData, SearchFlexOptions> {
     const flex = this._flex;
     if (flex === undefined) {
       // Only an open engine makes indexes; FlexSearch is loaded by then.
-      throw new SearchUnavailableError({ engine: this.name, op: 'make-index' });
+      throw new SearchUnavailableError({
+        connection: this.name,
+        driver: this.tech,
+        op: 'make-index',
+      });
     }
     const { Charset, Encoder, Index } = flex;
     const language = this._indexLanguageOf(shape);
@@ -367,7 +371,13 @@ export class SearchFlex extends SearchBase<FlexSearchData, SearchFlexOptions> {
   private _indexOf(native: FlexSearchData, index: string, op: string): FlexSearchIndex {
     const found = native.get(index);
     if (found === undefined) {
-      throw new SearchQueryError({ engine: this.name, op, index, reason: 'no-index' });
+      throw new SearchQueryError({
+        connection: this.name,
+        driver: this.tech,
+        op,
+        index,
+        reason: 'no-index',
+      });
     }
     return found;
   }

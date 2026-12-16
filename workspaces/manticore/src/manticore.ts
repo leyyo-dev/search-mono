@@ -575,7 +575,12 @@ export class SearchManticore extends SearchBase<ManticoreClient, SearchManticore
     const results = (Array.isArray(answer) ? answer : [answer]) as SqlResult[];
     const failed = results.find((r) => typeof r.error === 'string' && r.error !== '');
     if (failed !== undefined) {
-      throw new SearchQueryError({ engine: this.name, op, reason: failed.error });
+      throw new SearchQueryError({
+        connection: this.name,
+        driver: this.tech,
+        op,
+        reason: failed.error,
+      });
     }
     return results;
   }
@@ -592,7 +597,12 @@ export class SearchManticore extends SearchBase<ManticoreClient, SearchManticore
     try {
       return JSON.parse(text) as unknown;
     } catch {
-      throw new SearchEngineError({ engine: this.name, op, reason: 'no-json' });
+      throw new SearchEngineError({
+        connection: this.name,
+        driver: this.tech,
+        op,
+        reason: 'no-json',
+      });
     }
   }
 

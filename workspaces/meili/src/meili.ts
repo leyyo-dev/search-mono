@@ -328,7 +328,8 @@ export class SearchMeili extends SearchBase<Meilisearch, SearchMeiliOptions> {
     const error = done.error;
     const cls = (error === null ? undefined : TASK_ERRORS[error.type]) ?? SearchEngineError;
     throw new cls({
-      engine: this.name,
+      connection: this.name,
+      driver: this.tech,
       op,
       index,
       task: done.uid,

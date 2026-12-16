@@ -304,7 +304,11 @@ export class SearchFuse extends SearchBase<FuseSearchData, SearchFuseOptions> {
     const FuseClass = this._fuseClass;
     if (FuseClass === undefined) {
       // Only an open engine makes indexes; Fuse.js is loaded by then.
-      throw new SearchUnavailableError({ engine: this.name, op: 'make-index' });
+      throw new SearchUnavailableError({
+        connection: this.name,
+        driver: this.tech,
+        op: 'make-index',
+      });
     }
     return new FuseClass<SearchDocument>(documents, {
       ...this._fuse,
@@ -340,7 +344,13 @@ export class SearchFuse extends SearchBase<FuseSearchData, SearchFuseOptions> {
   private _indexOf(native: FuseSearchData, index: string, op: string): FuseSearchIndex {
     const found = native.get(index);
     if (found === undefined) {
-      throw new SearchQueryError({ engine: this.name, op, index, reason: 'no-index' });
+      throw new SearchQueryError({
+        connection: this.name,
+        driver: this.tech,
+        op,
+        index,
+        reason: 'no-index',
+      });
     }
     return found;
   }

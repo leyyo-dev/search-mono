@@ -340,7 +340,7 @@ export class SearchOrama extends SearchBase<OramaSearchData, SearchOramaOptions>
   private _loaded(): typeof OramaModule {
     if (this._orama === undefined) {
       // Only an open engine indexes and searches; Orama is loaded by then.
-      throw new SearchUnavailableError({ engine: this.name, op: 'search' });
+      throw new SearchUnavailableError({ connection: this.name, driver: this.tech, op: 'search' });
     }
     return this._orama;
   }
@@ -382,7 +382,13 @@ export class SearchOrama extends SearchBase<OramaSearchData, SearchOramaOptions>
   private _indexOf(native: OramaSearchData, index: string, op: string): OramaSearchIndex {
     const found = native.get(index);
     if (found === undefined) {
-      throw new SearchQueryError({ engine: this.name, op, index, reason: 'no-index' });
+      throw new SearchQueryError({
+        connection: this.name,
+        driver: this.tech,
+        op,
+        index,
+        reason: 'no-index',
+      });
     }
     return found;
   }

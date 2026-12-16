@@ -236,7 +236,7 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
       }
       const cls =
         e instanceof DocumentUnavailableError ? SearchUnavailableError : SearchEngineError;
-      throw cls.from(e, { engine: this.name, op: 'connect' });
+      throw cls.from(e, { connection: this.name, driver: this.tech, op: 'connect' });
     }
     const scope = store.connected.scope;
     try {
@@ -334,7 +334,8 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
     const mapped = params.mapping.types[this._typeOf(native, index)];
     if (mapped === undefined) {
       throw new SearchQueryError({
-        engine: this.name,
+        connection: this.name,
+        driver: this.tech,
         op: 'ensure-index',
         index,
         reason: 'not-an-index-of-leyyo',
@@ -349,7 +350,8 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
         isChanged = true;
       } else if (known.type !== wanted?.type || known.analyzer !== wanted.analyzer) {
         throw new SearchQueryError({
-          engine: this.name,
+          connection: this.name,
+          driver: this.tech,
           op: 'ensure-index',
           index,
           field,
@@ -687,7 +689,13 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
     if (this._known.has(index) || (await this.existsIndex(native, index))) {
       return;
     }
-    throw new SearchQueryError({ engine: this.name, op, index, reason: 'no-index' });
+    throw new SearchQueryError({
+      connection: this.name,
+      driver: this.tech,
+      op,
+      index,
+      reason: 'no-index',
+    });
   }
 
   /** The documents of the ids that exist, in the order of the ids. */
@@ -812,7 +820,8 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
         // A call that ran out of its time stops trying; its caller has its error already.
         if (Date.now() >= until || this.callSignal?.aborted === true) {
           throw SearchTimeoutError.from(e, {
-            engine: this.name,
+            connection: this.name,
+            driver: this.tech,
             op,
             index,
             reason: 'not-ready',

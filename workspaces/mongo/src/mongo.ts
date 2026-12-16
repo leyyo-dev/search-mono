@@ -228,7 +228,7 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
       }
       const cls =
         e instanceof DocumentUnavailableError ? SearchUnavailableError : SearchEngineError;
-      throw cls.from(e, { engine: this.name, op: 'connect' });
+      throw cls.from(e, { connection: this.name, driver: this.tech, op: 'connect' });
     }
     const db = store.connected.db;
     this._opened.set(db, { store, isOwned: shared === undefined });
@@ -735,7 +735,8 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
       await this._sleep();
     }
     throw new SearchTimeoutError({
-      engine: this.name,
+      connection: this.name,
+      driver: this.tech,
       op: 'ensure-index',
       index,
       reason: 'index-not-ready',
@@ -766,7 +767,8 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
       }
       if (Date.now() >= until || this.callSignal?.aborted === true) {
         throw new SearchTimeoutError({
-          engine: this.name,
+          connection: this.name,
+          driver: this.tech,
           op,
           index,
           reason: 'not-searchable-yet',
@@ -919,7 +921,7 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
   }
 
   private _queryError(index: string, op: string, reason: string): SearchQueryError {
-    return new SearchQueryError({ engine: this.name, op, index, reason });
+    return new SearchQueryError({ connection: this.name, driver: this.tech, op, index, reason });
   }
 
   /**

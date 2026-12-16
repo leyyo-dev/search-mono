@@ -225,7 +225,12 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
   protected async check(native: Client): Promise<void> {
     const health = await native.health.retrieve();
     if (!health.ok) {
-      throw new SearchUnavailableError({ engine: this.name, op: 'ping', reason: 'not-ok' });
+      throw new SearchUnavailableError({
+        connection: this.name,
+        driver: this.tech,
+        op: 'ping',
+        reason: 'not-ok',
+      });
     }
   }
 

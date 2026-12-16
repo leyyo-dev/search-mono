@@ -373,17 +373,17 @@ key of a driver's config (`SEARCH_{DRIVER}_EAGER`) and over `.configure(...)`.
 
 The error classes the package defines.
 
-| Error                       | Extends                     | Message                                                                 |
-| --------------------------- | --------------------------- | ----------------------------------------------------------------------- |
-| `SearchAuthenticationError` | `BaseError`                 | Search engine {{engine}} refused the credentials or a grant ({{op}})    |
-| `SearchEngineError`         | `BaseError`                 | Search engine {{engine}} failed ({{op}})                                |
-| `SearchPatternLengthError`  | `UnprocessableContentError` | The pattern of {{field}} is longer than {{limit}} characters            |
-| `SearchQueryError`          | `BaseError`                 | Search engine {{engine}} could not run the call ({{op}})                |
-| `SearchQuotaError`          | `TooManyRequestsError`      | Search engine {{engine}} refused the call: a limit was reached ({{op}}) |
-| `SearchRegexRefusedError`   | `UnprocessableContentError` | The pattern of {{field}} may not be a regular expression                |
-| `SearchRequestError`        | `UnprocessableContentError` | The search on {{index}} is invalid: {{reason}}                          |
-| `SearchTimeoutError`        | `GatewayTimeoutError`       | Search engine {{engine}} did not finish the call in time ({{op}})       |
-| `SearchUnavailableError`    | `ServiceUnavailableError`   | Search engine {{engine}} is unavailable ({{op}})                        |
+| Error                       | Extends                     | Message                                                                     |
+| --------------------------- | --------------------------- | --------------------------------------------------------------------------- |
+| `SearchAuthenticationError` | `BaseError`                 | Search engine {{connection}} refused the credentials or a grant ({{op}})    |
+| `SearchEngineError`         | `BaseError`                 | Search engine {{connection}} failed ({{op}})                                |
+| `SearchPatternLengthError`  | `UnprocessableContentError` | The pattern of {{field}} is longer than {{limit}} characters                |
+| `SearchQueryError`          | `BaseError`                 | Search engine {{connection}} could not run the call ({{op}})                |
+| `SearchQuotaError`          | `TooManyRequestsError`      | Search engine {{connection}} refused the call: a limit was reached ({{op}}) |
+| `SearchRegexRefusedError`   | `UnprocessableContentError` | The pattern of {{field}} may not be a regular expression                    |
+| `SearchRequestError`        | `UnprocessableContentError` | The search on {{index}} is invalid: {{reason}}                              |
+| `SearchTimeoutError`        | `GatewayTimeoutError`       | Search engine {{connection}} did not finish the call in time ({{op}})       |
+| `SearchUnavailableError`    | `ServiceUnavailableError`   | Search engine {{connection}} is unavailable ({{op}})                        |
 
 ## Developer error codes
 

@@ -700,7 +700,8 @@ export abstract class SearchBase<
         'leyyo.search.ambiguous-share',
         'Several connections have the parameters of this search engine',
         {
-          engine: this.name,
+          connection: this.name,
+          driver: this.tech,
           connections: matches.map((r) => r.name),
           hint: 'The engine shares the attached connection with the same parameters; with several of them it cannot tell which one to share.',
           fix: `Keep one connection with these parameters (the others are the same connection twice), or make the "${this.name}" engine's parameters differ from all but one, e.g. another database or bucket.`,
@@ -750,8 +751,8 @@ export abstract class SearchBase<
       'leyyo.search.unsupported-scope',
       `${driver} (${this.name}) does not run with the connection scope ${scope}`,
       {
-        engine: this.name,
-        driver,
+        connection: this.name,
+        driver: this.tech,
         scope,
         scopes: [...this.connectionScopes],
         hint: 'A client per request is for runtimes that forbid reusing a socket across requests (Cloudflare Workers); the drivers of Node.js open one client for the process.',
@@ -790,8 +791,8 @@ export abstract class SearchBase<
       'leyyo.search.eager-request',
       `${driver} (${this.name}) opens a client per request and cannot open at start (${given})`,
       {
-        engine: this.name,
-        driver,
+        connection: this.name,
+        driver: this.tech,
         given,
         hint: 'With connectionScope request the client opens for each request and closes after it; at start there is no request, so the engine cannot be eager.',
         fix: `Leave eager out of the options of the "${this.name}" engine (or set it false) and unset SEARCH_EAGER and SEARCH_<DRIVER>_EAGER, or use connectionScope process.`,
@@ -812,7 +813,8 @@ export abstract class SearchBase<
         'leyyo.search.not-open',
         'The native client exists once the connection is open',
         {
-          engine: this.name,
+          connection: this.name,
+          driver: this.tech,
           hint: 'The client of the library is created when the engine opens: on its first call, or at bootstrap for an eager one; before that there is none.',
           fix: `Await connect() of the "${this.name}" engine before reading .native, read it after a call, or open the engine at start with .configure({ eager: true }) (SEARCH_<DRIVER>_EAGER=true, SEARCH_EAGER=true).`,
         },
@@ -1049,8 +1051,8 @@ export abstract class SearchBase<
         'leyyo.search.no-compare-and-set',
         `${this.tech} (${this.name}) cannot write a record atomically`,
         {
-          engine: this.name,
-          tech: this.tech,
+          connection: this.name,
+          driver: this.tech,
           hint: `${this.tech} has no conditional write (a version or a compare-and-set of a document), so two processes could both take the same lease.`,
           fix: 'Run what needs the lease from one process: `leyyo run search.migrate` in a deploy job, not at the start of every pod.\nCheck .hasRecords in code that runs on several engines.',
         },
@@ -1058,7 +1060,8 @@ export abstract class SearchBase<
     }
     if (!/^[A-Za-z0-9:._-]{1,200}$/.test(key)) {
       throw new DeveloperError('leyyo.search.invalid-record-key', `Invalid record key: ${key}`, {
-        engine: this.name,
+        connection: this.name,
+        driver: this.tech,
         key,
         hint: 'A record key is a document id in every engine, kept plain so it reads the same in each: letters, digits and :._- only.',
         fix: "Give a key such as 'lease:migrate' or 'history'.",
@@ -1137,7 +1140,8 @@ export abstract class SearchBase<
         throw new DeveloperError('leyyo.search.invalid-document', 'A document id is given twice', {
           hint: 'One upsert writes each document once; two documents with the same id would leave it unclear which one is kept.',
           fix: 'Give each id once in the documents of one upsert(...) call; merge the duplicates first, or upsert them in separate calls.',
-          engine: this.name,
+          connection: this.name,
+          driver: this.tech,
           index,
           id: document.id,
         });
@@ -1205,7 +1209,8 @@ export abstract class SearchBase<
         'leyyo.search.invalid-write',
         `A batch size is a whole number from 1 to ${String(MAX_BATCH)}, not ${String(batchSize)}`,
         {
-          engine: this.name,
+          connection: this.name,
+          driver: this.tech,
           index,
           batchSize,
           hint: 'A large write is split into requests of this many documents; engines refuse requests that are too large.',
@@ -1368,9 +1373,11 @@ export abstract class SearchBase<
     }
     const cls = this.errorClassOf(e);
     if (cls !== undefined) {
-      return cls.from(e, { engine: this.name, op });
+      return cls.from(e, { connection: this.name, driver: this.tech, op });
     }
-    return e instanceof BaseError ? e : SearchEngineError.from(e, { engine: this.name, op });
+    return e instanceof BaseError
+      ? e
+      : SearchEngineError.from(e, { connection: this.name, driver: this.tech, op });
   }
 
   /**
@@ -1526,7 +1533,7 @@ export abstract class SearchBase<
     }
     const native = this._native;
     if (native === undefined) {
-      throw new SearchUnavailableError({ engine: this.name, op });
+      throw new SearchUnavailableError({ connection: this.name, driver: this.tech, op });
     }
     const startedAt = performance.now();
     try {
@@ -1568,7 +1575,7 @@ export abstract class SearchBase<
       timer = setTimeout(() => {
         state.isExpired = true;
         const cls = op === 'connect' ? SearchUnavailableError : SearchTimeoutError;
-        const error = new cls({ engine: this.name, op, timeoutMs });
+        const error = new cls({ connection: this.name, driver: this.tech, op, timeoutMs });
         reject(error);
         // The work the caller gave up ends too, where the library takes the signal.
         controller.abort(error);
@@ -1617,7 +1624,8 @@ export abstract class SearchBase<
       'leyyo.search.invalid-timeout',
       `timeoutMs is an integer from 0 to ${String(MAX_TIMEOUT_MS)}`,
       {
-        engine: this.name,
+        connection: this.name,
+        driver: this.tech,
         timeoutMs,
         max: MAX_TIMEOUT_MS,
         hint: `timeoutMs is how long a call may take, in whole milliseconds, 0 for no limit; a Node.js timer longer than ${String(MAX_TIMEOUT_MS)} ms (about 24.8 days) fires at once, so every call would time out.`,
@@ -1633,7 +1641,8 @@ export abstract class SearchBase<
         'leyyo.search.invalid-index',
         'An index name is snake_case, 3 to 63 characters',
         {
-          engine: this.name,
+          connection: this.name,
+          driver: this.tech,
           index,
           hint: 'Index names become names of indexes, collections or tables in every engine; snake_case of 3 to 63 characters fits them all.',
           fix: "Name the index in lowercase snake_case, starting with a letter: ensureIndex('products', spec), ensureIndex('order_lines', spec).",
@@ -1658,7 +1667,8 @@ export abstract class SearchBase<
         'leyyo.search.invalid-prefix',
         'A prefix of index names is snake_case, up to 30 characters',
         {
-          engine: this.name,
+          connection: this.name,
+          driver: this.tech,
           prefix: start,
           hint: 'The prefix starts the name of every collection or table the engine makes, so it has to be a valid name start in every database.',
           fix: `Give the "${this.name}" engine a prefix in lowercase snake_case starting with a letter (e.g. 'search_'), or '' for none.`,
@@ -1671,7 +1681,8 @@ export abstract class SearchBase<
         'leyyo.search.long-index-name',
         `An index name with its prefix is longer than ${String(maxLength)} characters`,
         {
-          engine: this.name,
+          connection: this.name,
+          driver: this.tech,
           name: full,
           maxLength,
           hint: 'The database cuts longer names, so two indexes could end up with one name.',
@@ -1703,7 +1714,8 @@ export abstract class SearchBase<
         'leyyo.search.unknown-index',
         'The index is not declared in this process; call ensureIndex or define first',
         {
-          engine: this.name,
+          connection: this.name,
+          driver: this.tech,
           index,
           hint: 'The base checks every document, condition and sort against the fields of the index, so it must know them before the index is used.',
           fix: `Declare the index once at start, before using it: await engine.ensureIndex('${index}', { fields: { ... } }) to make it, or engine.define('${index}', { fields: { ... } }) when another process makes it.`,
@@ -1717,7 +1729,8 @@ export abstract class SearchBase<
   private _shapeOf(index: string, spec: SearchIndexSpec): SearchIndexShape {
     const invalid = (reason: string): DeveloperError =>
       new DeveloperError('leyyo.search.invalid-spec', `Invalid index spec: ${reason}`, {
-        engine: this.name,
+        connection: this.name,
+        driver: this.tech,
         index,
         hint: 'Every engine maps the fields of a spec to its own types; only known types and names fit all of them, and id is the key field of every index.',
         fix: "Name fields with a letter followed by letters, digits or _ (never id) and give each a type of text, keyword, number, boolean or date; arrays only of keyword, number or date: { fields: { name: 'text', tags: { type: 'keyword', isArray: true } } }.",
@@ -1845,8 +1858,8 @@ export abstract class SearchBase<
       'leyyo.search.unsupported-setting',
       `The ${this.tech} engine ${this.name} has no ${what}`,
       {
-        engine: this.name,
-        tech: this.tech,
+        connection: this.name,
+        driver: this.tech,
         index,
         languages: this.languages,
         hint: 'Engines differ in how they read text; a setting the engine cannot keep is refused rather than ignored, so a search never behaves other than the spec says.',
@@ -1864,7 +1877,8 @@ export abstract class SearchBase<
   private _storedOf(shape: SearchIndexShape, document: SearchDocument): SearchDocument {
     const invalid = (reason: string): DeveloperError =>
       new DeveloperError('leyyo.search.invalid-document', `Invalid document: ${reason}`, {
-        engine: this.name,
+        connection: this.name,
+        driver: this.tech,
         id: document.id,
         hint: 'A document is checked against the fields of its index, so every engine stores the same values the same way.',
         fix: 'Give each document an id of 1 to 200 letters, digits, - or _ and values of the declared field types (dates as ISO 8601 texts); undeclared fields hold only texts, numbers, booleans or arrays of them.',
@@ -2004,7 +2018,8 @@ export abstract class SearchBase<
         'leyyo.search.invalid-id',
         'An id is 1 to 200 letters, digits, - or _',
         {
-          engine: this.name,
+          connection: this.name,
+          driver: this.tech,
           index,
           id: wrong,
           hint: 'Document ids are keys in every engine; this form is the one all of them accept.',
@@ -2021,7 +2036,7 @@ export abstract class SearchBase<
    */
   private _queryOf(index: string, shape: SearchIndexShape, request: SearchRequest): SearchQuery {
     const invalid = (reason: string): SearchRequestError =>
-      new SearchRequestError({ engine: this.name, index, reason });
+      new SearchRequestError({ connection: this.name, driver: this.tech, index, reason });
     const query = request.query ?? '';
     if (typeof query !== 'string') {
       throw invalid('the query is a text');
@@ -2066,8 +2081,8 @@ export abstract class SearchBase<
         'leyyo.search.unsupported-filter',
         `The ${this.tech} engine ${this.name} counts no facets`,
         {
-          engine: this.name,
-          tech: this.tech,
+          connection: this.name,
+          driver: this.tech,
           hint: 'Engines differ in what they count; facets the engine cannot count are refused rather than left out.',
           fix: 'Check engine.hasFacets, and search without facets on this engine.',
         },
@@ -2083,8 +2098,8 @@ export abstract class SearchBase<
           'leyyo.search.unsupported-filter',
           `The ${this.tech} engine ${this.name} counts no facets of an array field (${name})`,
           {
-            engine: this.name,
-            tech: this.tech,
+            connection: this.name,
+            driver: this.tech,
             field: name,
             hint: 'The engine groups an array as one value, so its values cannot be counted one by one.',
             fix: 'Check engine.hasArrayFacets, and count facets of single fields on this engine.',
@@ -2151,8 +2166,8 @@ export abstract class SearchBase<
       'leyyo.search.unsupported-filter',
       `The ${this.tech} engine ${this.name} has no ${what}`,
       {
-        engine: this.name,
-        tech: this.tech,
+        connection: this.name,
+        driver: this.tech,
         supported: this.filterOps,
         hint: 'Engines differ in what their filters do; one the engine cannot run is refused rather than ignored, so a search never finds more than it asked for.',
         fix: 'Check engine.filterOps and engine.hasFilterGroups, and filter without it, or use an engine that has it.',

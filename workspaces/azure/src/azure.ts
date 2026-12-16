@@ -196,7 +196,8 @@ export class SearchAzure extends SearchBase<
         'leyyo.search.azure.repeated-credential',
         'An Azure AI Search engine takes one credential: credential, apiKey or Entra ID options',
         {
-          engine: this.name,
+          connection: this.name,
+          driver: this.tech,
           given,
           hint: 'The client authenticates one way; with more it would be unclear which one the calls use.',
           fix: `Keep one on the "${this.name}" engine: credential in .configure(...), SEARCH_AZURE_API_KEY, or the Entra ID options (SEARCH_AZURE_CLIENT_SECRET, _CLIENT_CERTIFICATE_PATH, _FEDERATED_TOKEN_FILE, _MANAGED_IDENTITY_CLIENT_ID).`,

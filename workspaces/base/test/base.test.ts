@@ -81,7 +81,7 @@ describe('host', () => {
     const error = await testTool.rejectionOf(new SearchHost().connect());
     assert.ok(error instanceof SearchEngineError);
     testMatch.like(error.params, {
-      engine: 'broken',
+      connection: 'broken',
       op: 'connect',
     });
   });
@@ -242,14 +242,14 @@ describe('calls and errors', () => {
     engine.native.next = original;
     const error = await testTool.rejectionOf(engine.count('items'));
     assert.ok(error instanceof SearchQuotaError);
-    testMatch.like(error.params, { engine: 'main', op: 'count' });
+    testMatch.like(error.params, { connection: 'main', driver: 'fake', op: 'count' });
     assert.ok(error.$causes.includes(original));
   });
 
   test('[search-t130] an unknown error is SearchEngineError; an error of the platform stays', () => {
     const engine = FakeEngine.create().configure({}).attach();
     assert.ok(engine.mapError(fakeLibraryError('other')) instanceof SearchEngineError);
-    const own = new SearchQueryError({ engine: 'x', op: 'y' });
+    const own = new SearchQueryError({ connection: 'x', op: 'y' });
     assert.equal(engine.mapError(own), own);
     const developer = new DeveloperError('x.y', 'z');
     assert.equal(engine.mapError(developer), developer);

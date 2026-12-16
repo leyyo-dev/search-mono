@@ -325,7 +325,9 @@ class FlakyMemory extends SearchMemory {
 
   protected override open(): ReturnType<SearchMemory['open']> {
     return FlakyMemory.isDown
-      ? Promise.reject(new SearchUnavailableError({ engine: this.name, op: 'connect' }))
+      ? Promise.reject(
+          new SearchUnavailableError({ connection: this.name, driver: this.tech, op: 'connect' }),
+        )
       : super.open();
   }
 }
@@ -378,7 +380,7 @@ describe('an engine down at start', () => {
     testMatch.same(ran, ['1', 'seed']);
     assert.equal(connection.isRestoring, false);
     // Done once: a later return runs nothing again.
-    connection.report(new SearchUnavailableError({ engine: 'main', op: 'test' }));
+    connection.report(new SearchUnavailableError({ connection: 'main', op: 'test' }));
     connection.report();
     await vi.advanceTimersByTimeAsync(0);
     testMatch.same(ran, ['1', 'seed']);
