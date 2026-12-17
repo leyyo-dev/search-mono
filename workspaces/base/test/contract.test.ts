@@ -14,8 +14,8 @@ dataSourceContractSuite(10, {
   area: 'search',
   tech: 'fake',
   pool: searches,
-  // The contract opens every connection at bootstrap: eager, as before engines opened on their
-  // first call (broker-308); the lazy open is covered by search-t364 and the tests after it.
+  // The contract opens every connection at bootstrap: eager; `lazy` tests the open on the first
+  // call (dsr.3.8), search-t364 and search-t365 what is the area's own.
   setup: (name) => FakeEngine.create(name).configure({ eager: true }),
   bare: (name) => FakeEngine.create(name),
   host: () => new SearchHost(),
@@ -31,6 +31,19 @@ dataSourceContractSuite(10, {
   },
   inject: (name) => InjectSearch(name),
   infra: true,
+  lazy: {
+    setup: (name) => FakeEngine.create(name).configure({}),
+    native: (engine) => engine.native,
+    hold: (engine) => {
+      let release = (): void => undefined;
+      (engine as FakeEngine).openGate = new Promise((resolve) => {
+        release = resolve;
+      });
+      return () => {
+        release();
+      };
+    },
+  },
   reset: () => {
     connections.$testReset();
     // Forgets the metrics; they are created again at their first use.
