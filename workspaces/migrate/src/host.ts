@@ -11,7 +11,7 @@ import {
 } from '@leyyo/core';
 import { SearchHost, searches, type SearchBase } from '@leyyo/search';
 import { migrateHooks, migrateRunner, type MigrateKind } from '@leyyo/migrate';
-import { searchArea } from './area.ts';
+import { searchArea, searchMigrate } from './area.ts';
 import { SearchMigrateConfig, SearchSeedConfig } from './config.ts';
 
 /** The longest timeout a Node.js timer takes: the hooks wait as long as the steps take. */
@@ -106,22 +106,32 @@ testResets.register('leyyo.search-migrate.searchStartRuns', () => {
  * Applies the migrations at bootstrap when `SEARCH_MIGRATE_ON_START` is on: after `SearchHost`
  * registered the connections, it opens every attached engine (an engine opens on its first call
  * otherwise), then applies them, before the ready stage. An optional engine that is down is
- * skipped with a warning and migrated when it is back. A run of `leyyo run` skips it. Joins the
+ * skipped with a warning and migrated when it is back. With it off, it checks them
+ * instead (`SEARCH_MIGRATE_SHOULD_CHECK`, on by default): a step the history has and the code
+ * does not is a warning, so a pod of an older image says its schema is ahead of it. A run of
+ * `leyyo run` skips both. Joins the
  * application when the package is imported.
  */
 @Injectable()
 export class SearchMigrateHost {
   /**
    * Opens every attached connection and applies its pending migrations, when asked to; an
-   * optional engine that is down gets them on its return.
+   * optional engine that is down gets them on its return. Checks them against the history
+   * otherwise.
    * @throws {BaseError} the error of a required engine that cannot open, which stops the start.
    */
   @OnBootstrap({ after: [SearchHost], timeoutMs: MAX_TIMER_MS })
   async migrate(): Promise<void> {
     searchStartRuns.stop();
-    if (!tasks.isTask && config.get(SearchMigrateConfig).onStart) {
+    if (tasks.isTask) {
+      return;
+    }
+    const options = config.get(SearchMigrateConfig);
+    if (options.onStart) {
       await this._openAll();
       await searchStartRuns.run('migration');
+    } else if (options.shouldCheck) {
+      await searchMigrate.check();
     }
   }
 

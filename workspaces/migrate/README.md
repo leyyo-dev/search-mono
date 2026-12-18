@@ -90,14 +90,15 @@ searchMigrations.define({
 
 ## Running
 
-| How                        | What                                                                |
-| -------------------------- | ------------------------------------------------------------------- |
-| `leyyo run search.migrate` | the migrations of every attached engine (`leyyo migrate search`)    |
-| `leyyo run search.seed`    | the seeds of `DEPLOY_ENV`                                           |
-| `... --elastic`            | only the Elasticsearch engine `main`; `--<tech> [name]` may repeat  |
-| `SEARCH_MIGRATE_ON_START`  | migrations at start (`leyyo start --migrate`), engines with records |
-| `SEARCH_SEED_ON_START`     | seeds at start (`leyyo start --seed`), engines with records         |
-| `searchMigrate.migrate()`  | the same from code; `.seed(...)`                                    |
+| How                           | What                                                                               |
+| ----------------------------- | ---------------------------------------------------------------------------------- |
+| `leyyo run search.migrate`    | the migrations of every attached engine (`leyyo migrate search`)                   |
+| `leyyo run search.seed`       | the seeds of `DEPLOY_ENV`                                                          |
+| `... --elastic`               | only the Elasticsearch engine `main`; `--<tech> [name]` may repeat                 |
+| `SEARCH_MIGRATE_ON_START`     | migrations at start (`leyyo start --migrate`), engines with records                |
+| `SEARCH_SEED_ON_START`        | seeds at start (`leyyo start --seed`), engines with records                        |
+| `SEARCH_MIGRATE_SHOULD_CHECK` | with `SEARCH_MIGRATE_ON_START` off, a check of the history at start, on by default |
+| `searchMigrate.migrate()`     | the same from code; `.seed(...)`                                                   |
 
 With `SEARCH_MIGRATE_ON_START` on, every attached engine opens at start, before the migrations
 run, as an eager one does: a required engine that cannot open stops the start, an optional one is
@@ -111,6 +112,15 @@ An optional engine (`.optional()`) that is down at start stops neither: it is sk
 warning, and its migrations, then its seeds, run when it is back (`Connection.onRestore` of
 `@leyyo/core`), retried with backoff until they succeed; its health check is `DOWN` meanwhile
 (search-t383). A required engine that is down still stops the start (search-t384).
+
+Where the migrations do not run at start (`SEARCH_MIGRATE_ON_START` off, and not a task),
+`SearchMigrateHost` checks them instead (`SEARCH_MIGRATE_SHOULD_CHECK`, on by default;
+`searchMigrate.check()` from code): it reads the history of every engine that has migrations without
+the lock, its record, or on an engine without records its document of `leyyo_migrations`, looked up with `hasIndex` first, and logs the warning `The history has steps the code does not` (with `versions`
+and the code's `latest`) when the history holds a step the code lacks, so a pod of an older image
+says its schema is ahead of it (search-t421). It never creates the history: a missing one reads as
+empty. A history that cannot be read is logged at `debug`. The check opens such a engine at
+start, as the migrations would; turn it off where a engine must stay closed until its first call.
 
 ## Testing
 

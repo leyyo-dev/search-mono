@@ -15,6 +15,15 @@ export class SearchMigrateConfig {
    */
   @Field('boolean')
   onStart = false;
+
+  /**
+   * `SEARCH_MIGRATE_SHOULD_CHECK`: with `onStart` off, reads the history of every attached
+   * engine that has migrations at bootstrap, without the lock, and warns of a step the history has
+   * and the code does not (a pod of an older image on a newer schema). It opens such a engine at
+   * start; turn it off where a engine must stay closed until its first call.
+   */
+  @Field('boolean')
+  shouldCheck = true;
 }
 
 /** Whether the seeds of the search engines run at start, `SEARCH_SEED_*`. */

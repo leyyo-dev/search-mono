@@ -301,12 +301,15 @@ searchMigrations.define({ connection: 'main', version: 2, name: 'products-with-b
 
 - A reindex runs once per deploy, recorded beside the indexes.
 - An engine that cannot lock says so instead of running a step twice.
+- A pod that does not run them reads the history at start without the lock and warns when it
+  holds a step the code lacks (a pod of an older image on a newer schema; 2026-12-18,
+  `SEARCH_MIGRATE_SHOULD_CHECK`).
 
 **Why it is shaped this way.** A lease kept in another data source would tie the search engine to
 a SQL or Redis connection the application may not have; one process of a deploy job is the plain
 way to run once where the engine cannot help.
 
-**search-u26** search-t367, search-t370, search-t376
+**search-u26** search-t367, search-t370, search-t376, search-t421
 
 ## Search engines that open on their first call (2026-11-27)
 

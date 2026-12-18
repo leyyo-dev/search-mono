@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.22 (2026-12-18)
+
+search-migrate: check the history at start where migrations don't run (migrate-43)
+
 ## 2.0.21 (2026-12-16)
 
 Errors about a connection carry connection, driver and op (dsr.10.4)

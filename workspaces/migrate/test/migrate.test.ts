@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { config, connections, tasks, type DeveloperError, type HookSet } from '@leyyo/core';
+import { config, connections, Logger, tasks, type DeveloperError, type HookSet } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   SearchHost,
@@ -22,6 +22,7 @@ import {
   searchMigrate,
   searchMigrations,
   SearchMigrateHost,
+  SearchMigrateTarget,
   SearchSeedHost,
   searchSeeds,
 } from '@leyyo/search-migrate';
@@ -197,7 +198,71 @@ describe('a history written by another runner', () => {
 });
 
 describe('the migrations at start', () => {
-  test('[search-t367] SEARCH_MIGRATE_ON_START opens every engine at start before it migrates; without it they stay idle', async () => {
+  test('[search-t421] without SEARCH_MIGRATE_ON_START the host reads the history without the lock and warns of steps the code lacks; a missing history stays missing', async () => {
+    const engine = await catalog();
+    const plain = await catalog('plain', true);
+    const ran: string[] = [];
+    productsMigration(ran);
+    const warn = vi.fn();
+    vi.spyOn(Logger.prototype as unknown as Record<'warn', unknown>, 'warn', 'get').mockReturnValue(
+      warn,
+    );
+    // No history yet: nothing to warn about, nothing applied, nothing created.
+    await new SearchMigrateHost().migrate();
+    testMatch.same(ran, []);
+    assert.equal(warn.mock.calls.length, 0);
+    assert.equal(await engine.getRecord(SEARCH_MIGRATE_HISTORY_KEY), undefined);
+    testMatch.same(await new SearchMigrateTarget(plain).applied(), []);
+    assert.equal(await plain.hasIndex(SEARCH_MIGRATE_INDEX), false);
+    productsMigration(ran, 2);
+    await searchMigrate.migrate(['--memory']);
+    // A pod of an older image knows step 1 only; another pod holds the lock, which the check
+    // does not wait for.
+    searchMigrations.$testReset();
+    productsMigration(ran);
+    await locks.tryAcquire('migrate:memory/main', { leaseMs: 90_000 });
+    await new SearchMigrateHost().migrate();
+    assert.equal(warn.mock.calls[0]?.[0], 'The history has steps the code does not');
+    testMatch.like(warn.mock.calls[0][1], {
+      area: 'search',
+      tech: 'memory',
+      connection: 'main',
+      versions: [2],
+      latest: 1,
+    });
+    testMatch.same(
+      (await searchMigrate.check()).map((c) => [c.connection, c.unknown.map((r) => r.name)]),
+      [['main', ['products-2']]],
+    );
+    // The history of an engine without records is its document, read once its index exists.
+    vi.spyOn(tasks, 'isTask', 'get').mockReturnValue(true);
+    searchMigrations.define({
+      connection: 'plain',
+      version: 1,
+      name: 'plain-1',
+      up: async (db) => {
+        await db.ensureIndex('reviews', { fields: { text: 'text' } });
+      },
+    });
+    await searchMigrate.migrate(['--memory', 'plain']);
+    vi.spyOn(tasks, 'isTask', 'get').mockReturnValue(false);
+    testMatch.same(
+      (await new SearchMigrateTarget(plain).applied()).map((r) => r.name),
+      ['plain-1'],
+    );
+    // Turned off, nothing is read.
+    config.$testReset();
+    config.load({
+      sources: [
+        testTool.source({ DEPLOY_ENV: 'test', SEARCH_MIGRATE_SHOULD_CHECK: 'false' }, 'env'),
+      ],
+    });
+    warn.mockClear();
+    await new SearchMigrateHost().migrate();
+    assert.equal(warn.mock.calls.length, 0);
+  });
+
+  test('[search-t367] SEARCH_MIGRATE_ON_START opens every engine at start before it migrates; without it and without the check they stay idle', async () => {
     const ran: string[] = [];
     productsMigration(ran);
     config.$testReset();
@@ -216,7 +281,13 @@ describe('the migrations at start', () => {
     connections.$testReset();
     searches.$testReset();
     config.$testReset();
-    config.load({ sources: [testTool.source({ DEPLOY_ENV: 'test' }, 'env')] });
+    // Without it and without the check, which reads the history and so opens the engine, they
+    // stay idle.
+    config.load({
+      sources: [
+        testTool.source({ DEPLOY_ENV: 'test', SEARCH_MIGRATE_SHOULD_CHECK: 'false' }, 'env'),
+      ],
+    });
     const idle = SearchMemory.create().configure({ eager: false }).attach();
     await new SearchHost().connect();
     await new SearchMigrateHost().migrate();

@@ -63,6 +63,21 @@ export class SearchMigrateTarget implements MigrateTarget<SearchBase> {
   }
 
   /**
+   * The history without the lock, read from the engine as it is: its record, or on an engine
+   * without records its document of `leyyo_migrations`; an empty list while it is missing, which
+   * it never creates.
+   */
+  async applied(): Promise<readonly MigrateHistoryRow[]> {
+    if (this._engine.hasRecords) {
+      return this._rowsOf((await this._recordHistory().read()).entries);
+    }
+    if (!(await this._engine.hasIndex(SEARCH_MIGRATE_INDEX))) {
+      return [];
+    }
+    return this._rowsOf((await this._indexHistory().read()).entries);
+  }
+
+  /**
    * Holds the lock of the engine while `work` runs (none on an engine without records, which
    * runs only in a task), the history read from its record or its document.
    * @throws {DeveloperError} `leyyo.search.migrate.task-only` on an engine without records outside
@@ -111,6 +126,11 @@ export class SearchMigrateTarget implements MigrateTarget<SearchBase> {
   /** The history as a document of `leyyo_migrations`, made when it is missing. */
   private async _documentHistory(): Promise<HistoryStore> {
     await this._engine.ensureIndex(SEARCH_MIGRATE_INDEX, { fields: { steps: 'text' } });
+    return this._indexHistory();
+  }
+
+  /** The history as the document of `leyyo_migrations`, which must exist. */
+  private _indexHistory(): HistoryStore {
     return {
       read: async () => {
         const [document] = await this._engine.get(SEARCH_MIGRATE_INDEX, ['history']);
