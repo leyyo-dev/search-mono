@@ -5,7 +5,7 @@
       "target": "Redis 8 (redis:8)",
       "kind": "container",
       "date": "2026-12-23",
-      "result": "fail",
+      "result": "pass",
       "tests": 56
     },
     {
@@ -45,7 +45,7 @@
       "target": "Couchbase Server 8.0.3 (couchbase/server:8.0.3)",
       "kind": "container",
       "date": "2026-12-23",
-      "result": "fail",
+      "result": "pass",
       "tests": 54
     },
     {

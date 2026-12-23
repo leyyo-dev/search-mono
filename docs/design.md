@@ -253,3 +253,27 @@ driver written so far.
     `@leyyo/core` is still open (record-39 of leyyo/common-mono).
     The migrations and seeds of `@leyyo/search-migrate` run at bootstrap on the engines attached
     by then; an engine attached later gets none in that start.
+17. **Two real-server failures of the first recording run** (2026-12-23, search-430, the agent's
+    own decisions). Both were races of the driver with a server that answers before its own
+    background work is done, not version differences of an index definition or a query syntax.
+    - Couchbase: the Search service refuses a search index on a collection made a moment ago
+      (`collection ... doesn't belong to scope`) with a 400, which the SDK (4.8.0) raises as
+      `InvalidArgumentError`; the driver looked for the body of the answer only in an
+      `InternalServerFailureError` (a 500), so it did not try again and the call failed as
+      `SearchQueryError`. The body is now read from any error of the SDK that carries one
+      (`response_body` / `http_response_body`), whatever its class; the index definition is
+      unchanged and Couchbase 8.0.3 takes it as it is, so the stated minimum (7.6) stays
+      (search-t431).
+    - Redis: `FT.CREATE` and `FT.ALTER ... SCHEMA ADD` answer before the engine has scanned the
+      keys of the database for the index. While that scan runs, a search can answer nothing for a
+      document that is indexed (written after the index was made), without a warning: on Redis
+      8.10.3 with 30 to 3000 other keys in the database, 3 to 70 of 100 searches right after
+      create and write were empty, exact words, prefixes and fuzzy terms alike; with no other keys
+      none were. The fuzzy syntax (`%word%`, `%%word%%`, dialect 2) works on Redis 8 as on Redis
+      Stack. `ensureIndex` now waits until `indexing` of `FT.INFO` is `0` (asked every 5 ms),
+      inside the call's `timeoutMs`; when that ends first it is `SearchTimeoutError`
+      (`reason: 'not-ready'`), like the Couchbase driver's wait for its Search service, and the
+      index exists. The cost: on a database with many keys the first `ensureIndex` of an index
+      takes as long as the scan (about 5 s per 300 000 keys on the test container). Rejected:
+      returning at once and retrying empty searches (an empty answer cannot be told from a true
+      one) (search-t432, search-t433).

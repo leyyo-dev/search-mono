@@ -360,6 +360,55 @@ describe('Couchbase', { timeout: 120_000 }, () => {
     testMatch.same(read, ['search_leyyo_search_records/lock', 'search_leyyo_search_records/none']);
   });
 
+  test('[search-t431] a search index the service refuses with a 400 because it has not learned of the collection yet is tried again; another refusal fails at once', async () => {
+    /** The protected method of the driver this test calls on a fake scope. */
+    interface Driver {
+      makeIndex(native: unknown, index: string, shape: unknown): Promise<void>;
+    }
+    /** The SDK's error of a 400 of the Search service, with the body of the answer. */
+    const refusalOf = (body: string): Error =>
+      Object.assign(new couchbase.InvalidArgumentError(), {
+        context: { response_code: 400, response_body: JSON.stringify({ error: body }) },
+      });
+    const refusals: Error[] = [];
+    let upserts = 0;
+    const scope = {
+      name: 'app',
+      bucket: {
+        name: 'b',
+        collections: () => ({
+          createScope: () => Promise.resolve(),
+          createCollection: () => Promise.resolve(),
+        }),
+      },
+      collection: () => ({ exists: () => Promise.resolve({ exists: false }) }),
+      searchIndexes: () => ({
+        upsertIndex: () => {
+          upserts += 1;
+          const refusal = refusals.shift();
+          return refusal === undefined ? Promise.resolve() : Promise.reject(refusal);
+        },
+      }),
+      search: () => Promise.resolve({ rows: [], meta: {} }),
+    };
+    const engine = SearchCouchbase.create('late-collection')
+      .configure(NOWHERE)
+      .attach() as unknown as Driver;
+    const shape = { fields: { title: { type: 'text', isArray: false, weight: 1 } }, synonyms: [] };
+    // The answer of Couchbase 8.0.3 to a search index on a collection made a moment ago.
+    refusals.push(
+      refusalOf(
+        "rest_create_index: error creating index: b.app.search_docs, err: manager_api: CreateIndex, Prepare failed, err: collection_utils: collection: 'search_docs' doesn't belong to scope: 'app' in bucket: 'b'",
+      ),
+    );
+    await engine.makeIndex(scope, 'docs', shape);
+    assert.equal(upserts, 2);
+    const refused = refusalOf('rest_create_index: error creating index: bad mapping');
+    refusals.push(refused);
+    assert.equal(await engine.makeIndex(scope, 'docs', shape).catch((e: unknown) => e), refused);
+    assert.equal(upserts, 3);
+  });
+
   test('[search-t182] a busy or failing server fails the call only; an unreachable one is unavailable', () => {
     const engine = SearchCouchbase.create('errors').configure(NOWHERE).attach();
     assert.ok(engine.mapError(new couchbase.TemporaryFailureError()) instanceof SearchQuotaError);

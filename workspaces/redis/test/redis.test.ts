@@ -210,6 +210,81 @@ describe('Redis', { timeout: 60_000 }, () => {
     testMatch.same(paths, ['$.id', '$.title']);
   });
 
+  test('[search-t432] a new or altered index is ready once the engine has scanned its keys', async () => {
+    /** The protected methods of the driver this test calls on a fake client. */
+    interface Driver {
+      makeIndex(native: unknown, index: string, shape: unknown): Promise<void>;
+      updateIndex(native: unknown, index: string, shape: unknown): Promise<void>;
+    }
+    const sent: string[] = [];
+    let scans = 0;
+    const client = {
+      sendCommand: (command: string[]) => {
+        const name = command[0] ?? '';
+        sent.push(name);
+        if (name !== 'FT.INFO') {
+          scans = 2;
+          return Promise.resolve('OK');
+        }
+        scans -= 1;
+        return Promise.resolve({
+          attributes: [{ attribute: 'title', type: 'TEXT' }],
+          indexing: scans >= 0 ? 1 : 0,
+        });
+      },
+    };
+    const engine = SearchRedis.create('scanned')
+      .configure({ url: NOWHERE })
+      .attach() as unknown as Driver;
+    const text = { type: 'text', isArray: false, weight: 1 };
+    await engine.makeIndex(client, 'docs', { fields: { title: text }, synonyms: [] });
+    // Asked until the background scan of FT.CREATE is over.
+    testMatch.same(sent, ['FT.CREATE', 'FT.INFO', 'FT.INFO', 'FT.INFO']);
+    sent.length = 0;
+    await engine.updateIndex(client, 'docs', { fields: { title: text, body: text }, synonyms: [] });
+    testMatch.same(sent, ['FT.INFO', 'FT.ALTER', 'FT.INFO', 'FT.INFO', 'FT.INFO']);
+    sent.length = 0;
+    // Nothing to add: no scan to wait for.
+    await engine.updateIndex(client, 'docs', { fields: { title: text }, synonyms: [] });
+    testMatch.same(sent, ['FT.INFO']);
+  });
+
+  test.skipIf(url === undefined)(
+    '[search-t433] a document written right after its index was made is found at once, also while other keys fill the server',
+    async () => {
+      const engine = attach('fresh');
+      await engine.connect();
+      const client = engine.native as unknown as {
+        sendCommand(args: readonly string[]): Promise<unknown>;
+      };
+      // Keys of no index: the scan of a new index walks them too, which is when a search missed.
+      const fillers = Array.from(
+        { length: 300 },
+        (_, i) => `st${String(process.pid)}:leyyo_fill:${String(i)}`,
+      );
+      await Promise.all(fillers.map((k) => client.sendCommand(['SET', k, 'x', 'EX', '120'])));
+      try {
+        for (let round = 0; round < 40; round += 1) {
+          const index = `leyyo_fresh_${String(process.pid)}_${String(round)}`;
+          await engine.ensureIndex(index, { fields: { name: 'text' }, typos: true });
+          try {
+            await engine.upsert(index, [{ id: 't1', name: 'Lighthouse keeper' }]);
+            const found = await engine.search(index, { query: 'lighthoose keeper' });
+            testMatch.same(
+              found.items.map((d) => d.id),
+              ['t1'],
+            );
+          } finally {
+            await engine.dropIndex(index);
+          }
+        }
+      } finally {
+        await client.sendCommand(['UNLINK', ...fillers]);
+        await engine.close();
+      }
+    },
+  );
+
   test('[search-t311] shares an attached cache connection with the same url, prefix and options', async () => {
     const root = CacheRedis.create('app').configure({ url: NOWHERE }).attach();
     const opened = vi.spyOn(root, 'connect').mockResolvedValue();

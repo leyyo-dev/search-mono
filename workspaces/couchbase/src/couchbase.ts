@@ -1008,11 +1008,13 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
   }
 
   /**
-   * The body of the Search service's answer to a call that failed on the server (an
-   * `InternalServerFailureError`); empty for any other error.
+   * The body of the Search service's answer to a call it refused or failed; empty for an error
+   * without one. The class of the error is not asked: the SDK raises a 500 as
+   * `InternalServerFailureError` and a 400 as `InvalidArgumentError`, and the service answers a
+   * collection it has not learned of yet with a 400.
    */
   private _failureOf(e: unknown): string {
-    if (!(e instanceof couchbase.InternalServerFailureError)) {
+    if (!(e instanceof couchbase.CouchbaseError)) {
       return '';
     }
     const context: unknown = e.context;

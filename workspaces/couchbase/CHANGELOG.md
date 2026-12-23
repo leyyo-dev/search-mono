@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.26 (2026-12-23)
+
+real-server fixes: Couchbase's 400 for a collection not yet known is retried; ensureIndex on Redis waits for the index scan (search-430)
+
 ## 2.0.25 (2026-12-23)
 
 tests: suites against real servers record their run with vitestKit.useRealRun (site-33)

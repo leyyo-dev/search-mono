@@ -63,7 +63,12 @@ const FACET_CONCURRENCY = 16;
 /** A reply of FT.INFO (RESP3), as far as the driver reads it. */
 interface InfoReply {
   readonly attributes?: readonly Readonly<Record<string, unknown>>[];
+  /** `1` while the engine scans the keys for a new or altered index in the background. */
+  readonly indexing?: unknown;
 }
+
+/** How often a new or altered index is asked whether its background scan is over. */
+const SCAN_POLL_MS = 5;
 
 /**
  * The characters a TAG value escapes in a query: the punctuation of the query syntax, `*` and `?`
@@ -307,6 +312,7 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
       ...this._attributeOf('id', { type: 'keyword', isArray: false, weight: 1 }),
       ...Object.entries(shape.fields).flatMap(([n, f]) => this._attributeOf(n, f)),
     ]);
+    await this._waitScanned(native, index);
     this._known.add(index);
   }
 
@@ -338,6 +344,7 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
     }
     if (added.length > 0) {
       await native.sendCommand(['FT.ALTER', name, 'SCHEMA', 'ADD', ...added]);
+      await this._waitScanned(native, index);
     }
     this._known.add(index);
   }
@@ -728,6 +735,34 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
       case 'number':
       case 'date':
         return 'NUMERIC';
+    }
+  }
+
+  /**
+   * Waits until the engine has scanned the keys for a new or altered index (`indexing` of FT.INFO
+   * is `0`). `FT.CREATE` and `FT.ALTER` answer before that scan, which runs in the background and
+   * indexes the documents of the prefix again; a search that runs meanwhile may miss a document,
+   * also one written after the index was made (seen on Redis 8.10 with filled keyspace: an empty
+   * answer without a warning).
+   * @throws {SearchTimeoutError} when the call ran out of its time first; the index exists then.
+   */
+  private async _waitScanned(native: RedisSearchClient, index: string): Promise<void> {
+    const name = this._indexOf(index);
+    for (;;) {
+      const info = await native.sendCommand<InfoReply>(['FT.INFO', name]);
+      if (Number(info.indexing) !== 1) {
+        return;
+      }
+      if (this.callSignal?.aborted === true) {
+        throw new SearchTimeoutError({
+          connection: this.name,
+          driver: this.tech,
+          op: 'ensure-index',
+          index,
+          reason: 'not-ready',
+        });
+      }
+      await new Promise((resolve) => setTimeout(resolve, SCAN_POLL_MS));
     }
   }
 
