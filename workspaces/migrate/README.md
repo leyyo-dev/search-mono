@@ -113,6 +113,16 @@ warning, and its migrations, then its seeds, run when it is back (`Connection.on
 `@leyyo/core`), retried with backoff until they succeed; its health check is `DOWN` meanwhile
 (search-t383). A required engine that is down still stops the start (search-t384).
 
+An engine attached after the migrations of the start ran gets its steps in the same start: one
+attached inside a bootstrap hook is opened, migrated (or checked) and seeded at the end of
+bootstrap, before the ready stage; one attached inside a ready hook at `verify`, after every ready
+hook and before the application counts as running; its migrations always before its seeds
+(search-t434). A failing step stops the start (search-t435), and a late optional engine that is
+down waits for its return like any other (search-t436). An engine attached while the application
+runs gets nothing by itself, because no start is left to fail: the application runs them and
+handles the error, `await searchMigrate.migrate(['--elastic', 'tenant-7'])`, then
+`searchMigrate.seed(...)`.
+
 Where the migrations do not run at start (`SEARCH_MIGRATE_ON_START` off, and not a task),
 `SearchMigrateHost` checks them instead (`SEARCH_MIGRATE_SHOULD_CHECK`, on by default;
 `searchMigrate.check()` from code): it reads the history of every engine that has migrations without

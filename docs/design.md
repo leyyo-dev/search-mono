@@ -251,8 +251,27 @@ driver written so far.
     inside a hook (a plain `import()` with no static import of `@leyyo/search` anywhere) has no
     bootstrap hook in that start, so nothing watches. The helper shared by the hosts in
     `@leyyo/core` is still open (record-39 of leyyo/common-mono).
-    The migrations and seeds of `@leyyo/search-migrate` run at bootstrap on the engines attached
-    by then; an engine attached later gets none in that start.
+    An engine attached after `SearchMigrateHost.migrate` ran (decided by proposal 2026-12-23, by
+    the session that works the todo, not by the user yet; record-39; the same in
+    `@leyyo/sql-migrate` and `@leyyo/document-migrate`). Before, it got no migrations in that
+    start, and when it was attached inside a bootstrap hook it still got its seeds (the seed hook
+    runs last and reads `searches.list()`), on an engine that was never migrated. Now
+    `SearchStartRuns` (`workspaces/migrate/src/host.ts`) remembers which engines had their pass
+    and runs the rest in the next one, migrations always before seeds: `SearchSeedHost.seed` (end
+    of bootstrap) first opens and migrates (or checks) what was attached since, so everything
+    attached inside a bootstrap hook is migrated and seeded before the ready stage;
+    `SearchMigrateHost.migrateLate` and `SearchSeedHost.seedLate` (`@OnVerify`) do the same for
+    what a ready hook attached, before the application counts as running. A failing step or a
+    required engine that cannot open stops the start in each of them, as at bootstrap; a late
+    optional engine that is down waits for its return like one attached in time. The host needs
+    no watch: it compares `searches.list()` with what it ran. Chosen over refusing a late engine
+    by a developer error: attaching inside a hook is an allowed setup since `SearchHost` opens
+    it, and a refusal would make importing the migrate package forbid it. While the application
+    runs nothing runs by itself: a change of the indexes in a serving process has no start to
+    fail and nobody waiting for it, so its failure could only be logged while calls already use
+    the engine; the application that attaches at runtime calls
+    `searchMigrate.migrate(['--<tech>', name])` and `searchMigrate.seed(...)` itself and handles
+    the error.
 17. **Two real-server failures of the first recording run** (2026-12-23, search-430, the agent's
     own decisions). Both were races of the driver with a server that answers before its own
     background work is done, not version differences of an index definition or a query syntax.

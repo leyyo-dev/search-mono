@@ -1,7 +1,17 @@
 import { afterEach, beforeEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { config, connections, Logger, tasks, type DeveloperError, type HookSet } from '@leyyo/core';
+import {
+  config,
+  connections,
+  Injectable,
+  Logger,
+  OnBootstrap,
+  OnReady,
+  tasks,
+  type DeveloperError,
+  type HookSet,
+} from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   SearchHost,
@@ -469,5 +479,163 @@ describe('an engine down at start', () => {
     await new SearchHost().connect();
     await assert.rejects(new SearchMigrateHost().migrate(), SearchUnavailableError);
     testMatch.same(ran, []);
+  });
+});
+
+/** What the application's hooks of a test do; set by the test before the start. */
+const lateSteps: { bootstrap: () => void; ready: () => void } = {
+  bootstrap: () => undefined,
+  ready: () => undefined,
+};
+
+/** An application class whose bootstrap hook runs after the migrations of the start. */
+@Injectable()
+class LateSetup {
+  @OnBootstrap({ after: [SearchMigrateHost] })
+  attach(): void {
+    lateSteps.bootstrap();
+  }
+
+  @OnReady()
+  use(): void {
+    lateSteps.ready();
+  }
+}
+
+/** A migration and a seed of the test environment for an engine, each noting that it ran. */
+function stepsOf(name: string, order: string[], fail: () => boolean = () => false): void {
+  searchMigrations.define({
+    connection: name,
+    version: 1,
+    name: `products-${name}`,
+    up: async (engine) => {
+      if (fail()) {
+        await engine.ensureIndex('', { fields: {} });
+      }
+      await engine.ensureIndex('products', { fields: { name: 'text' } });
+      order.push(`migrate:${name}`);
+    },
+  });
+  searchSeeds.define({
+    connection: name,
+    environments: ['test'],
+    version: 1,
+    name: `demo-${name}`,
+    run: () => {
+      order.push(`seed:${name}`);
+      return Promise.resolve();
+    },
+  });
+}
+
+/** Loads the config with the migrations and the seeds at start. */
+function bothOnStart(): void {
+  config.$testReset();
+  config.load({
+    sources: [
+      testTool.source(
+        { DEPLOY_ENV: 'test', SEARCH_MIGRATE_ON_START: 'true', SEARCH_SEED_ON_START: 'true' },
+        'env',
+      ),
+    ],
+  });
+}
+
+describe('an engine attached after the migrate host ran (record-39)', () => {
+  const hosts = [SearchSeedHost, LateSetup, SearchMigrateHost, SearchHost];
+
+  afterEach(() => {
+    FlakyMemory.isDown = false;
+    lateSteps.bootstrap = () => undefined;
+    lateSteps.ready = () => undefined;
+  });
+
+  test('[search-t434] one attached in a bootstrap hook is opened, migrated and seeded before the ready stage, one attached in a ready hook at verify; migrations before seeds, nothing twice', async () => {
+    bothOnStart();
+    const order: string[] = [];
+    let atReady: string[] | undefined;
+    ['main', 'boot', 'ready'].forEach((name) => {
+      stepsOf(name, order);
+    });
+    SearchMemory.create().configure({}).attach();
+    let boot: SearchBase | undefined;
+    lateSteps.bootstrap = () => {
+      boot = SearchMemory.create('boot').configure({ eager: false }).attach();
+    };
+    lateSteps.ready = () => {
+      atReady = [...order];
+      SearchMemory.create('ready').configure({ eager: false }).attach();
+    };
+    const lifecycle = testTool.lifecycle(hosts);
+    await lifecycle.start();
+    try {
+      testMatch.same(atReady, ['migrate:main', 'migrate:boot', 'seed:main', 'seed:boot']);
+      testMatch.same(order.slice(4), ['migrate:ready', 'seed:ready']);
+      // Opened at start, as the engines attached in time are.
+      assert.equal(boot?.isConnected, true);
+      assert.equal(searches.get('ready').isConnected, true);
+    } finally {
+      await lifecycle.stop();
+    }
+  });
+
+  test('[search-t435] a late migration that fails stops the start; one attached while the application runs gets no steps until the application runs them', async () => {
+    bothOnStart();
+    const order: string[] = [];
+    const steps = { isFailing: false };
+    stepsOf('ready', order, () => steps.isFailing);
+    stepsOf('runtime', order);
+    SearchMemory.create().configure({}).attach();
+    lateSteps.ready = () => {
+      SearchMemory.create('ready').configure({}).attach();
+    };
+    const lifecycle = testTool.lifecycle(hosts);
+    await lifecycle.start();
+    try {
+      testMatch.same(order, ['migrate:ready', 'seed:ready']);
+      SearchMemory.create('runtime').configure({}).attach();
+      await testTool.flush();
+      testMatch.same(order, ['migrate:ready', 'seed:ready']);
+      await searchMigrate.migrate(['--memory', 'runtime']);
+      assert.equal(order.at(-1), 'migrate:runtime');
+    } finally {
+      await lifecycle.stop();
+    }
+    connections.$testReset();
+    searches.$testReset();
+    SearchMemory.create().configure({}).attach();
+    steps.isFailing = true;
+    order.length = 0;
+    const failing = testTool.lifecycle(hosts);
+    const error = await testTool.rejectionOf(failing.start());
+    assert.ok(error instanceof Error);
+    assert.equal(failing.state, 'failed');
+    testMatch.same(order, []);
+  });
+
+  test('[search-t436] a late optional engine that is down stops nothing; it is migrated, then seeded, when it is back', async () => {
+    vi.useFakeTimers();
+    bothOnStart();
+    const order: string[] = [];
+    stepsOf('boot', order);
+    SearchMemory.create().configure({}).attach();
+    FlakyMemory.isDown = true;
+    lateSteps.bootstrap = () => {
+      FlakyMemory.create('boot').configure({}).optional().attach();
+    };
+    const lifecycle = testTool.lifecycle(hosts);
+    await lifecycle.start();
+    try {
+      testMatch.same(order, []);
+      const connection = connections.find('search', 'boot');
+      assert.equal(connection?.isUp, false);
+      FlakyMemory.isDown = false;
+      await vi.advanceTimersByTimeAsync(1000);
+      assert.equal(connection.isUp, true);
+      testMatch.same(order, ['migrate:boot', 'seed:boot']);
+    } finally {
+      vi.useRealTimers();
+      await lifecycle.stop();
+    }
   });
 });
