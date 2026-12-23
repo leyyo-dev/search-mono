@@ -12,12 +12,13 @@ import {
   timeLimits,
   type HookCall,
 } from '@leyyo/core';
-import { searchAttachWatch } from './attach-watch.ts';
 import { SearchUnavailableError } from './search-unavailable.error.ts';
 import type { SearchBase } from './base.ts';
 import { searches } from './pool.ts';
 
 const log = logger.named('leyyo.search.SearchHost');
+/** The watch of the pool (`@leyyo/core`): tells of a late attach and keeps the work it began. */
+const watch = searches.$leyyo.watch;
 const DEFAULT_SHUTDOWN_MS = 10_000;
 
 // The pool with the methods the package uses itself.
@@ -35,11 +36,6 @@ const DEFAULT_SHUTDOWN_MS = 10_000;
  */
 @Injectable()
 export class SearchHost {
-  /** The starts of the engines attached after `connect`, not waited for yet. */
-  private _late: Promise<unknown>[] = [];
-  /** Whether the start still waits for the late ones (`connectLate` at `verify` has not run). */
-  private _isStarting = true;
-
   /**
    * Attaches the setups left without `.attach()`, reads the config of every engine (a wrong config
    * stops the start, opened or not), then opens the eager ones; any other opens on its first call
@@ -51,11 +47,8 @@ export class SearchHost {
     searches.$leyyo.verify();
     const list = searches.list();
     // From here on an engine joins as it is attached (record-39).
-    this._late = [];
-    this._isStarting = true;
-    searchAttachWatch.watch((d) => {
-      this._startLate(d);
-    });
+    watch.begin();
+    watch.watch(this._startLate);
     // Read and checked at start, also for an engine that opens later.
     list.forEach((d) => d.$leyyo.options());
     const specs = list.map((d) => this._specOf(d));
@@ -75,28 +68,17 @@ export class SearchHost {
   @OnReady()
   @OnVerify()
   async connectLate(call?: HookCall): Promise<void> {
-    try {
-      while (this._late.length > 0) {
-        const batch = this._late;
-        this._late = [];
-        const failed = (await Promise.allSettled(batch)).find((r) => r.status === 'rejected');
-        if (failed !== undefined) {
-          throw failed.reason;
-        }
-      }
-    } finally {
-      if (call?.stage !== 'ready') {
-        this._isStarting = false;
-      }
-    }
+    // The start ends at `verify` (and on a direct call): a late one logs its failure from then on.
+    await watch.settle(call?.stage !== 'ready');
   }
 
   /**
    * Brings an engine attached after `connect` into the lifecycle: known to `connections` at
    * once, so its first call opens it; its config read and an eager one opened in the background,
-   * waited for by `connectLate` during the start and logged as an error after it.
+   * waited for by `connectLate` during the start and logged as an error after it. A
+   * field, so the same function is watched once however often `connect` runs.
    */
-  private _startLate(engine: SearchBase): void {
+  private readonly _startLate = (engine: SearchBase): void => {
     const spec = this._specOf(engine, false);
     connections.register(spec);
     this._registerChecks([engine]);
@@ -104,19 +86,13 @@ export class SearchHost {
       engine.$leyyo.options();
       return connections.start(this._specOf(engine));
     });
-    if (this._isStarting) {
-      // `connectLate` reads the error; this copy keeps one nobody waits for from being unhandled.
-      starting.catch(() => undefined);
-      this._late.push(starting);
-      return;
-    }
-    starting.catch((e: unknown) => {
+    watch.late(starting, (e) => {
       log.error('a search engine attached after the start failed', e, {
         engine: engine.name,
         driver: engine.tech,
       });
     });
-  }
+  };
 
   /** How `connections` opens an engine, and when (its direction, whether it is eager). */
   private _specOf(engine: SearchBase, isEager = engine.$leyyo.isEager()): ConnectionSpec {
@@ -140,8 +116,7 @@ export class SearchHost {
    */
   @OnShutdown()
   async close(call?: HookCall): Promise<void> {
-    searchAttachWatch.unwatch();
-    this._late = [];
+    watch.unwatch();
     connections.stop('search');
     // Half the hook's time per connection: a hung one is named here before the lifecycle gives up.
     const timeoutMs = Math.max(1, Math.floor((call?.timeoutMs ?? DEFAULT_SHUTDOWN_MS) / 2));

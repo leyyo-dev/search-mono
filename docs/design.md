@@ -237,8 +237,10 @@ driver written so far.
     host opens what is attached late, instead of the application declaring `before: [SearchHost]` on
     its hook (which works, and stays allowed). Before, such an engine was never registered with
     `connections`, had no health check, was never opened when eager, and its first call failed as
-    unavailable. The pool tells the host of every attach through `onAdd` of its spec and
-    `searchAttachWatch` (`src/attach-watch.ts`, internal; the host watches from the moment it took its
+    unavailable. The pool tells the host of every attach through the pool's own watch,
+    `searches.$leyyo.watch` (`createAttachWatch` of `@leyyo/core` 2.0.269; since 2026-12-23 it replaces
+    the package's own copy of the watch, the host's list of late starts and its "still starting"
+    flag, with no change of behaviour; the host watches from the moment it took its
     list until its shutdown hook). The host registers it with `connections` in the attach itself,
     so its first call opens it (`ensureOpen`, one shared open) whichever hook uses it first, and
     gives it its health check; reading its config and `connections.start` (the open of an eager one)
