@@ -360,13 +360,15 @@ describe('the migrations at start', () => {
 
   test('[search-t377] the records of an engine in the process open it on their first use; without a host they need no open', async () => {
     const engine = SearchMemory.create('records').configure({ eager: false }).attach();
-    await new SearchHost().connect();
+    const host = new SearchHost();
+    await host.connect();
     assert.equal(engine.isConnected, false);
     assert.equal(await engine.setRecordIf('lease:x', undefined, 'a'), true);
     assert.equal(engine.isConnected, true);
     assert.equal(connections.find('search', 'records')?.isIdle, false);
     assert.equal(await engine.getRecord('lease:x'), 'a');
-    await engine.close();
+    // The host takes in what is attached while it runs (record-39); closed, it is no host.
+    await host.close();
     // Without a host the engine keeps its records in the process, closed or not.
     const plain = SearchMemory.create('plain').configure({ eager: false }).attach();
     assert.equal(await plain.setRecordIf('lease:y', undefined, 'b'), true);

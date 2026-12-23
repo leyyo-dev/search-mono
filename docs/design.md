@@ -232,3 +232,24 @@ driver written so far.
     `I` lowercases to `i` whatever the language: a Turkish-only rule would need the language of
     every field. The highlighter and the synonym groups use the same folding; the engines that
     analyze the text themselves keep their own analyzers.
+16. **An engine attached after `SearchHost.connect` ran** (decided 2026-12-23, record-39, the agent's own
+    decision, the same design as `SqlHost` of sql-mono and `RecordStoreHost` of record-mono): the
+    host opens what is attached late, instead of the application declaring `before: [SearchHost]` on
+    its hook (which works, and stays allowed). Before, such an engine was never registered with
+    `connections`, had no health check, was never opened when eager, and its first call failed as
+    unavailable. The pool tells the host of every attach through `onAdd` of its spec and
+    `searchAttachWatch` (`src/attach-watch.ts`, internal; the host watches from the moment it took its
+    list until its shutdown hook). The host registers it with `connections` in the attach itself,
+    so its first call opens it (`ensureOpen`, one shared open) whichever hook uses it first, and
+    gives it its health check; reading its config and `connections.start` (the open of an eager one)
+    run in the background. `SearchHost.connectLate`, a hook of `ready` and of `verify` (after every
+    ready hook), waits for them and throws the first failure, so a wrong config or an eager required
+    one that cannot open fails the start with its own error, never silently. After `verify` nothing
+    waits: the failure is logged as an error (`a search engine attached after the start failed`) and the call fails with it; the next one
+    tries again. The shutdown hook closes everything attached, late ones included, and ends the
+    watch: one attached after it is not opened. Not covered: a host that is itself first loaded
+    inside a hook (a plain `import()` with no static import of `@leyyo/search` anywhere) has no
+    bootstrap hook in that start, so nothing watches. The helper shared by the hosts in
+    `@leyyo/core` is still open (record-39 of leyyo/common-mono).
+    The migrations and seeds of `@leyyo/search-migrate` run at bootstrap on the engines attached
+    by then; an engine attached later gets none in that start.

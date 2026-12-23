@@ -269,6 +269,16 @@ SearchMemory.named('scratch').configure({ eager: false }); // opens on its first
   with `await import(...)`), so a service whose engine is never used never loads its SDK (search-t366). That
   first call pays the connect and the load, and a wrong secret or an unreachable server shows on
   it, not at start; a wrong config still stops the start. Concurrent first calls share one open.
+- An engine may be attached later than that: inside a bootstrap or a ready hook of the
+  application (a driver chosen by the config, loaded with `await import(...)`), or while the
+  application runs. `SearchHost` takes it in as it is attached, nothing to declare: its first
+  call opens it, it has its health check and closes at shutdown. During the start its config is
+  checked and an eager one opened before the application runs, so a wrong key or an unreachable
+  server still stops the start (the `ready` or `verify` hook `SearchHost.connectLate`); while the
+  application runs such a failure is logged as an error and the call fails
+  (search-t422 … search-t427, search-t429). `@OnBootstrap({ before: [SearchHost] })` is not needed for it (it works too, search-t428). The
+  module of `@leyyo/search` (or a driver) must be imported before `lifecycle.start()`, as for every
+  class with hooks: a host first loaded by an `import()` inside a hook never joins the start.
 - A required engine whose first open fails gives that call the error of its open (the error class
   mapped from the library's error); it is not marked down, so its next call tries to open it again.
   An optional one (`.optional()`) is marked down, as when it fails at bootstrap: its calls fail at

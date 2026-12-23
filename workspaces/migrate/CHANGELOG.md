@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.23 (2026-12-23)
+
+search: a source attached after the host's bootstrap is opened, checked and closed by the host (record-39)
+
 ## 2.0.22 (2026-12-18)
 
 search-migrate: check the history at start where migrations don't run (migrate-43)

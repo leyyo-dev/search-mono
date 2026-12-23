@@ -4,6 +4,7 @@ import {
   type DataSourceClass,
   type DataSourcePool,
 } from '@leyyo/core';
+import { searchAttachWatch } from './attach-watch.ts';
 import type { SearchBase } from './base.ts';
 import { searchHooks, type SearchHook } from './hooks.ts';
 
@@ -23,6 +24,10 @@ export type SearchPool = DataSourcePool<SearchBase, SearchHook>;
 export const searches: SearchPool = dataSourcePools.create<SearchBase, SearchHook>({
   hooks: searchHooks,
   resetKey: 'leyyo.search.searches',
+  // One attached after the host started joins the lifecycle too (record-39).
+  onAdd: (engine) => {
+    searchAttachWatch.added(engine);
+  },
   errors: {
     notFound: (name) =>
       new DeveloperError('leyyo.search.not-found', 'No search engine of this name', {
