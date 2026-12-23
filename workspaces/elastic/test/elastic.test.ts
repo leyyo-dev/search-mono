@@ -12,6 +12,7 @@ import {
 import { searchSuite } from '@leyyo/search-testing';
 import { Transport } from '@elastic/elasticsearch';
 import { SEARCH_ELASTIC_CONFIG, SearchElastic, SearchElasticConfig } from '@leyyo/search-elastic';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // Runs against a server when SEARCH_ELASTIC_NODES is set (`;` between the nodes, with
 // SEARCH_ELASTIC_USERNAME and SEARCH_ELASTIC_PASSWORD for a server with security); skipped otherwise.
@@ -26,6 +27,11 @@ const server = {
 };
 
 describe.skipIf(url === undefined)('the shared suite on Elasticsearch', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/search-elastic',
+    target: 'Elasticsearch 9.1.5 (elasticsearch:9.1.5)',
+    kind: 'container',
+  });
   searchSuite(2, {
     attach: (name) => SearchElastic.create(name).configure(server).attach(),
   });

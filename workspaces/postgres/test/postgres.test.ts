@@ -19,6 +19,7 @@ import {
 } from '@leyyo/search-postgres';
 import { sqls, type SqlServerOptions } from '@leyyo/sql';
 import { SqlPostgres } from '@leyyo/sql-postgres';
+import { vitestKit } from '@leyyo/test/vitest';
 import { server } from './server.ts';
 
 // Runs against a real server when SEARCH_POSTGRES_HOST (or SQL_POSTGRES_HOST) is set, with
@@ -41,6 +42,11 @@ const pgError = (code: string): Error => Object.assign(new Error('pg failed'), {
 const KEYS = ['HOST', 'PORT', 'DATABASE', 'USER', 'PASSWORD', 'SCHEMA', 'PREFIX', 'TIMEOUT_MS'];
 
 describe.skipIf(server === undefined)('the shared suite on PostgreSQL', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/search-postgres',
+    target: 'PostgreSQL 16 (postgres:16-alpine)',
+    kind: 'container',
+  });
   // The engines share this attached connection (dsr.5.5); attached when the suite runs, so a
   // skipped suite leaves the pool empty.
   let sql: SqlPostgres | undefined;

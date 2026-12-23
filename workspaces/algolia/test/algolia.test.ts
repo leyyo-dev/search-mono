@@ -16,6 +16,7 @@ import {
   SearchAlgoliaConfig,
   type SearchAlgoliaNative,
 } from '@leyyo/search-algolia';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // Runs against Algolia when SEARCH_ALGOLIA_APP_ID and SEARCH_ALGOLIA_API_KEY are set; skipped
 // otherwise. Algolia has no local server.
@@ -24,6 +25,7 @@ const appId = env['appId'];
 const apiKey = env['apiKey'];
 
 describe.skipIf(appId === undefined || apiKey === undefined)('the shared suite on Algolia', () => {
+  vitestKit.useRealRun({ package: '@leyyo/search-algolia', target: 'Algolia', kind: 'account' });
   searchSuite(2, {
     attach: (name) =>
       SearchAlgolia.create(name)

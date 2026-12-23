@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/search-postgres",
-  "version": "2.0.25",
+  "version": "2.0.26",
   "description": "The PostgreSQL (full-text search) driver of the Leyyo search base, on pg through @leyyo/sql-postgres",
   "keywords": [
     "leyyo",

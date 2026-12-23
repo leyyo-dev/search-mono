@@ -23,6 +23,7 @@ import {
 import { searchSuite } from '@leyyo/search-testing';
 import { MeilisearchRequestError } from 'meilisearch';
 import { SEARCH_MEILI_CONFIG, SearchMeili, SearchMeiliConfig } from '@leyyo/search-meili';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // Runs against a server when SEARCH_MEILI_URL is set (with SEARCH_MEILI_API_KEY for a server with
 // a master key); skipped otherwise.
@@ -35,6 +36,11 @@ const server = { url: url ?? '', ...(apiKey === undefined ? {} : { apiKey }) };
 const attach = (name: string): SearchMeili => SearchMeili.create(name).configure(server).attach();
 
 describe.skipIf(url === undefined)('the shared suite on Meilisearch', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/search-meili',
+    target: 'Meilisearch (getmeili/meilisearch:latest)',
+    kind: 'container',
+  });
   searchSuite(2, { attach });
 });
 

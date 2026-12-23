@@ -14,6 +14,7 @@ import {
 } from '@leyyo/search';
 import { searchKeys, searchSuite } from '@leyyo/search-testing';
 import { SEARCH_MONGO_CONFIG, SearchMongo, SearchMongoConfig } from '@leyyo/search-mongo';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // Runs against a MongoDB with Atlas Search (Atlas, `mongodb/mongodb-atlas-local`) when
 // SEARCH_MONGO_URL is set (mongodb://host:27017/?directConnection=true, with SEARCH_MONGO_DATABASE
@@ -47,6 +48,11 @@ const mongoError = (name: string, code?: number): Error =>
   Object.assign(new Error('mongo failed'), { name, code });
 
 describe.skipIf(url === undefined)('the shared suite on MongoDB Atlas Search', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/search-mongo',
+    target: 'MongoDB Atlas Local 8.0 (mongodb/mongodb-atlas-local:8.0)',
+    kind: 'emulator',
+  });
   // The engines share this attached store (dsr.5.5); attached when the suite runs, so a skipped
   // suite leaves the pool empty.
   let store: DocumentMongodb | undefined;

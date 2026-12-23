@@ -23,6 +23,7 @@ import {
   SearchCouchbase,
   SearchCouchbaseConfig,
 } from '@leyyo/search-couchbase';
+import { vitestKit } from '@leyyo/test/vitest';
 import { server } from './server.ts';
 
 // Runs against a Couchbase with the Search service when SEARCH_COUCHBASE_URL (or
@@ -70,6 +71,11 @@ const KEYS = [
 ];
 
 describe.skipIf(server === undefined)('the shared suite on Couchbase', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/search-couchbase',
+    target: 'Couchbase Server 8.0.3 (couchbase/server:8.0.3)',
+    kind: 'container',
+  });
   // The engines share this attached store (dsr.5.5); attached when the suite runs, so a skipped
   // suite leaves the pool empty.
   let store: DocumentCouchbase | undefined;

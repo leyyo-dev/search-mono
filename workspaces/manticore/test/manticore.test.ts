@@ -17,6 +17,7 @@ import {
   SearchManticore,
   SearchManticoreConfig,
 } from '@leyyo/search-manticore';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // Runs against a server when SEARCH_MANTICORE_URL is set; skipped otherwise.
 const env = testTool.envOf('SEARCH_MANTICORE');
@@ -29,6 +30,11 @@ const attach = (name: string): SearchManticore =>
     .attach();
 
 describe.skipIf(url === undefined)('the shared suite on Manticore Search', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/search-manticore',
+    target: 'Manticore Search (manticoresearch/manticore:latest)',
+    kind: 'container',
+  });
   searchSuite(2, { attach });
 });
 

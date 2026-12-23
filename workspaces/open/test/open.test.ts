@@ -12,6 +12,7 @@ import {
 import { searchSuite } from '@leyyo/search-testing';
 import { Transport } from '@opensearch-project/opensearch';
 import { SEARCH_OPEN_CONFIG, SearchOpen, SearchOpenConfig } from '@leyyo/search-open';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // Runs against a server when SEARCH_OPEN_NODES is set (`;` between the nodes, with
 // SEARCH_OPEN_USERNAME and SEARCH_OPEN_PASSWORD for a server with security); skipped otherwise.
@@ -26,6 +27,12 @@ const server = {
 };
 
 describe.skipIf(url === undefined)('the shared suite on OpenSearch', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/search-open',
+    target:
+      'OpenSearch 3.9.0 with analysis-phonetic (ly-opensearch:3.9.0, built on opensearchproject/opensearch:3.9.0)',
+    kind: 'container',
+  });
   searchSuite(2, {
     attach: (name) => SearchOpen.create(name).configure(server).attach(),
   });

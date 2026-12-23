@@ -16,6 +16,7 @@ import {
 } from '@leyyo/search';
 import { searchKeys, searchSuite } from '@leyyo/search-testing';
 import { SEARCH_REDIS_CONFIG, SearchRedis, SearchRedisConfig } from '@leyyo/search-redis';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // Runs when SEARCH_REDIS_URL names a Redis 8 (or Redis Stack); skipped otherwise. The URL is a
 // secret of the config, so it does not fall back to CACHE_REDIS_URL.
@@ -35,6 +36,11 @@ const attach = (name: string, keyPrefix = `st${String(process.pid)}:`): SearchRe
 const KEYS = ['URL', 'PREFIX', 'KEY_PREFIX', 'TIMEOUT_MS', 'EAGER'];
 
 describe.skipIf(url === undefined)('the shared suite on Redis', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/search-redis',
+    target: 'Redis 8 (redis:8)',
+    kind: 'container',
+  });
   searchSuite(2, {
     attach: (name) => attach(name),
     gaps: {
@@ -445,6 +451,11 @@ describe('errors of node-redis', () => {
 });
 
 describe.skipIf(url === undefined)('a client that opens after the timeout', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/search-redis',
+    target: 'Redis 8 (redis:8)',
+    kind: 'container',
+  });
   afterEach(() => {
     searches.$testReset();
     cache.$testReset();
@@ -470,6 +481,11 @@ describe.skipIf(url === undefined)('a client that opens after the timeout', () =
 });
 
 describe.skipIf(url === undefined)('a shared cache connection that replaces its client', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/search-redis',
+    target: 'Redis 8 (redis:8)',
+    kind: 'container',
+  });
   afterEach(() => {
     searches.$testReset();
     cache.$testReset();
@@ -509,6 +525,11 @@ describe.skipIf(url === undefined)(
   'results the query engine cut or fanned out',
   { timeout: 60_000 },
   () => {
+    vitestKit.useRealRun({
+      package: '@leyyo/search-redis',
+      target: 'Redis 8 (redis:8)',
+      kind: 'container',
+    });
     afterEach(() => {
       vi.restoreAllMocks();
       searches.$testReset();

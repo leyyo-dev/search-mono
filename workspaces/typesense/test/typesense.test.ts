@@ -18,6 +18,7 @@ import {
   SearchTypesense,
   SearchTypesenseConfig,
 } from '@leyyo/search-typesense';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // Runs against a server when SEARCH_TYPESENSE_NODES (`;` between the nodes) and
 // SEARCH_TYPESENSE_API_KEY are set; skipped otherwise.
@@ -33,6 +34,11 @@ const attach = (name: string, apiKey = key ?? ''): SearchTypesense =>
     .attach();
 
 describe.skipIf(url === undefined)('the shared suite on Typesense', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/search-typesense',
+    target: 'Typesense 29.0 (typesense/typesense:29.0)',
+    kind: 'container',
+  });
   searchSuite(2, { attach: (name) => attach(name) });
 });
 

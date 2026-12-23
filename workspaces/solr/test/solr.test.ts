@@ -15,6 +15,7 @@ import {
 import { searchSuite } from '@leyyo/search-testing';
 import { AxiosProvider } from '@leyyo/http-axios';
 import { SEARCH_SOLR_CONFIG, SearchSolr, SearchSolrConfig } from '@leyyo/search-solr';
+import { vitestKit } from '@leyyo/test/vitest';
 import { FakeSolrServer } from './fake-server.ts';
 
 // The server tests run when SEARCH_SOLR_URL is set (SolrCloud, http://host:8983/solr); skipped
@@ -29,6 +30,11 @@ const attach = (name: string): SearchSolr =>
     .attach();
 
 describe.skipIf(url === undefined)('the shared suite on Solr', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/search-solr',
+    target: 'Apache Solr 9 (solr:9)',
+    kind: 'container',
+  });
   beforeAll(() => {
     // Solr makes a collection slowly.
     AxiosProvider.create().client({ timeoutMs: 120_000 }).attach();

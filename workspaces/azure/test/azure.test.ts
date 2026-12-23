@@ -20,6 +20,7 @@ import {
   type SearchAzureNative,
 } from '@leyyo/search-azure';
 import { azure } from '@leyyo/search-azure/sdk';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // Runs against Azure AI Search when SEARCH_AZURE_ENDPOINT and SEARCH_AZURE_API_KEY (an admin key)
 // are set; skipped otherwise. Azure AI Search has no local server.
@@ -30,6 +31,11 @@ const key = env['apiKey'];
 describe.skipIf(endpoint === undefined || key === undefined)(
   'the shared suite on Azure AI Search',
   () => {
+    vitestKit.useRealRun({
+      package: '@leyyo/search-azure',
+      target: 'Azure AI Search',
+      kind: 'account',
+    });
     searchSuite(2, {
       attach: (name) =>
         SearchAzure.create(name)
