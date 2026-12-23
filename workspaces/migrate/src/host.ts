@@ -2,6 +2,7 @@ import {
   config,
   connections,
   DeveloperError,
+  developerWarnings,
   Injectable,
   logger,
   OnBootstrap,
@@ -44,12 +45,66 @@ class SearchStartRuns {
     { readonly kinds: Set<MigrateKind>; readonly off: () => void }
   >();
 
-  /** Forgets the engines that wait and which engines had their steps; a start begins with it. */
+  /** Whether the last pass of the start ran: nothing runs by itself from then on. */
+  private _isFinished = false;
+
+  /**
+   * Forgets the engines that wait, which engines had their steps and that a start ended; a start
+   * begins with it.
+   */
   reset(): void {
     this.stop();
     this._migrated.clear();
     this._seeded.clear();
+    this._isFinished = false;
   }
+
+  /**
+   * Asks the pool to tell of every engine attached from now on (`observe` of its watch): one
+   * attached once the start ended (`finish`) gets no steps, and is warned of once
+   * (`leyyo.search.migrate.late-source`). `SearchHost` ends it as it stops.
+   */
+  watchLate(): void {
+    searches.$leyyo.watch.observe(this._warnLate, (e) => {
+      log.error('The warning of a search engine attached after the start failed', e);
+    });
+  }
+
+  /** The last pass of the start ran: an engine attached from now on gets no steps. */
+  finish(): void {
+    this._isFinished = true;
+  }
+
+  /**
+   * Says once per engine that one attached while the application runs got none of the steps the
+   * start gives; nothing is run and nothing is opened for it. A field, so the same function
+   * observes once however often the host starts.
+   */
+  private readonly _warnLate = (engine: SearchBase): void => {
+    if (!this._isFinished) {
+      // Attached during the start: the next pass takes it.
+      return;
+    }
+    const skipped = [
+      ...(config.get(SearchMigrateConfig).onStart ? ['migrations'] : []),
+      ...(config.get(SearchSeedConfig).onStart ? ['seeds'] : []),
+    ];
+    if (skipped.length === 0) {
+      // Nothing runs at start either (the check of the history alone is not worth a warning).
+      return;
+    }
+    developerWarnings.warn(
+      'leyyo.search.migrate.late-source',
+      `The search engine ${engine.name} (${engine.tech}) was attached after the start: its ${skipped.join(' and ')} did not run`,
+      {
+        engine: engine.name,
+        driver: engine.tech,
+        skipped,
+        hint: 'The steps of the start (SEARCH_MIGRATE_ON_START, SEARCH_SEED_ON_START) run for the engines attached before the start ended; one attached while the application runs gets none, and nothing counted its pending steps: that needs its history, so an open engine.',
+        fix: `Call await searchMigrate.migrate(['--${engine.tech}', '${engine.name}']) (and searchMigrate.seed with the same arguments) after the attach, or attach the engine in a bootstrap or ready hook, where the start runs them.`,
+      },
+    );
+  };
 
   /**
    * Opens the attached engines that had no pass yet and applies their pending migrations, when
@@ -190,8 +245,9 @@ testResets.register('leyyo.search-migrate.searchStartRuns', () => {
  * attached after it ran gets the same during the start: one attached inside a later bootstrap hook
  * before the seeds, at the end of bootstrap; one attached inside a ready hook at `verify`, before
  * the application counts as running. One attached while the application runs gets none: the
- * application calls `searchMigrate.migrate(['--<tech>', name])` itself. A run of `leyyo run` skips
- * all of it. Joins the application when the package is imported.
+ * application calls `searchMigrate.migrate(['--<tech>', name])` itself, and a developer warning
+ * says so once per engine (`leyyo.search.migrate.late-source`). A run of `leyyo run` skips all of
+ * it. Joins the application when the package is imported.
  */
 @Injectable()
 export class SearchMigrateHost {
@@ -207,6 +263,7 @@ export class SearchMigrateHost {
     if (tasks.isTask) {
       return;
     }
+    searchStartRuns.watchLate();
     await searchStartRuns.migrate();
   }
 
@@ -259,5 +316,7 @@ export class SearchSeedHost {
   @OnVerify({ after: [SearchMigrateHost], timeoutMs: MAX_TIMER_MS })
   async seedLate(): Promise<void> {
     await searchStartRuns.seed();
+    // The last pass: an engine attached from here on is warned of, never migrated.
+    searchStartRuns.finish();
   }
 }

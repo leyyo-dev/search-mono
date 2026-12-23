@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.25 (2026-12-23)
+
+migrate hosts warn once for a source attached after the start (record-39)
+
 ## 2.0.24 (2026-12-23)
 
 a Kysely or knex instance attached late resolves; a source attached in a hook gets its migrations and seeds in that start (record-39)

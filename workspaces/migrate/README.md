@@ -123,6 +123,17 @@ runs gets nothing by itself, because no start is left to fail: the application r
 handles the error, `await searchMigrate.migrate(['--elastic', 'tenant-7'])`, then
 `searchMigrate.seed(...)`.
 
+The application is told so, once per engine: a developer warning,
+`leyyo.search.migrate.late-source`, with the name (`engine`), the `driver`, what the start would
+have run (`skipped`: `migrations`, `seeds`) and the call that runs it as its `fix`. It is logged
+when at least one of `SEARCH_MIGRATE_ON_START` and `SEARCH_SEED_ON_START` is on (with both off
+nothing runs at start either), never for one attached during the start, and never in a task.
+Nothing is run, nothing is opened and nothing is counted for it: the pending steps are known only
+from the history, which needs an open engine. An application that attaches engines while it runs
+on purpose (a tenant per engine) and migrates them itself silences the key in its settings
+(the warning settings of `@leyyo/core`). The warning needs `@leyyo/core` 2.0.270 or later, for `observe` of its attach watch (sql-t462, an id of the sql block; decided
+2026-12-23 by proposal, by the session that works the todo, not by the user yet).
+
 Where the migrations do not run at start (`SEARCH_MIGRATE_ON_START` off, and not a task),
 `SearchMigrateHost` checks them instead (`SEARCH_MIGRATE_SHOULD_CHECK`, on by default;
 `searchMigrate.check()` from code): it reads the history of every engine that has migrations without

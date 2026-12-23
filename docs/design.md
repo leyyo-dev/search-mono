@@ -253,6 +253,21 @@ driver written so far.
     inside a hook (a plain `import()` with no static import of `@leyyo/search` anywhere) has no
     bootstrap hook in that start, so nothing watches. The helper shared by the hosts in
     `@leyyo/core` is still open (record-39 of leyyo/common-mono).
+    A engine attached while the application runs is warned of (decided 2026-12-23 by proposal, by
+    the session that works the todo, not by the user yet; record-39, its first sub-item; the same in
+    the three migrate hosts). It still gets no steps by itself, as decided before; what changed is
+    that it is no longer silent: `searchStartRuns.watchLate()` (called by
+    `SearchMigrateHost.migrate`, not in a task) observes the pool's watch (`observe` of
+    `AttachWatch`, `@leyyo/core` 2.0.270: told after `SearchHost` took the engine, cannot
+    refuse or break the attach), and once `SearchSeedHost.seedLate` ran the last pass (`finish()`),
+    an attach logs the developer warning `leyyo.search.migrate.late-source` (`skipped`, `hint`,
+    `fix`), once per name. Not a warning when neither `SEARCH_MIGRATE_ON_START` nor
+    `SEARCH_SEED_ON_START` is on: the check of the history alone (`SEARCH_MIGRATE_SHOULD_CHECK`, on
+    by default) would make every application that attaches at runtime warn, for a step that only
+    warns itself. No counts of pending steps: they need the history, so an open engine, and the
+    warning opens nothing. `SearchHost`'s `unwatch()` at shutdown ends the observer, so nothing is
+    said after the stop. The floor of `@leyyo/core` in the migrate package is 2.0.270 for it. Test id sql-t462 is of the sql block: one run of ids (sql-t457 … sql-t462) was reserved
+    for the tests of this work in every repository.
     An engine attached after `SearchMigrateHost.migrate` ran (decided by proposal 2026-12-23, by
     the session that works the todo, not by the user yet; record-39; the same in
     `@leyyo/sql-migrate` and `@leyyo/document-migrate`). Before, it got no migrations in that
