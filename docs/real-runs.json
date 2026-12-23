@@ -1,0 +1,84 @@
+{
+  "runs": [
+    {
+      "package": "@leyyo/search-redis",
+      "target": "Redis 8 (redis:8)",
+      "kind": "container",
+      "date": "2026-12-23",
+      "result": "fail",
+      "tests": 56
+    },
+    {
+      "package": "@leyyo/search-typesense",
+      "target": "Typesense 29.0 (typesense/typesense:29.0)",
+      "kind": "container",
+      "date": "2026-12-23",
+      "result": "pass",
+      "tests": 50
+    },
+    {
+      "package": "@leyyo/search-postgres",
+      "target": "PostgreSQL 16 (postgres:16-alpine)",
+      "kind": "container",
+      "date": "2026-12-23",
+      "result": "pass",
+      "tests": 54
+    },
+    {
+      "package": "@leyyo/search-manticore",
+      "target": "Manticore Search (manticoresearch/manticore:latest)",
+      "kind": "container",
+      "date": "2026-12-23",
+      "result": "pass",
+      "tests": 50
+    },
+    {
+      "package": "@leyyo/search-meili",
+      "target": "Meilisearch (getmeili/meilisearch:latest)",
+      "kind": "container",
+      "date": "2026-12-23",
+      "result": "pass",
+      "tests": 50
+    },
+    {
+      "package": "@leyyo/search-couchbase",
+      "target": "Couchbase Server 8.0.3 (couchbase/server:8.0.3)",
+      "kind": "container",
+      "date": "2026-12-23",
+      "result": "fail",
+      "tests": 54
+    },
+    {
+      "package": "@leyyo/search-solr",
+      "target": "Apache Solr 9 (solr:9)",
+      "kind": "container",
+      "date": "2026-12-23",
+      "result": "pass",
+      "tests": 54
+    },
+    {
+      "package": "@leyyo/search-elastic",
+      "target": "Elasticsearch 9.1.5 (elasticsearch:9.1.5)",
+      "kind": "container",
+      "date": "2026-12-23",
+      "result": "pass",
+      "tests": 54
+    },
+    {
+      "package": "@leyyo/search-open",
+      "target": "OpenSearch 3.9.0 with analysis-phonetic (ly-opensearch:3.9.0, built on opensearchproject/opensearch:3.9.0)",
+      "kind": "container",
+      "date": "2026-12-23",
+      "result": "pass",
+      "tests": 54
+    },
+    {
+      "package": "@leyyo/search-mongo",
+      "target": "MongoDB Atlas Local 8.0 (mongodb/mongodb-atlas-local:8.0)",
+      "kind": "emulator",
+      "date": "2026-12-23",
+      "result": "pass",
+      "tests": 54
+    }
+  ]
+}
