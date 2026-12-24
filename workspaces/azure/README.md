@@ -160,8 +160,6 @@ client of the SDK.
 
 | Key                                        | Type                 | Default    | Secret | Aliases |
 | ------------------------------------------ | -------------------- | ---------- | ------ | ------- |
-| `SEARCH_AZURE_ENDPOINT`                    | text                 | (required) |        |         |
-| `SEARCH_AZURE_API_KEY`                     | text \| undefined    | (optional) | secret |         |
 | `SEARCH_AZURE_TENANT_ID`                   | text \| undefined    | (optional) |        |         |
 | `SEARCH_AZURE_CLIENT_ID`                   | text \| undefined    | (optional) |        |         |
 | `SEARCH_AZURE_CLIENT_SECRET`               | text \| undefined    | (optional) | secret |         |
@@ -170,6 +168,8 @@ client of the SDK.
 | `SEARCH_AZURE_FEDERATED_TOKEN_FILE`        | text \| undefined    | (optional) |        |         |
 | `SEARCH_AZURE_MANAGED_IDENTITY_CLIENT_ID`  | text \| undefined    | (optional) |        |         |
 | `SEARCH_AZURE_AUTHORITY_HOST`              | text \| undefined    | (optional) |        |         |
+| `SEARCH_AZURE_ENDPOINT`                    | text                 | (required) |        |         |
+| `SEARCH_AZURE_API_KEY`                     | text \| undefined    | (optional) | secret |         |
 | `SEARCH_AZURE_TIMEOUT_MS`                  | integer \| undefined | (optional) |        |         |
 | `SEARCH_AZURE_EAGER`                       | boolean \| undefined | (optional) |        |         |
 | `SEARCH_AZURE_INSECURE_REASON`             | text \| undefined    | (optional) |        |         |

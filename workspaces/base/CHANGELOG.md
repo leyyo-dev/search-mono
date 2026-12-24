@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.49 (2026-12-24)
+
+READMEs: the lists of environment keys, errors, codes and literals written by leyyo-build lists and checked with the others (broker-11)
+
 ## 2.0.48 (2026-12-23)
 
 the host uses the core's attach watch (record-39)

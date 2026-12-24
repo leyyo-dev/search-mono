@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.27 (2026-12-24)
+
+READMEs: the lists of environment keys, errors, codes and literals written by leyyo-build lists and checked with the others (broker-11)
+
 ## 2.0.26 (2026-12-23)
 
 real-server fixes: Couchbase's 400 for a collection not yet known is retried; ensureIndex on Redis waits for the index scan (search-430)
