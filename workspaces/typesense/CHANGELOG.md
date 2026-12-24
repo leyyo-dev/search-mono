@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.24 (2026-12-24)
+
+search-t355 gives the connect its time
+
 ## 2.0.23 (2026-12-23)
 
 tests: suites against real servers record their run with vitestKit.useRealRun (site-33)

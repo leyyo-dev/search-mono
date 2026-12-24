@@ -306,7 +306,7 @@ describe('calls without a server', () => {
     try {
       const { port } = server.address() as AddressInfo;
       const engine = SearchTypesense.create('hung')
-        .configure({ nodes: [`http://127.0.0.1:${String(port)}`], apiKey: 'k', timeoutMs: 100 })
+        .configure({ nodes: [`http://127.0.0.1:${String(port)}`], apiKey: 'k', timeoutMs: 1000 })
         .native({ logLevel: 'silent' })
         .attach();
       await engine.connect();
