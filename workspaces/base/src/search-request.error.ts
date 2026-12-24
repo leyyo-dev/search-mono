@@ -1,5 +1,6 @@
 import { ErrorDef, UnprocessableContentError } from '@leyyo/core';
 import { FQN } from './namespace.ts';
+import { SEARCH_INTERNAL_PARAMS } from './internal-params.ts';
 
 /**
  * A search request that does not fit the index (`g:pag.2.8`): an undeclared field, an operator
@@ -8,6 +9,7 @@ import { FQN } from './namespace.ts';
  * developer error; `reason` says what is wrong.
  */
 @ErrorDef(FQN, {
-  message: 'The search on {{index}} is invalid: {{reason}}',
+  message: 'The {{index}} search is invalid: {{reason}}',
+  internalParams: SEARCH_INTERNAL_PARAMS,
 })
 export class SearchRequestError extends UnprocessableContentError {}

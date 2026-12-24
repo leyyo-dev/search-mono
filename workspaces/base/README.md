@@ -391,7 +391,7 @@ The error classes the package defines.
 | `SearchQueryError`          | 500    | `BaseError`                 | Search engine {{connection}} could not run the call ({{op}})                |
 | `SearchQuotaError`          | 429    | `TooManyRequestsError`      | Search engine {{connection}} refused the call: a limit was reached ({{op}}) |
 | `SearchRegexRefusedError`   | 422    | `UnprocessableContentError` | The pattern of {{field}} may not be a regular expression                    |
-| `SearchRequestError`        | 422    | `UnprocessableContentError` | The search on {{index}} is invalid: {{reason}}                              |
+| `SearchRequestError`        | 422    | `UnprocessableContentError` | The {{index}} search is invalid: {{reason}}                                 |
 | `SearchTimeoutError`        | 504    | `GatewayTimeoutError`       | Search engine {{connection}} did not finish the call in time ({{op}})       |
 | `SearchUnavailableError`    | 503    | `ServiceUnavailableError`   | Search engine {{connection}} is unavailable ({{op}})                        |
 

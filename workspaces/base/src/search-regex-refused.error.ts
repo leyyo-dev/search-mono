@@ -1,5 +1,6 @@
 import { ErrorDef, UnprocessableContentError } from '@leyyo/core';
 import { FQN } from './namespace.ts';
+import { SEARCH_INTERNAL_PARAMS } from './internal-params.ts';
 
 /**
  * A `matches` value is a regular expression (`/.../`): no engine takes one, so it is refused
@@ -7,5 +8,6 @@ import { FQN } from './namespace.ts';
  */
 @ErrorDef(FQN, {
   message: 'The pattern of {{field}} may not be a regular expression',
+  internalParams: SEARCH_INTERNAL_PARAMS,
 })
 export class SearchRegexRefusedError extends UnprocessableContentError {}

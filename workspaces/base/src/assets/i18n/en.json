@@ -52,7 +52,7 @@
     "SearchEngineError": "Search engine {{connection}} failed ({{op}})",
     "SearchPatternLengthError": "The pattern of {{field}} is longer than {{limit}} characters",
     "SearchRegexRefusedError": "The pattern of {{field}} may not be a regular expression",
-    "SearchRequestError": "The search on {{index}} is invalid: {{reason}}",
+    "SearchRequestError": "The {{index}} search is invalid: {{reason}}",
     "SearchTimeoutError": "Search engine {{connection}} did not finish the call in time ({{op}})"
   }
 }

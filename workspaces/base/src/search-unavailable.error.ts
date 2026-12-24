@@ -1,5 +1,6 @@
 import { ErrorDef, ServiceUnavailableError } from '@leyyo/core';
 import { FQN } from './namespace.ts';
+import { SEARCH_INTERNAL_PARAMS } from './internal-params.ts';
 
 /**
  * The engine could not be reached, the connection broke or it failed on its side; retrying later
@@ -7,5 +8,6 @@ import { FQN } from './namespace.ts';
  */
 @ErrorDef(FQN, {
   message: 'Search engine {{connection}} is unavailable ({{op}})',
+  internalParams: SEARCH_INTERNAL_PARAMS,
 })
 export class SearchUnavailableError extends ServiceUnavailableError {}

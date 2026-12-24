@@ -1,10 +1,17 @@
 import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { DeveloperError, Injectable, logger, UnprocessableContentError } from '@leyyo/core';
+import {
+  DeveloperError,
+  errorTexts,
+  Injectable,
+  logger,
+  UnprocessableContentError,
+} from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   InjectSearch,
   SEARCH_PATTERN_MAX_LENGTH,
+  SearchAuthenticationError,
   type SearchBase,
   SearchEngineError,
   searches,
@@ -679,6 +686,39 @@ describe('checks of the arguments', () => {
     testMatch.same(await window({ limit: 1.5, offset: 0.4 }), [2, 0]);
     testMatch.same(await window({ limit: Number.NaN, offset: Infinity }), [20, 0]);
     testMatch.same(await window({ limit: '5', offset: '3' }), [20, 0]);
+  });
+
+  test('[search-t439] an invalid search answers a caller with its reason and no connection, driver or index, while the service reads them all', async () => {
+    const engine = await opened();
+    const error = await testTool.rejectionOf(
+      engine.search('items', { where: [{ name: 'missing', op: 'eq', values: ['x'] }] }),
+    );
+    assert.ok(error instanceof SearchRequestError);
+    testMatch.like(error.params, { connection: engine.name, driver: engine.tech, index: 'items' });
+    assert.equal(error.message, 'The items search is invalid: missing is not a declared field');
+    const json = error.toPublicJSON();
+    assert.deepEqual(json.params, { reason: 'missing is not a declared field' });
+    assert.equal(json.message, 'The search is invalid: missing is not a declared field');
+    assert.equal(errorTexts.localize(error), json.message);
+  });
+
+  test('[search-t440] every error class of the package keeps the same params out of an answer', () => {
+    const params = { connection: 'main', driver: 'fake', index: 'items', op: 'search' };
+    for (const cls of [
+      SearchAuthenticationError,
+      SearchEngineError,
+      SearchPatternLengthError,
+      SearchQueryError,
+      SearchQuotaError,
+      SearchRegexRefusedError,
+      SearchRequestError,
+      SearchTimeoutError,
+      SearchUnavailableError,
+    ]) {
+      const error = new cls(params);
+      assert.deepEqual(error.toPublicJSON().params, { op: 'search' }, cls.name);
+      assert.equal(error.params['index'], 'items', cls.name);
+    }
   });
 });
 
