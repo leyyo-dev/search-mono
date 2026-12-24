@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.29 (2026-12-24)
+
+redis: a connection of its own takes insecure.reason; the URL of a sentinel is refused with the way out (cache-224)
+
 ## 2.0.28 (2026-12-23)
 
 real-server fixes: Couchbase's 400 for a collection not yet known is retried; ensureIndex on Redis waits for the index scan (search-430)
