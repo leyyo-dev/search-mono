@@ -9,7 +9,7 @@ interface InjectSearchOptions {
 }
 
 const injectSearchDef = builtin('leyyo.search.InjectSearch', () =>
-  registry.define<InjectSearchOptions>({
+  registry.define<InjectSearchOptions, 'accessor'>({
     fqn: 'leyyo.search.InjectSearch',
     targets: ['accessor'],
     category: 'di',
