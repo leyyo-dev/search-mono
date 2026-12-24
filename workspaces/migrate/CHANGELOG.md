@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.26 (2026-12-24)
+
+the warning of a late source is logged instead of refused (migrate.late.source)
+
 ## 2.0.25 (2026-12-23)
 
 migrate hosts warn once for a source attached after the start (record-39)

@@ -260,7 +260,7 @@ driver written so far.
     `SearchMigrateHost.migrate`, not in a task) observes the pool's watch (`observe` of
     `AttachWatch`, `@leyyo/core` 2.0.270: told after `SearchHost` took the engine, cannot
     refuse or break the attach), and once `SearchSeedHost.seedLate` ran the last pass (`finish()`),
-    an attach logs the developer warning `leyyo.search.migrate.late-source` (`skipped`, `hint`,
+    an attach logs the developer warning `leyyo.search.migrate.late.source` (`skipped`, `hint`,
     `fix`), once per name. Not a warning when neither `SEARCH_MIGRATE_ON_START` nor
     `SEARCH_SEED_ON_START` is on: the check of the history alone (`SEARCH_MIGRATE_SHOULD_CHECK`, on
     by default) would make every application that attaches at runtime warn, for a step that only

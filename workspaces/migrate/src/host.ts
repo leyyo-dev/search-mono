@@ -62,7 +62,7 @@ class SearchStartRuns {
   /**
    * Asks the pool to tell of every engine attached from now on (`observe` of its watch): one
    * attached once the start ended (`finish`) gets no steps, and is warned of once
-   * (`leyyo.search.migrate.late-source`). `SearchHost` ends it as it stops.
+   * (`leyyo.search.migrate.late.source`). `SearchHost` ends it as it stops.
    */
   watchLate(): void {
     searches.$leyyo.watch.observe(this._warnLate, (e) => {
@@ -94,7 +94,7 @@ class SearchStartRuns {
       return;
     }
     developerWarnings.warn(
-      'leyyo.search.migrate.late-source',
+      'leyyo.search.migrate.late.source',
       `The search engine ${engine.name} (${engine.tech}) was attached after the start: its ${skipped.join(' and ')} did not run`,
       {
         engine: engine.name,
@@ -246,7 +246,7 @@ testResets.register('leyyo.search-migrate.searchStartRuns', () => {
  * before the seeds, at the end of bootstrap; one attached inside a ready hook at `verify`, before
  * the application counts as running. One attached while the application runs gets none: the
  * application calls `searchMigrate.migrate(['--<tech>', name])` itself, and a developer warning
- * says so once per engine (`leyyo.search.migrate.late-source`). A run of `leyyo run` skips all of
+ * says so once per engine (`leyyo.search.migrate.late.source`). A run of `leyyo run` skips all of
  * it. Joins the application when the package is imported.
  */
 @Injectable()

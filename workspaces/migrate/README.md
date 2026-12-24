@@ -124,7 +124,7 @@ handles the error, `await searchMigrate.migrate(['--elastic', 'tenant-7'])`, the
 `searchMigrate.seed(...)`.
 
 The application is told so, once per engine: a developer warning,
-`leyyo.search.migrate.late-source`, with the name (`engine`), the `driver`, what the start would
+`leyyo.search.migrate.late.source`, with the name (`engine`), the `driver`, what the start would
 have run (`skipped`: `migrations`, `seeds`) and the call that runs it as its `fix`. It is logged
 when at least one of `SEARCH_MIGRATE_ON_START` and `SEARCH_SEED_ON_START` is on (with both off
 nothing runs at start either), never for one attached during the start, and never in a task.

@@ -3,6 +3,7 @@ import { strict as assert } from 'node:assert';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
   config,
+  logger,
   connections,
   developerWarnings,
   Injectable,
@@ -676,7 +677,7 @@ describe('an engine attached after the migrate host ran (record-39)', () => {
       assert.equal(warn.mock.calls.length, 0);
       const runtime = SearchMemory.create('runtime').configure({ eager: false }).attach();
       SearchMemory.create('reports').configure({ eager: false }).attach();
-      const late = warn.mock.calls.filter((c) => c[0] === 'leyyo.search.migrate.late-source');
+      const late = warn.mock.calls.filter((c) => c[0] === 'leyyo.search.migrate.late.source');
       assert.deepEqual(
         late.map((c) => c[2]?.['engine']),
         ['runtime', 'reports'],
@@ -710,6 +711,36 @@ describe('an engine attached after the migrate host ran (record-39)', () => {
       assert.equal(warn.mock.calls.length, 2);
     } finally {
       await quiet.stop();
+      connections.$testReset();
+      developerWarnings.$testReset();
+    }
+  });
+
+  test('[search-t437] the warning of a search engine attached after the steps is really logged by the core, under a key it takes, and the application runs on', async () => {
+    config.$testReset();
+    config.load({
+      sources: [testTool.source({ DEPLOY_ENV: 'test', SEARCH_MIGRATE_ON_START: 'true' }, 'env')],
+    });
+    SearchMemory.create().configure({ eager: false }).attach();
+    developerWarnings.$testReset();
+    const records = logger.$testCapture();
+    const lines = (): typeof records =>
+      records.filter((r) => r.message === 'developer warning' || r.level === 'error');
+    const lifecycle = testTool.lifecycle([SearchSeedHost, SearchMigrateHost, SearchHost]);
+    await lifecycle.start();
+    try {
+      assert.equal(lines().length, 0);
+      SearchMemory.create('late').configure({ eager: false }).attach();
+      // No spy: the core checked the key and wrote the line (a key it refuses comes out as an error).
+      testMatch.like(lines(), [
+        {
+          level: 'warn',
+          message: 'developer warning',
+          error: { code: 'leyyo.search.migrate.late.source', params: { engine: 'late' } },
+        },
+      ]);
+    } finally {
+      await lifecycle.stop();
       connections.$testReset();
       developerWarnings.$testReset();
     }
