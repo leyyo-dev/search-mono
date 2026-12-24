@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.27 (2026-12-24)
+
+real runs: a run against an account is recorded as one
+
 ## 2.0.26 (2026-12-23)
 
 tests: suites against real servers record their run with vitestKit.useRealRun (site-33)
