@@ -256,10 +256,10 @@ driver written so far.
     A engine attached while the application runs is warned of (decided 2026-12-23 by proposal, by
     the session that works the todo, not by the user yet; record-39, its first sub-item; the same in
     the three migrate hosts). It still gets no steps by itself, as decided before; what changed is
-    that it is no longer silent: `searchStartRuns.watchLate()` (called by
+    that it is no longer silent: `createStartRuns` of `@leyyo/migrate` (called by
     `SearchMigrateHost.migrate`, not in a task) observes the pool's watch (`observe` of
     `AttachWatch`, `@leyyo/core` 2.0.270: told after `SearchHost` took the engine, cannot
-    refuse or break the attach), and once `SearchSeedHost.seedLate` ran the last pass (`finish()`),
+    refuse or break the attach), and once `SearchMigrateHost.finish` ran the last pass,
     an attach logs the developer warning `leyyo.search.migrate.late.source` (`skipped`, `hint`,
     `fix`), once per name. Not a warning when neither `SEARCH_MIGRATE_ON_START` nor
     `SEARCH_SEED_ON_START` is on: the check of the history alone (`SEARCH_MIGRATE_SHOULD_CHECK`, on
@@ -273,11 +273,11 @@ driver written so far.
     `@leyyo/sql-migrate` and `@leyyo/document-migrate`). Before, it got no migrations in that
     start, and when it was attached inside a bootstrap hook it still got its seeds (the seed hook
     runs last and reads `searches.list()`), on an engine that was never migrated. Now
-    `SearchStartRuns` (`workspaces/migrate/src/host.ts`) remembers which engines had their pass
-    and runs the rest in the next one, migrations always before seeds: `SearchSeedHost.seed` (end
-    of bootstrap) first opens and migrates (or checks) what was attached since, so everything
+    `createStartRuns` of `@leyyo/migrate` (a class of this repository until 2026-12-24) remembers
+    which engines had their pass and runs the rest in the next one, migrations always before seeds:
+    `SearchSeedHost.seed` (end of bootstrap) first opens and migrates (or checks) what was attached since, so everything
     attached inside a bootstrap hook is migrated and seeded before the ready stage;
-    `SearchMigrateHost.migrateLate` and `SearchSeedHost.seedLate` (`@OnVerify`) do the same for
+    `SearchMigrateHost.finish` (`@OnVerify`) does the same for
     what a ready hook attached, before the application counts as running. A failing step or a
     required engine that cannot open stops the start in each of them, as at bootstrap; a late
     optional engine that is down waits for its return like one attached in time. The host needs
@@ -289,6 +289,15 @@ driver written so far.
     the engine; the application that attaches at runtime calls
     `searchMigrate.migrate(['--<tech>', name])` and `searchMigrate.seed(...)` itself and handles
     the error.
+    The steps of the start run through `createStartRuns` of `@leyyo/migrate` 2.0.32, like those of
+    the other areas (2026-12-24): it took over what only search had, an optional engine that is
+    down (its steps run on its return). What stays in `workspaces/migrate/src/host.ts` is the open
+    of every attached engine before a pass that migrates (`SearchStartOpener`), also of one without
+    steps, and the name `engine` in the params of the warning. The migrations and seeds of an
+    engine attached inside a ready hook run in one `@OnVerify` hook, `SearchMigrateHost.finish`.
+    The logs of an optional engine that is down come from `leyyo.migrate.StartRuns` now, with
+    `area` and `connection` instead of `engine` (search-t383, search-t384, search-t434 to
+    search-t437).
 17. **Two real-server failures of the first recording run** (2026-12-23, search-430, the agent's
     own decisions). Both were races of the driver with a server that answers before its own
     background work is done, not version differences of an index definition or a query syntax.

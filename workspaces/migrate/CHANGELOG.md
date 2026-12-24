@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.27 (2026-12-24)
+
+migrate: the start runs of @leyyo/migrate instead of its own
+
 ## 2.0.26 (2026-12-24)
 
 the warning of a late source is logged instead of refused (migrate.late.source)
