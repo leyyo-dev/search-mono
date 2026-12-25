@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.27 (2026-12-25)
+
+tests: ids used twice get their own (search-t490, search-t491, scheduler-t406, scheduler-t407)
+
 ## 2.0.26 (2026-12-25)
 
 search: bulk writes, versions and time limits of the engines

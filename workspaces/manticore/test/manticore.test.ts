@@ -401,7 +401,7 @@ describe('errors without a server', () => {
     searches.$testReset();
   });
 
-  test('[search-t482] a facet value named like a key of Object.prototype keeps its count', async () => {
+  test('[search-t491] a facet value named like a key of Object.prototype keeps its count', async () => {
     /** The private method of the driver this test calls. */
     interface Driver {
       _facetsOf(...args: unknown[]): Promise<SearchFacets>;

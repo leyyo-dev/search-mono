@@ -47,7 +47,7 @@ describe('memory engine', () => {
     await engine.close();
   });
 
-  test('[search-t481] a facet value named like a key of Object.prototype is counted like any other', () => {
+  test('[search-t490] a facet value named like a key of Object.prototype is counted like any other', () => {
     const documents = [
       { id: 'a', tag: ['constructor', '__proto__', 'ok'] },
       { id: 'b', tag: ['constructor', '__proto__'] },

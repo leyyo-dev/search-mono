@@ -143,7 +143,7 @@ op: 'eq', values: [true] }, { name: 'year', op: 'gt', values: [2021] }] }]`. `nu
   value once per document) over every match, the 100 most frequent:
   `result.facets` is `{ lang: { en: 12, tr: 4 }, tags: { sea: 7 } }` (a boolean as `true` /
   `false`), there only when asked for (search-t98, search-t411); a value named `constructor` or
-  `__proto__` is counted like any other (search-t481; wrong or missing before 2026-12-25). `engine.hasFacets` says whether the engine counts them,
+  `__proto__` is counted like any other (search-t490; wrong or missing before 2026-12-25). `engine.hasFacets` says whether the engine counts them,
   `engine.hasArrayFacets` whether it counts arrays; another refuses with
   `leyyo.search.unsupported-filter`. Every engine counts them but Azure AI Search and Algolia (not
   run here yet, without an account); Manticore counts no array (its JSON GROUP BY takes an array
