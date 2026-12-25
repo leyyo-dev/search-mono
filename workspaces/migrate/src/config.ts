@@ -24,6 +24,15 @@ export class SearchMigrateConfig {
    */
   @Field('boolean')
   shouldCheck = true;
+
+  /**
+   * `SEARCH_MIGRATE_SERVICE`: the application's name in the histories; `systemInfo.serviceName` of
+   * `@leyyo/core` (the package name without its scope) when missing. Two applications that share
+   * an engine keep a history each; set it to one name where a job of its own package runs the
+   * migrations of another application, or to the old name when the package is renamed.
+   */
+  @Field('string | undefined')
+  service?: string;
 }
 
 /** Whether the seeds of the search engines run at start, `SEARCH_SEED_*`. */

@@ -10,6 +10,7 @@ import {
   SearchTimeoutError,
   SearchUnavailableError,
   searches,
+  type SearchFacets,
 } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search-testing';
 import {
@@ -243,6 +244,105 @@ describe('Manticore Search', { timeout: 60_000 }, () => {
       }
     },
   );
+
+  test.skipIf(url === undefined)(
+    '[search-t441] typos turned on by a second ensureIndex: searches work, documents written again match them',
+    async () => {
+      const engine = attach('typos-later');
+      await engine.connect();
+      const index = `leyyo_typos_${String(process.pid)}`;
+      const found = async (query: string): Promise<string[]> =>
+        (await engine.search(index, { query })).items.map((d) => d.id).sort();
+      try {
+        await engine.ensureIndex(index, { fields: { name: 'text' }, language: 'en' });
+        await engine.upsert(index, [
+          { id: 'a', name: 'harbor running' },
+          { id: 'b', name: 'harbor lights' },
+        ]);
+        const spec = { fields: { name: 'text' }, language: 'en', typos: true } as const;
+        await engine.ensureIndex(index, spec);
+        // What was written before stays found, by its words and their stems.
+        testMatch.same(await found('harbor'), ['a', 'b']);
+        testMatch.same(await found('runs harbor'), ['a']);
+        await engine.upsert(index, [{ id: 'a', name: 'harbor running' }]);
+        testMatch.same(await found('harbar running'), ['a']);
+        // A table that has the infixes is left as it is.
+        await engine.ensureIndex(index, spec);
+        testMatch.same(await found('harbar running'), ['a']);
+      } finally {
+        await engine.dropIndex(index);
+        await engine.close();
+      }
+    },
+  );
+
+  test('[search-t442] a second ensureIndex adds missing infixes only, and keeps the language of the table', async () => {
+    const statements: string[] = [];
+    let settings = 'min_prefix_len = 1\nmorphology = stem_en';
+    const server = createServer((request, response) => {
+      let body = '';
+      request.on('data', (c: Buffer) => (body += c.toString()));
+      request.on('end', () => {
+        statements.push(body);
+        const data = body.startsWith('SHOW TABLES')
+          ? [{ Table: 'docs', Type: 'rt' }]
+          : body.startsWith('DESCRIBE')
+            ? ['name', '_key', '_src', '_doc'].map((f) => ({ Field: f, Type: 'text' }))
+            : body.endsWith(' SETTINGS')
+              ? [{ Variable_name: 'settings', Value: settings }]
+              : body.includes('COUNT(*)')
+                ? [{ n: 2 }]
+                : [];
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify([{ data }]));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    const engine = SearchManticore.create('altered')
+      .configure({ url: `http://127.0.0.1:${String(port)}` })
+      .attach();
+    const altered = (): string[] => statements.filter((s) => s.startsWith('ALTER'));
+    try {
+      await engine.connect();
+      await engine.ensureIndex('docs', { fields: { name: 'text' }, language: 'tr', typos: true });
+      testMatch.same(altered(), ["ALTER TABLE `docs` min_infix_len='2'"]);
+      settings = 'min_prefix_len = 1\nmin_infix_len = 3';
+      await engine.ensureIndex('docs', { fields: { name: 'text' }, typos: true });
+      settings = 'min_prefix_len = 1';
+      await engine.ensureIndex('docs', { fields: { name: 'text' } });
+      assert.equal(altered().length, 1);
+    } finally {
+      await engine.close();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  test.skipIf(url === undefined)(
+    '[search-t457] a table of the application is no index: it is refused and never dropped',
+    async () => {
+      const engine = attach('foreign');
+      await engine.connect();
+      const index = `leyyo_foreign_${String(process.pid)}`;
+      const sql = (statement: string): Promise<unknown> =>
+        engine.native.utils.sql(statement, { rawResponse: true });
+      await sql(`CREATE TABLE ${index} (title text)`);
+      try {
+        await sql(`INSERT INTO ${index} (id, title) VALUES (1, 'kept')`);
+        assert.equal(await engine.hasIndex(index), false);
+        const error = await testTool.rejectionOf(
+          engine.ensureIndex(index, { fields: { title: 'text' } }),
+        );
+        assert.ok(error instanceof SearchQueryError);
+        testMatch.like(error.params, { index, reason: 'not-a-search-index' });
+        await engine.dropIndex(index);
+        assert.match(JSON.stringify(await sql(`SELECT * FROM ${index}`)), /kept/);
+      } finally {
+        await sql(`DROP TABLE IF EXISTS ${index}`);
+        await engine.close();
+      }
+    },
+  );
 });
 
 describe('config', () => {
@@ -299,6 +399,29 @@ describe('config', () => {
 describe('errors without a server', () => {
   afterEach(() => {
     searches.$testReset();
+  });
+
+  test('[search-t482] a facet value named like a key of Object.prototype keeps its count', async () => {
+    /** The private method of the driver this test calls. */
+    interface Driver {
+      _facetsOf(...args: unknown[]): Promise<SearchFacets>;
+    }
+    const engine = SearchManticore.create('facets')
+      .configure({ url: 'http://127.0.0.1:1' })
+      .attach();
+    const hex = (value: string): string => Buffer.from(value).toString('hex');
+    const data = [
+      { v: hex('__proto__'), n: 3 },
+      { v: hex('constructor'), n: 2 },
+    ];
+    const text = JSON.stringify([{ data }]);
+    const native = { client: { callApi: () => Promise.resolve({ response: { text } }) } };
+    const query = { facets: ['tag'], shape: { fields: { tag: { type: 'keyword' } } } };
+    const facets = await (engine as unknown as Driver)._facetsOf(native, 'docs', query, []);
+    assert.deepEqual(Object.entries(facets['tag'] ?? {}), [
+      ['__proto__', 3],
+      ['constructor', 2],
+    ]);
   });
 
   test('[search-t229] a request without an answer: a timeout fails the call, a broken network is unavailable', () => {

@@ -47,6 +47,19 @@ describe('memory engine', () => {
     await engine.close();
   });
 
+  test('[search-t481] a facet value named like a key of Object.prototype is counted like any other', () => {
+    const documents = [
+      { id: 'a', tag: ['constructor', '__proto__', 'ok'] },
+      { id: 'b', tag: ['constructor', '__proto__'] },
+    ];
+    const facets = searchMatcher.facets(documents, ['tag']);
+    assert.deepEqual(Object.entries(facets['tag'] ?? {}), [
+      ['constructor', 2],
+      ['__proto__', 2],
+      ['ok', 1],
+    ]);
+  });
+
   test('[search-t162] a missing index is SearchQueryError, and documents are gone after close', async () => {
     const engine = SearchMemory.create('gone').configure({}).attach();
     await engine.connect();

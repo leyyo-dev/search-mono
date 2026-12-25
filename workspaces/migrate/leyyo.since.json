@@ -1,6 +1,7 @@
 {
   "leyyo.search.migrate.SearchMigrateConfig": "2.0.0",
   "leyyo.search.migrate.SearchMigrateConfig.onStart": "2.0.0",
+  "leyyo.search.migrate.SearchMigrateConfig.service": "2.0.0",
   "leyyo.search.migrate.SearchMigrateConfig.shouldCheck": "2.0.0",
   "leyyo.search.migrate.SearchSeedConfig": "2.0.0",
   "leyyo.search.migrate.SearchSeedConfig.onStart": "2.0.0"

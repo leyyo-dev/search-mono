@@ -46,6 +46,7 @@ export { SearchRequestError } from './search-request.error.ts';
 export { SearchTimeoutError } from './search-timeout.error.ts';
 export { SearchUnavailableError } from './search-unavailable.error.ts';
 export type { SearchErrorClass } from './base.ts';
+export { searchExact, type SearchExact } from './exact.ts';
 export { SearchHost } from './host.ts';
 export { SEARCH_CONFIG, SearchConfig } from './search.config.ts';
 export type { SearchHook } from './hooks.ts';

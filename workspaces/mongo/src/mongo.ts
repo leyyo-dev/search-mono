@@ -27,6 +27,7 @@ import {
   SearchQueryError,
   SearchQuotaError,
   type SearchSettings,
+  type SearchWrite,
   SearchSetup,
   SearchTimeoutError,
   SearchUnavailableError,
@@ -255,25 +256,41 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
   }
 
   /**
-   * Only a collection with the search index `search` is an index; another collection of the same
+   * Only a collection with the search index `search` of an engine is an index; another collection of the same
    * name is never taken for one, nor dropped.
    */
   protected async existsIndex(native: mongodb.Db, index: string): Promise<boolean> {
     if (!(await this._hasCollection(native, index))) {
       return false;
     }
+    const found = await this._searchIndexOf(native, index);
+    return found !== undefined && this._isOwn(found);
+  }
+
+  private async _searchIndexOf(
+    native: mongodb.Db,
+    index: string,
+  ): Promise<mongodb.Document | undefined> {
     const [found]: mongodb.Document[] = await native
       .collection(this._name(index))
       .listSearchIndexes(INDEX)
       .toArray();
-    return found !== undefined;
+    return found;
+  }
+
+  /** Whether a search index was made by an engine: it maps the stamp of the writes. */
+  private _isOwn(found: mongodb.Document): boolean {
+    const definition = found['latestDefinition'] as
+      { mappings?: { fields?: Record<string, unknown> } } | undefined;
+    return definition?.mappings?.fields?.[STAMP] !== undefined;
   }
 
   /**
    * Makes the collection and its search index. A collection of the name that exists already is
    * taken only while it is empty (one whose search index was never made); one with documents is
    * not an index of the engine.
-   * @throws {SearchQueryError} `not-a-search-index` for a collection with documents.
+   * @throws {SearchQueryError} `not-a-search-index` for a collection with documents, or with a
+   * search index of the application.
    */
   protected async makeIndex(
     native: mongodb.Db,
@@ -287,9 +304,15 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
       if ((e as { code?: unknown } | undefined)?.code !== NAMESPACE_EXISTS) {
         throw e;
       }
-      if ((await native.collection(name).countDocuments({}, { limit: 1 })) > 0) {
-        throw this._queryError(index, 'ensure-index', 'not-a-search-index');
-      }
+    }
+    // Asked after a create that succeeded too: MongoDB 7 and later answer it so for a collection
+    // that exists with the same options.
+    const found = await this._searchIndexOf(native, index);
+    const isFree =
+      found === undefined && (await native.collection(name).countDocuments({}, { limit: 1 })) === 0;
+    // An index of an engine by now was made by another process meanwhile.
+    if (!isFree && (found === undefined || !this._isOwn(found))) {
+      throw this._queryError(index, 'ensure-index', 'not-a-search-index');
     }
     await this.updateIndex(native, index, shape);
   }
@@ -320,6 +343,8 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
     native: mongodb.Db,
     index: string,
     documents: readonly SearchDocument[],
+    _shape: SearchIndexShape,
+    write: SearchWrite,
   ): Promise<void> {
     await this._assertKnown(native, index, 'upsert');
     const stamp = this._stampOf();
@@ -334,13 +359,14 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
       })),
       { ordered: false },
     );
-    await this._waitSearchable(
-      target,
-      index,
-      'upsert',
-      { equals: { path: STAMP, value: stamp } },
-      (n) => n >= documents.length,
-    );
+    if (write.isWaiting) {
+      await this._waitWritten(
+        target,
+        index,
+        documents.map((d) => d.id),
+        stamp,
+      );
+    }
   }
 
   protected async fetchDocuments(
@@ -360,18 +386,13 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
     native: mongodb.Db,
     index: string,
     ids: readonly string[],
+    write: SearchWrite,
   ): Promise<void> {
     await this._assertKnown(native, index, 'delete');
     const target = native.collection<StoredDocument>(this._name(index));
     const { deletedCount } = await target.deleteMany({ _id: { $in: [...ids] } });
-    if (deletedCount > 0) {
-      await this._waitSearchable(
-        target,
-        index,
-        'delete',
-        { in: { path: '_id', value: [...ids] } },
-        (n) => n === 0,
-      );
+    if (deletedCount > 0 && write.isWaiting) {
+      await this._waitDeleted(target, index, ids);
     }
   }
 
@@ -694,11 +715,8 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
     if (!(await this._hasCollection(native, index))) {
       throw this._queryError(index, op, 'no-index');
     }
-    const [found]: mongodb.Document[] = await native
-      .collection(this._name(index))
-      .listSearchIndexes(INDEX)
-      .toArray();
-    if (found === undefined) {
+    const found = await this._searchIndexOf(native, index);
+    if (found === undefined || !this._isOwn(found)) {
       throw this._queryError(index, op, 'no-search-index');
     }
     this._known.add(index);
@@ -744,27 +762,94 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
   }
 
   /**
-   * Waits until the search index shows a write: the number of documents an operator finds there
-   * meets a check.
+   * Waits until the search index shows a write. Another write of the same documents meanwhile
+   * replaces their stamps, so each has to show this one or a later one: a stamp that sorts after
+   * it, or one the collection has shown since (the clock of another process may be behind). A
+   * document that was deleted meanwhile is not waited for.
    * @throws {SearchTimeoutError} when it does not in time; the write itself is done.
    */
-  private async _waitSearchable(
+  private async _waitWritten(
     target: mongodb.Collection<StoredDocument>,
     index: string,
+    ids: readonly string[],
+    stamp: string,
+  ): Promise<void> {
+    const later = new Set([stamp]);
+    let present = [...ids];
+    await this._waitUntil(index, 'upsert', async (isFirst) => {
+      if (!isFirst) {
+        const stored = await target
+          .find({ _id: { $in: [...ids] } }, { projection: { [STAMP]: 1 } })
+          .toArray();
+        present = stored.map((d) => d._id);
+        stored.forEach((d) => later.add(String(d[STAMP])));
+      }
+      if (present.length === 0) {
+        return true;
+      }
+      const shown = await this._countShown(target, [
+        { in: { path: '_id', value: present } },
+        {
+          compound: {
+            should: [
+              { range: { path: STAMP, gte: stamp } },
+              { in: { path: STAMP, value: [...later] } },
+            ],
+            minimumShouldMatch: 1,
+          },
+        },
+      ]);
+      return shown >= present.length;
+    });
+  }
+
+  /**
+   * Waits until the search index no longer shows deleted documents; one written again meanwhile is
+   * not waited for.
+   * @throws {SearchTimeoutError} when it still does in the end; the delete itself is done.
+   */
+  private async _waitDeleted(
+    target: mongodb.Collection<StoredDocument>,
+    index: string,
+    ids: readonly string[],
+  ): Promise<void> {
+    let gone = [...ids];
+    await this._waitUntil(index, 'delete', async (isFirst) => {
+      if (!isFirst) {
+        const stored = await target
+          .find({ _id: { $in: gone } }, { projection: { _id: 1 } })
+          .toArray();
+        const again = new Set(stored.map((d) => d._id));
+        gone = gone.filter((i) => !again.has(i));
+      }
+      return (
+        gone.length === 0 ||
+        (await this._countShown(target, [{ in: { path: '_id', value: gone } }])) === 0
+      );
+    });
+  }
+
+  /** How many documents the search index shows for every operator. */
+  private async _countShown(
+    target: mongodb.Collection<StoredDocument>,
+    filter: readonly mongodb.Document[],
+  ): Promise<number> {
+    const [meta] = await target
+      .aggregate<{ count?: { total?: number } }>([
+        { $searchMeta: { index: INDEX, compound: { filter }, count: { type: 'total' } } },
+      ])
+      .toArray();
+    return meta?.count?.total ?? 0;
+  }
+
+  /** Asks until the search index shows what a write waits for. */
+  private async _waitUntil(
+    index: string,
     op: string,
-    operator: mongodb.Document,
-    isDone: (count: number) => boolean,
+    isDone: (isFirst: boolean) => Promise<boolean>,
   ): Promise<void> {
     const until = Date.now() + this._indexWaitMs();
-    for (;;) {
-      const [meta] = await target
-        .aggregate<{ count?: { total?: number } }>([
-          { $searchMeta: { index: INDEX, ...operator, count: { type: 'total' } } },
-        ])
-        .toArray();
-      if (isDone(meta?.count?.total ?? 0)) {
-        return;
-      }
+    for (let isFirst = true; !(await isDone(isFirst)); isFirst = false) {
       if (Date.now() >= until || this.callSignal?.aborted === true) {
         throw new SearchTimeoutError({
           connection: this.name,
@@ -778,10 +863,14 @@ export class SearchMongo extends SearchBase<mongodb.Db, SearchMongoOptions> {
     }
   }
 
-  /** A new stamp for the documents of one write, unique in the process and across processes. */
+  /**
+   * A new stamp for the documents of one write: unique, and sorted by the time of the write. The
+   * `t` sorts it after the stamps until 2026-12-25, which began with the process id.
+   */
   private _stampOf(): string {
     this._stamps += 1;
-    return `${String(process.pid)}-${String(Date.now())}-${String(this._stamps)}-${Math.random().toString(36).slice(2)}`;
+    const count = String(this._stamps).padStart(12, '0');
+    return `t${new Date().toISOString()}-${count}-${Math.random().toString(36).slice(2)}`;
   }
 
   /** A document as the collection keeps it: the id in `_id`, the stamp of its write. */

@@ -1,12 +1,7 @@
 import './guard.ts';
 
-export {
-  searchArea,
-  searchMigrate,
-  searchMigrations,
-  searchSeeds,
-  type SearchMigrate,
-} from './area.ts';
+export { searchArea, searchMigrate, type SearchMigrate } from './area.ts';
+export { searchMigrations, searchSeeds } from './steps.ts';
 export {
   SEARCH_MIGRATE_CONFIG,
   SEARCH_SEED_CONFIG,

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.26 (2026-12-25)
+
+search: bulk writes, versions and time limits of the engines
+
 ## 2.0.25 (2026-12-23)
 
 tests: the suite passes against the built packages (test:dist)

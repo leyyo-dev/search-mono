@@ -99,7 +99,7 @@ export class SearchHost {
     return {
       area: 'search',
       name: engine.name,
-      open: () => engine.connect(),
+      open: (signal?: AbortSignal) => engine.connect(signal),
       probe: () => connections.probe(engine),
       unavailable: () =>
         new SearchUnavailableError({ connection: engine.name, driver: engine.tech, op: 'down' }),

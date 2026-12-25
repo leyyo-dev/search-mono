@@ -157,26 +157,23 @@ class SearchMatcherImpl implements SearchMatcher {
   }
 
   facets(documents: Iterable<SearchDocument>, fields: readonly string[]): SearchFacets {
-    const counts: Record<string, Record<string, number>> = {};
-    for (const field of fields) {
-      counts[field] = {};
-    }
+    // Maps, not objects: a value may be named `constructor` or `__proto__`.
+    const counts = new Map(fields.map((f) => [f, new Map<string, number>()] as const));
     for (const document of documents) {
-      for (const field of fields) {
+      for (const [field, bucket] of counts) {
         const value = document[field];
         const values = Array.isArray(value)
           ? value
           : value === undefined || value === null
             ? []
             : [value];
-        const bucket = counts[field] ?? {};
         // An array counts each of its values once.
         for (const v of new Set(values.map((i) => String(i)))) {
-          bucket[v] = (bucket[v] ?? 0) + 1;
+          bucket.set(v, (bucket.get(v) ?? 0) + 1);
         }
       }
     }
-    return counts;
+    return Object.fromEntries([...counts].map(([f, b]) => [f, Object.fromEntries(b)]));
   }
 
   words(text: string): string[] {

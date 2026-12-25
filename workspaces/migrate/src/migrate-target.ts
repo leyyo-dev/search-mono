@@ -1,4 +1,4 @@
-import { DeveloperError, tasks } from '@leyyo/core';
+import { config, DeveloperError, EnvironmentItems, logger, systemInfo, tasks } from '@leyyo/core';
 import {
   migrateLock,
   type MigrateHistoryRow,
@@ -9,14 +9,25 @@ import {
   MigrateLeaseLostError,
 } from '@leyyo/migrate';
 import type { SearchBase } from '@leyyo/search';
+import { SearchMigrateConfig } from './config.ts';
+import { searchMigrations, searchSeeds } from './steps.ts';
 
-/** The record of the history, on an engine with records: a JSON object, a field per step. */
+const log = logger.named('leyyo.search.SearchMigrateTarget');
+
+/**
+ * The start of the record of the history, on an engine with records: a JSON object, a field per
+ * step, in `leyyo-migrate:history:<service>:<connection>`. Until 2026-12-25 it was the whole key,
+ * one history for every application on the engine; it is still read for the steps of this one.
+ */
 export const SEARCH_MIGRATE_HISTORY_KEY = 'leyyo-migrate:history';
 /**
- * The index of the history on an engine without records: one document (`history`) whose `steps`
- * hold the JSON object.
+ * The index of the histories on an engine without records: a document per application and
+ * connection (`<service>__<connection>`) whose `steps` hold the JSON object; `history` is the one
+ * of every application until 2026-12-25.
  */
 export const SEARCH_MIGRATE_INDEX = 'leyyo_migrations';
+/** The document of the history every application shared until 2026-12-25. */
+const SHARED_DOCUMENT = 'history';
 /** The kinds of steps, as the fields of the history start. */
 const KINDS: readonly MigrateKind[] = ['migration', 'seed'];
 
@@ -60,6 +71,16 @@ export class SearchMigrateTarget implements MigrateTarget<SearchBase> {
   constructor(private readonly _engine: SearchBase) {
     this.tech = _engine.tech;
     this.name = _engine.name;
+  }
+
+  /** The record that holds the history of this application on the engine. */
+  get historyKey(): string {
+    return `${SEARCH_MIGRATE_HISTORY_KEY}:${this._service()}:${this.name}`;
+  }
+
+  /** The document of `leyyo_migrations` that holds it, on an engine without records. */
+  get historyDocument(): string {
+    return `${this._service()}__${this.name}`;
   }
 
   /**
@@ -109,12 +130,13 @@ export class SearchMigrateTarget implements MigrateTarget<SearchBase> {
   private _recordHistory(): HistoryStore {
     return {
       read: async () => {
-        const raw = await this._engine.getRecord(SEARCH_MIGRATE_HISTORY_KEY);
-        return { raw, entries: entriesOf(raw) };
+        const raw = await this._engine.getRecord(this.historyKey);
+        const shared = await this._engine.getRecord(SEARCH_MIGRATE_HISTORY_KEY);
+        return { raw, entries: { ...this._ownOf(entriesOf(shared)), ...entriesOf(raw) } };
       },
       write: async (raw, next) => {
         // Only the holder of the lock writes the history; the compare guards all the same.
-        if (!(await this._engine.setRecordIf(SEARCH_MIGRATE_HISTORY_KEY, raw, next))) {
+        if (!(await this._engine.setRecordIf(this.historyKey, raw, next))) {
           // Another runner wrote the history since it was read: the lock no longer guards this
           // run, so it stops; the step stays unrecorded and runs again on the next run.
           throw new MigrateLeaseLostError({ connection: `${this.tech}/${this.name}` });
@@ -133,15 +155,62 @@ export class SearchMigrateTarget implements MigrateTarget<SearchBase> {
   private _indexHistory(): HistoryStore {
     return {
       read: async () => {
-        const [document] = await this._engine.get(SEARCH_MIGRATE_INDEX, ['history']);
-        const steps = document?.['steps'];
-        const raw = typeof steps === 'string' ? steps : undefined;
-        return { raw, entries: entriesOf(raw) };
+        const documents = await this._engine.get(SEARCH_MIGRATE_INDEX, [
+          this.historyDocument,
+          SHARED_DOCUMENT,
+        ]);
+        const stepsOf = (id: string): string | undefined => {
+          const steps = documents.find((d) => d.id === id)?.['steps'];
+          return typeof steps === 'string' ? steps : undefined;
+        };
+        const raw = stepsOf(this.historyDocument);
+        return {
+          raw,
+          entries: { ...this._ownOf(entriesOf(stepsOf(SHARED_DOCUMENT))), ...entriesOf(raw) },
+        };
       },
       write: async (_raw, next) => {
-        await this._engine.upsert(SEARCH_MIGRATE_INDEX, [{ id: 'history', steps: next }]);
+        await this._engine.upsert(SEARCH_MIGRATE_INDEX, [
+          { id: this.historyDocument, steps: next },
+        ]);
       },
     };
+  }
+
+  /** The name of the application in the histories, fit for the id of a document on every engine. */
+  private _service(): string {
+    const service = config.get(SearchMigrateConfig).service ?? systemInfo.serviceName ?? 'unknown';
+    return service.replaceAll(/[^A-Za-z0-9_-]/g, '-');
+  }
+
+  /**
+   * The steps of this application in the history that every application on the engine shared until
+   * 2026-12-25: the ones whose version and name are those of a step of the connection. A step of
+   * another application under the same version is pending here, as it never ran for this one.
+   */
+  private _ownOf(
+    shared: Readonly<Record<string, HistoryEntry>>,
+  ): Readonly<Record<string, HistoryEntry>> {
+    const steps = [
+      ...searchMigrations.list(this.name),
+      ...EnvironmentItems.flatMap((e) => searchSeeds.list(this.name, e)),
+    ];
+    const names = new Map(steps.map((s) => [`${s.kind}:${String(s.version)}`, s.name]));
+    const own: Record<string, HistoryEntry> = {};
+    for (const [field, entry] of Object.entries(shared)) {
+      const name = names.get(field);
+      if (name === entry.name) {
+        own[field] = entry;
+      } else if (name !== undefined) {
+        log.warn('A step of the shared history belongs to another application', {
+          engine: this.name,
+          step: field,
+          name,
+          recorded: entry.name,
+        });
+      }
+    }
+    return own;
   }
 
   /** The session of the engine over a history; `check` stops a step once the lock is lost. */

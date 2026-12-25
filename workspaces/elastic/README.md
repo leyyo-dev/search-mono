@@ -107,7 +107,8 @@ boosts in the query (`title^3`); synonyms expanded in the query (a one-word chun
 any word of it; a prefix is not expanded), so a change takes effect without touching the index;
 typos `true` as `fuzziness: 'AUTO'` (`best_fields`, so the words of one chunk must then be in one
 field), `false` and none as exact words. The analyzer of a mapped text field never changes: a
-later language of an existing field is ignored (make a new index to change it; search-t191).
+later language of an existing field is ignored with a warning (drop the index and make it again to
+change it; search-t191, search-t453).
 
 An engine opens on its first call (a search, a write, `ensureIndex`, a ping), and the driver loads
 its library then; `eager` (`SEARCH_ELASTIC_EAGER`, or `SEARCH_EAGER` for every engine, which wins)

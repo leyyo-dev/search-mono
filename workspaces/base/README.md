@@ -142,7 +142,8 @@ op: 'eq', values: [true] }, { name: 'year', op: 'gt', values: [2021] }] }]`. `nu
 - `facets: ['lang', 'tags']` counts the values of keyword and boolean fields (arrays too, each
   value once per document) over every match, the 100 most frequent:
   `result.facets` is `{ lang: { en: 12, tr: 4 }, tags: { sea: 7 } }` (a boolean as `true` /
-  `false`), there only when asked for (search-t98, search-t411). `engine.hasFacets` says whether the engine counts them,
+  `false`), there only when asked for (search-t98, search-t411); a value named `constructor` or
+  `__proto__` is counted like any other (search-t481; wrong or missing before 2026-12-25). `engine.hasFacets` says whether the engine counts them,
   `engine.hasArrayFacets` whether it counts arrays; another refuses with
   `leyyo.search.unsupported-filter`. Every engine counts them but Azure AI Search and Algolia (not
   run here yet, without an account); Manticore counts no array (its JSON GROUP BY takes an array
@@ -164,7 +165,8 @@ op: 'eq', values: [true] }, { name: 'year', op: 'gt', values: [2021] }] }]`. `nu
   that is no finite number is the default.
 - Writes are visible to searches when `upsert` and `delete` return. A bulk load that need not
   read its writes at once passes `{ isWaiting: false }`: Elasticsearch and OpenSearch skip the
-  refresh, Meilisearch and Algolia their task, Solr commits within a second; the writes show
+  refresh, Meilisearch and Algolia their task, MongoDB and Couchbase the wait for their search
+  index, Solr commits within a second; the writes show
   after the engine's own refresh. A large write goes in requests of `batchSize` documents (500 by
   default, up to 10 000), one after another: `upsert(index, documents, { batchSize: 1000 })`.
 

@@ -2,7 +2,7 @@ import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { config, connections, DeveloperError, testResets } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { SearchHost, searches } from '@leyyo/search';
+import { SearchHost, searches, SearchUnavailableError } from '@leyyo/search';
 import { SearchMemory } from '@leyyo/search/testing';
 import { FakeEngine } from './fake.ts';
 
@@ -64,5 +64,35 @@ describe('an engine opened on its first call', () => {
     await on.connect();
     assert.equal(kept.isConnected, true);
     await on.close();
+  });
+});
+
+describe('an aborted open', () => {
+  test('[search-t446] an open its caller aborts fails at once, so the next connect opens again; the late client is closed', async () => {
+    const engine = FakeEngine.create('aborted').configure({}).attach();
+    let release = (): void => undefined;
+    engine.openGate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const controller = new AbortController();
+    const connecting = engine.connect(controller.signal);
+    // The open is on its way.
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    controller.abort();
+    await assert.rejects(connecting, SearchUnavailableError);
+    engine.openGate = undefined;
+    // Aborted before it begins: nothing is opened.
+    await assert.rejects(engine.connect(controller.signal), SearchUnavailableError);
+    assert.equal(engine.opened.length, 0);
+    await engine.connect(new AbortController().signal);
+    const live = engine.native;
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.equal(engine.native, live);
+    testMatch.same(
+      engine.opened.map((c) => c.isClosed),
+      [false, true],
+    );
+    await engine.close();
   });
 });

@@ -148,6 +148,18 @@ fails with `SearchQueryError` instead of touching keys.
   language and the weights of existing fields stay as the index was made (`FT.ALTER` cannot change
   them): drop the index and make it again.
 
+**Behaviour change (2026-12-25):** `commandTimeoutMs` (`SEARCH_REDIS_COMMAND_TIMEOUT_MS`, else
+`CACHE_REDIS_COMMAND_TIMEOUT_MS`; 10 s by default) limits the wait for the answer of each command
+(`SearchTimeoutError`, `reason: 'no-answer'`; search-t464). Before, the key was listed and never used:
+on a Redis that froze or was lost without a reset, a call waited for its whole `timeoutMs` (5 minutes
+by default), and so did the next ones. The engine then also asks the cache connection, which replaces
+its client when it gets no answer either. A command that was given up may still run once the server
+is back: write again with the same ids. Dropping an index with its documents is limited by
+`timeoutMs` only. An index of the application under the name of an index (not JSON, or with another
+prefix) is no index: `hasIndex` is false, `dropIndex` leaves it and its keys, `ensureIndex` fails with
+`SearchQueryError` (`not-a-search-index`; search-t460). An `ensureIndex` that asks for another
+language than the index has logs a warning (search-t456).
+
 <!-- lists:start -->
 
 ## Records
@@ -163,9 +175,9 @@ that compares the value and sets or deletes it, which Redis runs with no other c
 | --------------------------------- | -------------------- | ---------------------------------------------- | ------ | ------- |
 | `SEARCH_REDIS_URL`                | text                 | (required)                                     | secret |         |
 | `SEARCH_REDIS_PREFIX`             | text \| undefined    | (optional), else `CACHE_REDIS_PREFIX`          |        |         |
-| `SEARCH_REDIS_COMMAND_TIMEOUT_MS` | integer              | `2000`, else `CACHE_REDIS_COMMAND_TIMEOUT_MS`  |        |         |
 | `SEARCH_REDIS_INSECURE_REASON`    | text \| undefined    | (optional), else `CACHE_REDIS_INSECURE_REASON` |        |         |
 | `SEARCH_REDIS_KEY_PREFIX`         | text \| undefined    | (optional), else `CACHE_REDIS_KEY_PREFIX`      |        |         |
+| `SEARCH_REDIS_COMMAND_TIMEOUT_MS` | integer              | `10000`, else `CACHE_REDIS_COMMAND_TIMEOUT_MS` |        |         |
 | `SEARCH_REDIS_TIMEOUT_MS`         | integer \| undefined | (optional), else `CACHE_REDIS_TIMEOUT_MS`      |        |         |
 | `SEARCH_REDIS_EAGER`              | boolean \| undefined | (optional), else `CACHE_REDIS_EAGER`           |        |         |
 

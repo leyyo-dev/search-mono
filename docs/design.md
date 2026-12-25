@@ -187,6 +187,8 @@ driver written so far.
 4. **Dates as epoch milliseconds in every engine**, converted by the base.
 5. **Ids restricted** to what every engine takes as it is.
 6. **Writes wait** for the engine, so reads see them; `isWaiting: false` skips it for a bulk load.
+   A write waits for its documents as it wrote them or as a later write did, never for a state
+   another writer has replaced (search-t461).
 7. **Every word must match**, the last as a prefix, in every driver.
 8. **A window of 1000** for `offset + limit` and a page of at most 250.
 9. **A subset of the list operators** that every engine can run; the rest is in `todo.md`.
@@ -322,3 +324,22 @@ driver written so far.
       takes as long as the scan (about 5 s per 300 000 keys on the test container). Rejected:
       returning at once and retrying empty searches (an empty answer cannot be told from a true
       one) (search-t432, search-t433).
+18. **Only what an engine made is an index** (2026-12-25). On a database shared with the application
+    `hasIndex`, `ensureIndex` and `dropIndex` recognize their own: the comment of the table
+    (PostgreSQL), the columns (Manticore), the mapping of the stamp (MongoDB), the analyzer and the
+    type mapping (Couchbase), the key type and prefix (Redis). Anything else of the name is refused
+    with `not-a-search-index` and never dropped. Elasticsearch, OpenSearch, Solr and the hosted
+    engines hold search indexes only: there an index goes by its name.
+    Couchbase needs two steps for an index, and removes the search index of a dropped collection
+    itself, so an index can be without one for a moment: the driver marks the new collection with a
+    document until its search index is there, and leaves it out of every search (search-t480).
+    Rejected: replacing the old search index in place (the server answers `index missing for update`).
+19. **Exact keywords by digests** (2026-12-25): Typesense and Meilisearch fold what a filter compares,
+    so both keep digests beside the values (`searchExact`). A pod of an older version writes none:
+    every `ensureIndex` asks for one such document (Meilisearch `NOT EXISTS`; Typesense has no such
+    filter, so each document lists its digests in `_k_`) and fills them; a fill that never ends clean
+    is not marked as done.
+20. **A language that cannot change is a warning** (2026-12-25), never an error: the index works with
+    the language it was made with (Elasticsearch, OpenSearch, Solr, Azure, Redis, Manticore).
+21. **A history of migrations per application and connection** (2026-12-25), so two applications on one
+    engine both run their version 1.

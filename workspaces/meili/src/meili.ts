@@ -1,6 +1,13 @@
 import { type HookSet, logger, networkErrors, transportPolicy } from '@leyyo/core';
 import type * as MeiliModule from 'meilisearch';
-import type { Meilisearch, Config, EnqueuedTaskPromise, SearchParams, Settings } from 'meilisearch';
+import type {
+  Meilisearch,
+  Config,
+  Index,
+  EnqueuedTaskPromise,
+  SearchParams,
+  Settings,
+} from 'meilisearch';
 import {
   SearchAuthenticationError,
   SearchBase,
@@ -8,6 +15,7 @@ import {
   type SearchDocument,
   SearchEngineError,
   type SearchErrorClass,
+  searchExact,
   type SearchFilterOp,
   SearchFilterOpItems,
   type SearchHook,
@@ -52,6 +60,12 @@ const OWN_KEYS = ['host', 'apiKey'] as const;
 
 /** The ranking rule that applies the `sort` of a search; it is moved first. */
 const SORT_RULE = 'sort';
+
+/** The documents read and written at once when the digests of an existing index are filled. */
+const FILL_BATCH = 1000;
+
+/** The most passes over the documents of a fill; one without a change ends it. */
+const FILL_PASSES = 5;
 
 /** The error types of a failed task, by the error class they map to. */
 const TASK_ERRORS: Readonly<Record<string, SearchErrorClass>> = {
@@ -195,12 +209,32 @@ export class SearchMeili extends SearchBase<Meilisearch, SearchMeiliOptions> {
     shape: SearchIndexShape,
   ): Promise<void> {
     const target = native.index(index);
-    const { rankingRules } = await target.getSettings();
-    await this._wait(
-      target.updateSettings(this._settingsOf(shape, rankingRules ?? [])),
-      index,
-      'ensure-index',
-    );
+    const { rankingRules, filterableAttributes } = await target.getSettings();
+    const set = (hasDigests: boolean): Promise<void> =>
+      this._wait(
+        target.updateSettings(this._settingsOf(shape, rankingRules ?? [], hasDigests)),
+        index,
+        'ensure-index',
+      );
+    // The digests are filterable once every document has them: until then a filter on them fails,
+    // it never misses documents, and a fill that was cut off goes on with the next `ensureIndex`.
+    const known = (filterableAttributes ?? []) as readonly unknown[];
+    const isFilled = this._digestNamesOf(shape).every((n) => known.includes(n));
+    let isRight = isFilled || (await this._fillDigests(native, index, shape));
+    await set(isRight);
+    if (isRight) {
+      // A pod of an older version may have written since, without them.
+      isRight = await this._fillMissing(native, index, shape);
+      if (!isRight) {
+        await set(false);
+      }
+    }
+    if (!isRight) {
+      log.warn(
+        'documents without the digests of their keywords are still written; filters on keywords and the id fail until an ensureIndex finds none',
+        { engine: this.name, index },
+      );
+    }
   }
 
   protected async removeIndex(native: Meilisearch, index: string): Promise<void> {
@@ -211,12 +245,16 @@ export class SearchMeili extends SearchBase<Meilisearch, SearchMeiliOptions> {
     native: Meilisearch,
     index: string,
     documents: readonly SearchDocument[],
-    _shape: SearchIndexShape,
+    shape: SearchIndexShape,
     write: SearchWrite,
   ): Promise<void> {
     // Meilisearch makes a missing index on a write; fail instead, like the other drivers.
     await native.getRawIndex(index);
-    const task = native.index(index).addDocuments(documents.map((d) => ({ ...d })));
+    const task = native
+      .index(index)
+      .addDocuments(
+        documents.map((d) => ({ ...this._given(d), ...searchExact.digestsOf(d, shape, true) })),
+      );
     await (write.isWaiting ? this._wait(task, index, 'upsert') : task);
   }
 
@@ -228,7 +266,7 @@ export class SearchMeili extends SearchBase<Meilisearch, SearchMeiliOptions> {
     const found = await native
       .index(index)
       .getDocuments<SearchDocument>({ ids: [...ids], limit: ids.length });
-    return found.results;
+    return found.results.map((d) => this._given(d));
   }
 
   protected async deleteDocuments(
@@ -284,7 +322,7 @@ export class SearchMeili extends SearchBase<Meilisearch, SearchMeiliOptions> {
       this.callSignal === undefined ? undefined : { signal: this.callSignal },
     );
     return {
-      items: result.hits.slice(query.offset),
+      items: result.hits.slice(query.offset).map((d) => this._given(d)),
       total: result.totalHits,
       // Meilisearch counts up to maxValuesPerFacet (100 by default) values of each.
       ...(query.facets.length === 0 ? {} : { facets: result.facetDistribution ?? {} }),
@@ -317,11 +355,13 @@ export class SearchMeili extends SearchBase<Meilisearch, SearchMeiliOptions> {
   }
 
   /**
-   * Waits for a task, failing when it did not succeed.
+   * Waits for a task as long as the call may take (`timeoutMs`; the library alone gives up after
+   * 5 seconds), or as `defaultWaitOptions` of `.native(...)` says, failing when it did not succeed.
    * @throws {SearchQueryError} and the other error classes, by the error type of the task.
    */
   private async _wait(task: EnqueuedTaskPromise, index: string, op: string): Promise<void> {
-    const done = await task.waitTask();
+    const timeout = this._library.defaultWaitOptions?.timeout ?? this.callTimeLeftMs ?? 0;
+    const done = await task.waitTask({ timeout });
     if (done.status === 'succeeded') {
       return;
     }
@@ -342,9 +382,14 @@ export class SearchMeili extends SearchBase<Meilisearch, SearchMeiliOptions> {
   /**
    * The settings of an index of the shape, its other ranking rules kept after `sort`. The text
    * fields are searchable heaviest first (a stable sort keeps the order of the spec for equal
-   * weights); every word of a group of synonyms points to the others.
+   * weights); every word of a group of synonyms points to the others. Without `hasDigests` the
+   * digests are not filterable.
    */
-  private _settingsOf(shape: SearchIndexShape, rankingRules: readonly string[]): Settings {
+  private _settingsOf(
+    shape: SearchIndexShape,
+    rankingRules: readonly string[],
+    hasDigests: boolean,
+  ): Settings {
     const fields = Object.entries(shape.fields);
     const texts = fields
       .filter(([, f]) => f.type === 'text')
@@ -355,8 +400,9 @@ export class SearchMeili extends SearchBase<Meilisearch, SearchMeiliOptions> {
       .filter(([, f]) => !f.isArray && f.type !== 'text' && f.type !== 'boolean')
       .map(([n]) => n);
     return {
-      searchableAttributes: texts.length === 0 ? ['*'] : texts,
-      filterableAttributes: ['id', ...others],
+      // Never `*`, which has the digests too.
+      searchableAttributes: texts.length > 0 ? texts : others.length > 0 ? others : ['id'],
+      filterableAttributes: ['id', ...others, ...(hasDigests ? this._digestNamesOf(shape) : [])],
       sortableAttributes: ['id', ...sortable],
       rankingRules: [SORT_RULE, ...rankingRules.filter((r) => r !== SORT_RULE)],
       synonyms: this._synonymMapOf(shape),
@@ -377,9 +423,152 @@ export class SearchMeili extends SearchBase<Meilisearch, SearchMeiliOptions> {
     return Object.fromEntries([...others].map(([w, set]) => [w, [...set]]));
   }
 
+  /** The digest fields of an index: its keywords and the id. */
+  private _digestNamesOf(shape: SearchIndexShape): string[] {
+    return [searchExact.nameOf('id'), ...searchExact.names(shape)];
+  }
+
+  /** A document without the digests of its keywords. */
+  private _given(document: SearchDocument): SearchDocument {
+    return Object.fromEntries(
+      Object.entries(document).filter(([k]) => !searchExact.isExact(k)),
+    ) as SearchDocument;
+  }
+
+  /**
+   * Gives the documents of an index made before the digests theirs. Only the digests are written,
+   * so a document another process writes meanwhile keeps its new content; the passes go on until
+   * one finds every digest right.
+   * @returns whether one did; `false` while documents without them are still written.
+   */
+  private async _fillDigests(
+    native: Meilisearch,
+    index: string,
+    shape: SearchIndexShape,
+  ): Promise<boolean> {
+    for (let pass = 0; pass < FILL_PASSES; pass++) {
+      if (await this._fillPass(native, index, shape)) {
+        return true;
+      }
+      if (pass === 0) {
+        log.info('the documents of an index get the digests of their keywords', {
+          engine: this.name,
+          index,
+        });
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Gives their digests to the documents that have none, found with a filter: one cheap request
+   * when there is none. They come from a pod of an older version, or were passed over by a fill
+   * while others were deleted.
+   * @returns whether none is left; `false` while they are still written.
+   */
+  private async _fillMissing(
+    native: Meilisearch,
+    index: string,
+    shape: SearchIndexShape,
+  ): Promise<boolean> {
+    const target = native.index<SearchDocument>(index);
+    const keywords = Object.keys(shape.fields).filter((n) => shape.fields[n]?.type === 'keyword');
+    const filter = [
+      `${searchExact.nameOf('id')} NOT EXISTS`,
+      ...keywords.map((n) => `(${n} IS NOT NULL AND ${searchExact.nameOf(n)} NOT EXISTS)`),
+    ].join(' OR ');
+    const fields = ['id', ...keywords, ...this._digestNamesOf(shape)];
+    // A full page is the rest of many; only the short ones count as writes that go on.
+    for (let pass = 0; pass < FILL_PASSES;) {
+      this.callSignal?.throwIfAborted();
+      const { results } = await target.getDocuments({ filter, limit: FILL_BATCH, fields });
+      const patches = this._patchesOf(results, shape);
+      if (patches.length === 0) {
+        return true;
+      }
+      if (!(await this._patch(target, index, patches, shape))) {
+        return false;
+      }
+      pass += results.length < FILL_BATCH ? 1 : 0;
+    }
+    return false;
+  }
+
+  /**
+   * Writes digests to documents and reads these again until every digest fits: a document another
+   * process wrote between its read and the patch got the digest of its old content, which no
+   * filter for missing ones finds.
+   * @returns whether they fit in the end.
+   */
+  private async _patch(
+    target: Index<SearchDocument>,
+    index: string,
+    patches: readonly SearchDocument[],
+    shape: SearchIndexShape,
+  ): Promise<boolean> {
+    const ids = patches.map((p) => p.id);
+    const keywords = Object.keys(shape.fields).filter((n) => shape.fields[n]?.type === 'keyword');
+    const fields = ['id', ...keywords, ...this._digestNamesOf(shape)];
+    let left = patches;
+    for (let pass = 0; pass < FILL_PASSES; pass++) {
+      this.callSignal?.throwIfAborted();
+      // A document deleted meanwhile stays deleted.
+      const task = target.updateDocuments([...left], { skipCreation: true });
+      await this._wait(task, index, 'ensure-index');
+      const { results } = await target.getDocuments({ ids, limit: ids.length, fields });
+      left = this._patchesOf(results, shape);
+      if (left.length === 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** The digests to write to stored documents that lack them or have wrong ones. */
+  private _patchesOf(
+    documents: readonly SearchDocument[],
+    shape: SearchIndexShape,
+  ): SearchDocument[] {
+    return documents.flatMap((d) => {
+      const patch = searchExact.patchOf(d, shape, true);
+      return patch === undefined ? [] : [{ id: d.id, ...patch }];
+    });
+  }
+
+  /** One pass of a fill; `true` when every document had its digests. */
+  private async _fillPass(
+    native: Meilisearch,
+    index: string,
+    shape: SearchIndexShape,
+  ): Promise<boolean> {
+    const target = native.index<SearchDocument>(index);
+    const digests = this._digestNamesOf(shape);
+    const keywords = Object.keys(shape.fields).filter((n) => shape.fields[n]?.type === 'keyword');
+    const fields = ['id', ...keywords, ...digests];
+    let isRight = true;
+    for (let offset = 0; ; offset += FILL_BATCH) {
+      // A call that ran out of its time writes nothing more; the next `ensureIndex` goes on.
+      this.callSignal?.throwIfAborted();
+      const { results } = await target.getDocuments({ offset, limit: FILL_BATCH, fields });
+      const patches = this._patchesOf(results, shape);
+      if (patches.length > 0) {
+        isRight = false;
+        // A document deleted meanwhile stays deleted.
+        const task = target.updateDocuments(patches, { skipCreation: true });
+        await this._wait(task, index, 'ensure-index');
+      }
+      if (results.length < FILL_BATCH) {
+        // A delete meanwhile moves the pages, so a document may have been passed over;
+        // `_fillMissing` finds it.
+        return isRight;
+      }
+    }
+  }
+
   /** A clause as a filter expression of Meilisearch. */
   private _filterOf(clause: SearchClause): string {
-    const { name, op, values } = clause;
+    // Meilisearch compares texts without their case; equality and lists run on digests.
+    const { name, op, values } = searchExact.clauseOf(clause);
     const [first, second] = values.map((v) => this._valueOf(v));
     const list = `[${values.map((v) => this._valueOf(v)).join(', ')}]`;
     switch (op) {

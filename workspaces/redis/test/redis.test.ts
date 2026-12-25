@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { config, envSource, registry, Sealed } from '@leyyo/core';
+import { config, envSource, registry, Sealed, logger } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { cache } from '@leyyo/cache';
 import { CacheRedis } from '@leyyo/cache-redis';
@@ -13,10 +13,12 @@ import {
   SearchTimeoutError,
   SearchUnavailableError,
   searches,
+  type SearchFacets,
 } from '@leyyo/search';
 import { searchKeys, searchSuite } from '@leyyo/search-testing';
 import { SEARCH_REDIS_CONFIG, SearchRedis, SearchRedisConfig } from '@leyyo/search-redis';
 import { vitestKit } from '@leyyo/test/vitest';
+import { FrozenProxy } from './frozen-proxy.ts';
 
 // Runs when SEARCH_REDIS_URL names a Redis 8 (or Redis Stack); skipped otherwise. The URL is a
 // secret of the config, so it does not fall back to CACHE_REDIS_URL.
@@ -364,6 +366,121 @@ describe('Redis', { timeout: 60_000 }, () => {
       }
     },
   );
+
+  test.skipIf(url === undefined)(
+    '[search-t456] an index that keeps the language it was made with says so in a warning',
+    async () => {
+      const engine = attach('kept');
+      await engine.connect();
+      const index = `leyyo_kept_${String(process.pid)}`;
+      const lines = logger.$testCapture();
+      try {
+        await engine.ensureIndex(index, { fields: { title: 'text' }, language: 'en' });
+        await engine.ensureIndex(index, { fields: { title: 'text' }, language: 'en' });
+        testMatch.same(
+          lines.filter((l) => l.level === 'warn'),
+          [],
+        );
+        await engine.ensureIndex(index, { fields: { title: 'text' }, language: 'tr' });
+        testMatch.like(
+          lines.filter((l) => l.level === 'warn'),
+          [
+            {
+              message: 'the index keeps the language it was made with; drop it and make it again',
+              fields: { index, field: 'title', language: 'tr' },
+            },
+          ],
+        );
+      } finally {
+        logger.$testReset();
+        await engine.dropIndex(index);
+        await engine.close();
+      }
+    },
+  );
+
+  test.skipIf(url === undefined)(
+    '[search-t460] an index of the application is refused and never dropped with its keys',
+    async () => {
+      const engine = attach('foreign');
+      await engine.connect();
+      const index = `leyyo_foreign_${String(process.pid)}`;
+      const name = `st${String(process.pid)}:${index}`;
+      const command = (...parts: string[]): Promise<unknown> => engine.native.sendCommand(parts);
+      try {
+        await command('HSET', `${name}:1`, 'title', 'kept');
+        await command(
+          'FT.CREATE',
+          name,
+          'ON',
+          'HASH',
+          'PREFIX',
+          '1',
+          `${name}:`,
+          'SCHEMA',
+          'title',
+          'TEXT',
+        );
+        assert.equal(await engine.hasIndex(index), false);
+        const error = await testTool.rejectionOf(
+          engine.ensureIndex(index, { fields: { title: 'text' } }),
+        );
+        assert.ok(error instanceof SearchQueryError);
+        testMatch.like(error.params, { index, reason: 'not-a-search-index' });
+        await engine.dropIndex(index);
+        assert.equal(await command('HGET', `${name}:1`, 'title'), 'kept');
+      } finally {
+        await command('FT.DROPINDEX', name, 'DD').catch(() => undefined);
+        await engine.close();
+      }
+    },
+  );
+
+  test.skipIf(url === undefined)(
+    '[search-t464] a command without an answer fails after its own time limit, and the connection is replaced',
+    async () => {
+      const proxy = await FrozenProxy.start(url ?? '');
+      const index = `leyyo_frozen_${String(process.pid)}`;
+      const engine = SearchRedis.create('frozen')
+        .configure({
+          url: proxy.through(url ?? ''),
+          keyPrefix: `st${String(process.pid)}:`,
+          commandTimeoutMs: 300,
+          timeoutMs: 10_000,
+        })
+        .attach();
+      try {
+        await engine.connect();
+        await engine.ensureIndex(index, { fields: { title: 'text' } });
+        await engine.upsert(index, [{ id: 'a', title: 'harbor' }]);
+        proxy.freeze();
+        for (const call of [
+          () => engine.search(index, { query: 'harbor' }),
+          () => engine.upsert(index, [{ id: 'b', title: 'x' }]),
+          () => engine.delete(index, ['b']),
+          () => engine.ping(),
+        ]) {
+          const startedAt = Date.now();
+          const error = await testTool.rejectionOf(call());
+          assert.ok(error instanceof SearchTimeoutError);
+          testMatch.like(error.params, { reason: 'no-answer', timeoutMs: 300 });
+          assert.ok(Date.now() - startedAt < 3000);
+        }
+        // The cache connection swaps its client once a command of its own ran out of its time (2 s).
+        await vi.waitFor(
+          async () => {
+            assert.equal((await engine.search(index, { query: 'harbor' })).total, 1);
+          },
+          { timeout: 10_000, interval: 200 },
+        );
+      } finally {
+        await engine.dropIndex(index);
+        await engine.close();
+        await proxy.stop();
+      }
+    },
+    30_000,
+  );
 });
 
 describe('config', () => {
@@ -480,6 +597,27 @@ describe('errors of node-redis', () => {
   /** An error of node-redis's class `kind`: its name stays `Error`, only its class tells it. */
   const ofClass = (kind: string): Error =>
     Object.defineProperty(new Error(kind), 'constructor', { value: { name: kind } });
+
+  test('[search-t483] a facet value named like a key of Object.prototype keeps its count', async () => {
+    /** The private method of the driver this test calls. */
+    interface Driver {
+      _facetsOf(...args: unknown[]): Promise<SearchFacets>;
+    }
+    const engine = SearchRedis.create('facets').configure({ url: 'redis://127.0.0.1:1' }).attach();
+    const reply = {
+      results: [
+        { extra_attributes: { tag: '__proto__', n: '3' } },
+        { extra_attributes: { tag: 'constructor', n: '2' } },
+      ],
+    };
+    const native = { sendCommand: () => Promise.resolve(reply) };
+    const query = { facets: ['tag'], shape: { fields: { tag: { type: 'keyword' } } } };
+    const facets = await (engine as unknown as Driver)._facetsOf(native, 'docs', '*', query);
+    assert.deepEqual(Object.entries(facets['tag'] ?? {}), [
+      ['__proto__', 3],
+      ['constructor', 2],
+    ]);
+  });
 
   test('[search-t318] a command timeout is SearchTimeoutError, a broken socket SearchUnavailableError, refused credentials SearchAuthenticationError', () => {
     const engine = SearchRedis.create('errors').configure({ url: 'redis://127.0.0.1:1' }).attach();

@@ -114,7 +114,8 @@ boosts in the query (`title:"harbor"^3`); synonyms expanded in the query (a one-
 group finds any word of it; a prefix is not expanded), so a change takes effect without touching
 the schema; typos `true` adds fuzzy terms (`word~1` from 3 letters, `word~2` from 6; not stemmed),
 `false` and none use exact words. The field type of an existing field never changes: a later
-language of it is ignored (make a new collection to change it; search-t335).
+language of it is ignored with a warning (make a new collection to change it; search-t335,
+search-t455).
 
 ## Writes, reads, searches
 

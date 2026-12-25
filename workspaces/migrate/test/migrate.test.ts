@@ -111,7 +111,7 @@ describe('an engine with records', () => {
     testMatch.same((await searchMigrate.migrate())[0]?.applied, []);
     assert.equal(await engine.hasIndex('products_v2'), true);
     const history = JSON.parse(
-      (await engine.getRecord(SEARCH_MIGRATE_HISTORY_KEY)) ?? '{}',
+      (await engine.getRecord(new SearchMigrateTarget(engine).historyKey)) ?? '{}',
     ) as Record<string, { name: string }>;
     testMatch.same(Object.keys(history).sort(), ['migration:1', 'migration:2']);
     // The lock is freed after the run.
@@ -173,9 +173,74 @@ describe('an engine without records', () => {
       ['products-1'],
     );
     testMatch.same((await searchMigrate.migrate())[0]?.applied, []);
-    const [history] = await engine.get(SEARCH_MIGRATE_INDEX, ['history']);
+    const [history] = await engine.get(SEARCH_MIGRATE_INDEX, [
+      new SearchMigrateTarget(engine).historyDocument,
+    ]);
     assert.ok(typeof history?.['steps'] === 'string');
     assert.ok(history['steps'].includes('"migration:1"'));
+  });
+});
+
+describe('applications that share an engine', () => {
+  /** Loads the config as an application of the name. */
+  const actAs = (service: string): void => {
+    config.$testReset();
+    config.load({
+      sources: [testTool.source({ DEPLOY_ENV: 'test', SEARCH_MIGRATE_SERVICE: service }, 'env')],
+    });
+    searchMigrations.$testReset();
+  };
+  const define = (ran: string[], name: string, version = 1): void => {
+    searchMigrations.define({
+      connection: 'main',
+      version,
+      name,
+      up: () => {
+        ran.push(name);
+        return Promise.resolve();
+      },
+    });
+  };
+
+  test('[search-t451] each application runs its own step of the same version, on an engine with records and without', async () => {
+    vi.spyOn(tasks, 'isTask', 'get').mockReturnValue(true);
+    for (const isPlain of [false, true]) {
+      const engine = await catalog(undefined, isPlain);
+      const ran: string[] = [];
+      for (const service of ['orders-service', 'reviews-service', 'orders-service']) {
+        actAs(service);
+        define(ran, `${service}-1`);
+        await searchMigrate.migrate();
+      }
+      testMatch.same(ran, ['orders-service-1', 'reviews-service-1']);
+      await engine.close();
+      searches.$testReset();
+    }
+  });
+
+  test('[search-t452] the steps an application has in the history shared until now do not run again; the ones of another application run', async () => {
+    const engine = await catalog();
+    const entryOf = (name: string): object => ({
+      name,
+      checksum: null,
+      appliedAt: '2026-11-26T00:00:00.000Z',
+      durationMs: 1,
+    });
+    await engine.setRecordIf(
+      SEARCH_MIGRATE_HISTORY_KEY,
+      undefined,
+      JSON.stringify({ 'migration:1': entryOf('products'), 'migration:2': entryOf('reviews') }),
+    );
+    actAs('products-service');
+    const ran: string[] = [];
+    define(ran, 'products', 1);
+    define(ran, 'brands', 2);
+    await searchMigrate.migrate();
+    testMatch.same(ran, ['brands']);
+    testMatch.same((await new SearchMigrateTarget(engine).applied()).map((r) => r.name).sort(), [
+      'brands',
+      'products',
+    ]);
   });
 });
 
@@ -193,9 +258,10 @@ describe('a history written by another runner', () => {
         durationMs: 1,
       },
     });
+    const { historyKey } = new SearchMigrateTarget(db);
     const write = db.setRecordIf.bind(db);
     vi.spyOn(db, 'setRecordIf').mockImplementation(async (key, expected, value) => {
-      if (key === SEARCH_MIGRATE_HISTORY_KEY && value !== other) {
+      if (key === historyKey && value !== other) {
         // Another runner records the step between this run's read and its write.
         await write(key, expected, other);
       }
@@ -205,7 +271,7 @@ describe('a history written by another runner', () => {
     assert.ok(failure instanceof MigrateLeaseLostError);
     // The next step never ran, and the other runner's history stands as it wrote it.
     testMatch.same(ran, ['1']);
-    assert.equal(await db.getRecord(SEARCH_MIGRATE_HISTORY_KEY), other);
+    assert.equal(await db.getRecord(historyKey), other);
   });
 });
 
@@ -223,7 +289,7 @@ describe('the migrations at start', () => {
     await new SearchMigrateHost().migrate();
     testMatch.same(ran, []);
     assert.equal(warn.mock.calls.length, 0);
-    assert.equal(await engine.getRecord(SEARCH_MIGRATE_HISTORY_KEY), undefined);
+    assert.equal(await engine.getRecord(new SearchMigrateTarget(engine).historyKey), undefined);
     testMatch.same(await new SearchMigrateTarget(plain).applied(), []);
     assert.equal(await plain.hasIndex(SEARCH_MIGRATE_INDEX), false);
     productsMigration(ran, 2);
@@ -361,7 +427,7 @@ describe('the migrations at start', () => {
     await new SearchSeedHost().seed();
     assert.equal(runs, 1);
     const history = JSON.parse(
-      (await reviews.getRecord(SEARCH_MIGRATE_HISTORY_KEY)) ?? '{}',
+      (await reviews.getRecord(new SearchMigrateTarget(reviews).historyKey)) ?? '{}',
     ) as Record<string, { name: string }>;
     testMatch.same(Object.keys(history), ['seed:1']);
     assert.equal(history['seed:1']?.name, 'demo-reviews');

@@ -9,6 +9,7 @@ import {
   SearchUnavailableError,
   type SearchCondition,
   type SearchDocument,
+  type SearchFilterOp,
   type SearchBase,
   type SearchIndexSpec,
   type SearchRequest,
@@ -991,6 +992,43 @@ export function searchSuite(_file: number, target: SearchSuiteTarget): void {
         testMatch.same(await ofT1({ name: 'tags', op: 'not-intersects', values: [`x'y`] }), ['v2']);
       }
     });
+
+    test('19.8')(
+      `[search-t448] keywords and ids that differ only in case or accents are different values`,
+      async () => {
+        const twins = {
+          fields: { code: 'keyword', tags: { type: 'keyword', isArray: true } },
+        } as const;
+        const name = `${index}_twins`;
+        await engine.ensureIndex(name, twins);
+        await engine.upsert(name, [
+          { id: 'a', code: 'ABC', tags: ['T1'] },
+          { id: 'A', code: 'abc', tags: ['t1'] },
+          { id: 'b', code: 'cay', tags: ['T1', 't1'] },
+          { id: 'c', code: 'çay', tags: [] },
+        ]);
+        await settled(async () => {
+          assert.equal((await engine.search(name, { limit: 10 })).total, 4);
+        });
+        const ofTwins = async (
+          field: string,
+          op: SearchFilterOp,
+          values: string[],
+        ): Promise<string[]> =>
+          (await engine.search(name, { where: [{ name: field, op, values }] })).items
+            .map((d) => d.id)
+            .sort();
+        testMatch.same(await ofTwins('code', 'eq', ['abc']), ['A']);
+        testMatch.same(await ofTwins('code', 'not-eq', ['abc']), ['a', 'b', 'c']);
+        testMatch.same(await ofTwins('code', 'in', ['ABC', 'çay']), ['a', 'c']);
+        testMatch.same(await ofTwins('id', 'eq', ['a']), ['a']);
+        if (has('intersects', 'includes')) {
+          testMatch.same(await ofTwins('tags', 'intersects', ['t1']), ['A', 'b']);
+          testMatch.same(await ofTwins('tags', 'includes', ['T1', 't1']), ['b']);
+        }
+        await engine.dropIndex(name);
+      },
+    );
 
     test('19.2')(`[search-t106] starts and contains take every character literally`, async () => {
       if (

@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { testMatch } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { config, envSource, registry, Sealed } from '@leyyo/core';
 import { documents } from '@leyyo/document';
 import {
@@ -329,7 +329,7 @@ describe('Couchbase', { timeout: 120_000 }, () => {
     assert.equal(await byDefault.existsIndex(scope, 'orders'), false);
     assert.equal(await prefixed.existsIndex(scope, 'products'), true);
     await prefixed.removeIndex(scope, 'products');
-    testMatch.same(dropped, ['index idx_products', 'collection app.idx_products']);
+    testMatch.same(dropped, ['collection app.idx_products', 'index idx_products']);
     const sealed = registry.get(Sealed);
     assert.equal(registry.has(SearchCouchbaseConfig, sealed, 'prefix'), true);
   });
@@ -372,21 +372,44 @@ describe('Couchbase', { timeout: 120_000 }, () => {
       });
     const refusals: Error[] = [];
     let upserts = 0;
+    let isMade = false;
+    let made: object | undefined;
     const scope = {
       name: 'app',
       bucket: {
         name: 'b',
         collections: () => ({
+          getAllScopes: () =>
+            Promise.resolve([
+              { name: 'app', collections: isMade ? [{ name: 'search_docs' }] : [] },
+            ]),
           createScope: () => Promise.resolve(),
-          createCollection: () => Promise.resolve(),
+          createCollection: () => {
+            isMade = true;
+            return Promise.resolve();
+          },
         }),
       },
-      collection: () => ({ exists: () => Promise.resolve({ exists: false }) }),
+      collection: () => ({
+        exists: () => Promise.resolve({ exists: false }),
+        insert: () => Promise.resolve(),
+        get: () => Promise.resolve({ content: { making: 'm' }, cas: '1' }),
+        remove: () => Promise.resolve(),
+        scan: () => Promise.resolve([]),
+      }),
       searchIndexes: () => ({
-        upsertIndex: () => {
+        getIndex: () =>
+          made === undefined
+            ? Promise.reject(new couchbase.IndexNotFoundError())
+            : Promise.resolve(made),
+        upsertIndex: (index: object) => {
           upserts += 1;
           const refusal = refusals.shift();
-          return refusal === undefined ? Promise.resolve() : Promise.reject(refusal);
+          if (refusal !== undefined) {
+            return Promise.reject(refusal);
+          }
+          made = index;
+          return Promise.resolve();
         },
       }),
       search: () => Promise.resolve({ rows: [], meta: {} }),
@@ -405,8 +428,297 @@ describe('Couchbase', { timeout: 120_000 }, () => {
     assert.equal(upserts, 2);
     const refused = refusalOf('rest_create_index: error creating index: bad mapping');
     refusals.push(refused);
+    made = undefined;
     assert.equal(await engine.makeIndex(scope, 'docs', shape).catch((e: unknown) => e), refused);
     assert.equal(upserts, 3);
+  });
+
+  /** What the protected methods of the driver this suite calls on a fake scope look like. */
+  interface IndexDriver {
+    makeIndex(native: unknown, index: string, shape: unknown): Promise<void>;
+    updateIndex(native: unknown, index: string, shape: unknown): Promise<void>;
+    removeIndex(native: unknown, index: string): Promise<void>;
+    existsIndex(native: unknown, index: string): Promise<boolean>;
+    isUnfinished(native: unknown, index: string): Promise<boolean>;
+  }
+
+  /**
+   * A scope of a fake cluster with the collection and the search index `search_items`; `calls` are
+   * the changes asked for.
+   */
+  const clusterOf = () => {
+    const state = {
+      docs: undefined as Map<string, unknown> | undefined,
+      index: undefined as ({ uuid?: string; params: object } & object) | undefined,
+      /** How often the index of a dropped collection is still seen before Couchbase removes it. */
+      looks: Infinity,
+      /** The next changes of the search index that fail, as when the process dies there. */
+      failures: 0,
+      calls: [] as string[],
+      /** The user may read, write and search, nothing else: the manager answers 403. */
+      isUserOnly: false,
+      afterCreate: undefined as (() => Promise<void>) | undefined,
+      dropRefusal: undefined as Error | undefined,
+    };
+    const change = (call: string): void => {
+      state.calls.push(call);
+      if (state.isUserOnly) {
+        throw new couchbase.InternalServerFailureError();
+      }
+    };
+    const scope = {
+      name: 'app',
+      bucket: {
+        name: 'b',
+        collections: () => ({
+          getAllScopes: async () => {
+            await Promise.resolve();
+            if (state.isUserOnly) {
+              throw new couchbase.InternalServerFailureError();
+            }
+            const collections = state.docs === undefined ? [] : [{ name: 'search_items' }];
+            return [{ name: 'app', collections }];
+          },
+          createScope: async () => {
+            await Promise.resolve();
+            change('createScope');
+            throw new couchbase.ScopeExistsError();
+          },
+          createCollection: async () => {
+            change('createCollection');
+            if (state.docs !== undefined) {
+              throw new couchbase.CollectionExistsError();
+            }
+            state.docs = new Map();
+            state.looks = state.index === undefined ? Infinity : 3;
+            const work = state.afterCreate;
+            state.afterCreate = undefined;
+            await work?.();
+          },
+          dropCollection: async () => {
+            await Promise.resolve();
+            change('dropCollection');
+            state.docs = undefined;
+          },
+        }),
+      },
+      collection: () => ({
+        exists: async () => {
+          await Promise.resolve();
+          if (state.docs === undefined) {
+            // As the SDK says that a collection is unknown: it asks again until its time is over.
+            throw Object.assign(new couchbase.AmbiguousTimeoutError(), {
+              context: { retry_reasons: ['key_value_collection_outdated'] },
+            });
+          }
+          return { exists: false };
+        },
+        scan: () => Promise.resolve([...(state.docs?.keys() ?? [])]),
+        get: async (key: string) => {
+          await Promise.resolve();
+          if (state.docs?.has(key) !== true) {
+            throw new couchbase.DocumentNotFoundError();
+          }
+          return { content: state.docs.get(key), cas: '1' };
+        },
+        insert: async (key: string, value: unknown) => {
+          await Promise.resolve();
+          if (state.docs?.has(key) === true) {
+            throw new couchbase.DocumentExistsError();
+          }
+          state.docs?.set(key, value);
+        },
+        remove: async (key: string) => {
+          await Promise.resolve();
+          if (state.docs?.delete(key) !== true) {
+            throw new couchbase.DocumentNotFoundError();
+          }
+        },
+      }),
+      searchIndexes: () => ({
+        getIndex: async () => {
+          await Promise.resolve();
+          if (state.looks-- <= 0) {
+            state.index = undefined;
+            state.looks = Infinity;
+          }
+          if (state.index === undefined) {
+            throw new couchbase.IndexNotFoundError();
+          }
+          return structuredClone(state.index);
+        },
+        // As Couchbase 8.0.3: a definition with a uuid changes that index, one without makes one.
+        upsertIndex: async (index: { uuid?: string; params: object }) => {
+          await Promise.resolve();
+          state.calls.push('upsertIndex');
+          if (state.failures > 0) {
+            state.failures--;
+            throw new couchbase.RequestCanceledError();
+          }
+          if (index.uuid === undefined && state.index !== undefined) {
+            throw new couchbase.IndexExistsError();
+          }
+          if (index.uuid !== undefined && index.uuid !== state.index?.uuid) {
+            throw Object.assign(new couchbase.InvalidArgumentError(), {
+              context: {
+                response_code: 400,
+                response_body:
+                  '{"error":"manager_api: could not save indexDefs, err: manager_api: index missing for update"}',
+              },
+            });
+          }
+          state.index = structuredClone({ ...index, uuid: String(state.calls.length) });
+        },
+        dropIndex: () => {
+          state.calls.push('dropIndex');
+          state.index = undefined;
+          return state.dropRefusal === undefined
+            ? Promise.resolve()
+            : Promise.reject(state.dropRefusal);
+        },
+      }),
+      search: () => Promise.resolve({ rows: [], meta: {} }),
+    };
+    return { state, scope };
+  };
+  const ITEMS = { fields: { code: { type: 'keyword', isArray: false, weight: 1 } }, synonyms: [] };
+  const driverOf = (name: string): IndexDriver =>
+    SearchCouchbase.create(name).configure(NOWHERE).attach() as unknown as IndexDriver;
+
+  test('[search-t475] ensureIndex after a drop that was cut off makes the search index again and never drops the collection, which another pod may write to already', async () => {
+    const { state, scope } = clusterOf();
+    const pod = driverOf('pod');
+    const other = driverOf('other-pod');
+    await pod.makeIndex(scope, 'items', ITEMS);
+    state.docs = undefined;
+    state.calls = [];
+    state.afterCreate = async () => {
+      await other.updateIndex(scope, 'items', ITEMS);
+      state.docs?.set('1', { code: 'c' });
+    };
+    await pod.updateIndex(scope, 'items', ITEMS);
+    const { docs } = state as { docs: Map<string, unknown> | undefined };
+    assert.equal(docs?.size, 1);
+    testMatch.same([...docs.keys()], ['1']);
+    // Couchbase removes the old search index itself: it is not dropped, so never another pod's.
+    testMatch.same(state.calls, ['createCollection', 'upsertIndex']);
+    assert.notEqual(state.index, undefined);
+  });
+
+  test('[search-t478] a search index that Couchbase removes between the two looks of ensureIndex, after a drop that was cut off, is made again', async () => {
+    const { state, scope } = clusterOf();
+    const pod = driverOf('late-look');
+    await pod.makeIndex(scope, 'items', ITEMS);
+    // Another pod made the collection again and wrote; the old search index is gone now.
+    state.docs = new Map([['1', { code: 'c' }]]);
+    state.index = undefined;
+    state.calls = [];
+    await pod.updateIndex(scope, 'items', ITEMS);
+    testMatch.same(state.calls, ['upsertIndex']);
+    assert.equal(state.docs.size, 1);
+  });
+
+  test('[search-t480] an index whose remake was cut off after another pod wrote is made by the next ensureIndex, and dropped by dropIndex; a collection of the application still is refused', async () => {
+    for (const isDropped of [false, true]) {
+      const { state, scope } = clusterOf();
+      const pod = driverOf(`cut-remake-${String(isDropped)}`);
+      const other = driverOf(`cut-remake-other-${String(isDropped)}`);
+      await pod.makeIndex(scope, 'items', ITEMS);
+      state.docs = undefined;
+      state.afterCreate = async () => {
+        await other.updateIndex(scope, 'items', ITEMS);
+        state.docs?.set('1', { code: 'c' });
+      };
+      state.failures = 1;
+      await assert.rejects(pod.updateIndex(scope, 'items', ITEMS), couchbase.RequestCanceledError);
+      assert.equal(state.index, undefined);
+      const later = driverOf(`cut-remake-later-${String(isDropped)}`);
+      assert.equal(await later.existsIndex(scope, 'items'), false);
+      if (isDropped) {
+        assert.equal(await later.isUnfinished(scope, 'items'), true);
+        await later.removeIndex(scope, 'items');
+        assert.equal(state.docs, undefined);
+        assert.equal(await later.isUnfinished(scope, 'items'), false);
+        continue;
+      }
+      await later.makeIndex(scope, 'items', ITEMS);
+      const { docs } = state as { docs: Map<string, unknown> | undefined };
+      testMatch.same([...(docs?.keys() ?? [])], ['1']);
+      assert.equal(await later.existsIndex(scope, 'items'), true);
+      // The same collection without a trace of the engine.
+      state.index = undefined;
+      await assert.rejects(later.makeIndex(scope, 'items', ITEMS), SearchQueryError);
+    }
+  });
+
+  test('[search-t481] a pod with an older shape that makes the index again keeps the fields another pod gave it meanwhile', async () => {
+    const { state, scope } = clusterOf();
+    const pod = driverOf('older');
+    const newer = driverOf('newer');
+    const NEWER = {
+      ...ITEMS,
+      fields: { ...ITEMS.fields, extra: { type: 'keyword', isArray: false, weight: 1 } },
+    };
+    await pod.makeIndex(scope, 'items', ITEMS);
+    const fieldsOf = (): string[] => {
+      const { mapping } = (state.index?.params ?? { mapping: { types: {} } }) as {
+        mapping: { types: Record<string, { properties: object }> };
+      };
+      return Object.keys(mapping.types['app.search_items']?.properties ?? {}).sort();
+    };
+    // The newer pod is done before the old index is gone, or comes to it only then.
+    for (const looks of [3, 1, 0]) {
+      state.docs = undefined;
+      state.afterCreate = async () => {
+        state.looks = looks;
+        await newer.updateIndex(scope, 'items', NEWER);
+      };
+      await pod.updateIndex(scope, 'items', ITEMS);
+      testMatch.same(fieldsOf(), ['code', 'extra', 'id']);
+      testMatch.same(
+        [...((state.docs as Map<string, unknown> | undefined) ?? new Map()).keys()],
+        [],
+      );
+      state.index = undefined;
+      state.docs = undefined;
+      await pod.makeIndex(scope, 'items', ITEMS);
+    }
+  });
+
+  test('[search-t479] a search index that Couchbase removes while dropIndex drops it is dropped', async () => {
+    const { state, scope } = clusterOf();
+    const pod = driverOf('raced-drop');
+    await pod.makeIndex(scope, 'items', ITEMS);
+    // The answer of Couchbase 8.0.3 when its own clean-up was faster.
+    const refusalOf = (error: string): Error =>
+      Object.assign(new couchbase.InvalidArgumentError(), {
+        context: { response_code: 400, response_body: JSON.stringify({ error }) },
+      });
+    state.dropRefusal = refusalOf(
+      'rest_delete_index: error deleting index, err: manager_api: could not save indexDefs, err: manager_api: index to delete missing, indexName: b.app.search_items',
+    );
+    await pod.removeIndex(scope, 'items');
+    assert.equal(state.docs, undefined);
+    const other = refusalOf('rest_delete_index: another refusal');
+    state.dropRefusal = other;
+    assert.equal(await pod.removeIndex(scope, 'items').catch((e: unknown) => e), other);
+  });
+
+  test('[search-t477] ensureIndex of an index that is there asks for no right to make a scope or a collection; a missing collection is still asked for', async () => {
+    const { state, scope } = clusterOf();
+    const driver = driverOf('user-only');
+    await driver.makeIndex(scope, 'items', ITEMS);
+    state.calls = [];
+    await driver.updateIndex(scope, 'items', ITEMS);
+    state.isUserOnly = true;
+    await driver.updateIndex(scope, 'items', ITEMS);
+    testMatch.same(state.calls, []);
+    state.docs = undefined;
+    await assert.rejects(
+      driver.updateIndex(scope, 'items', ITEMS),
+      couchbase.InternalServerFailureError,
+    );
+    testMatch.same(state.calls, ['createScope']);
   });
 
   test('[search-t182] a busy or failing server fails the call only; an unreachable one is unavailable', () => {
@@ -455,6 +767,245 @@ describe('Couchbase', { timeout: 120_000 }, () => {
         if (engine.isConnected) {
           await engine.dropIndex(index);
         }
+        await engine.close();
+        await store.close();
+      }
+    },
+  );
+
+  test.skipIf(server === undefined)(
+    '[search-t459] a collection with documents of the application is refused and never dropped',
+    async () => {
+      const store = storeOf('foreign');
+      const engine = engineOf('foreign-search');
+      const index = `leyyo_foreign_${String(process.pid)}`;
+      try {
+        await engine.connect();
+        const scope = engine.native;
+        const collections = scope.bucket.collections();
+        await collections.createCollection(`search_${index}`, scope.name);
+        const target = scope.collection(`search_${index}`);
+        try {
+          await vi.waitFor(() => target.upsert('own', { title: 'kept' }), {
+            timeout: 10_000,
+            interval: 200,
+          });
+          const error = await testTool.rejectionOf(
+            engine.ensureIndex(index, { fields: { title: 'text' } }),
+          );
+          assert.ok(error instanceof SearchQueryError);
+          testMatch.like(error.params, { index, reason: 'not-a-search-index' });
+          await engine.dropIndex(index);
+          assert.equal((await target.exists('own')).exists, true);
+        } finally {
+          await engine.dropIndex(index);
+          await collections.dropCollection(`search_${index}`, scope.name).catch(() => undefined);
+        }
+      } finally {
+        await engine.close();
+        await store.close();
+      }
+    },
+  );
+
+  test.skipIf(server === undefined)(
+    '[search-t466] a drop that was cut off halfway is repeated by the next one, and the index can be made again',
+    async () => {
+      const store = storeOf('cut-drop');
+      const engine = engineOf('cut-drop-search');
+      const index = `leyyo_cut_${String(process.pid)}`;
+      const spec = { fields: { title: 'text' } } as const;
+      try {
+        await engine.connect();
+        await engine.ensureIndex(index, spec);
+        await engine.upsert(index, [{ id: 'a', title: 'x' }]);
+        // The connection breaks after the first of the two steps, whichever it is.
+        let steps = 0;
+        const cut = <T extends object>(target: T, name: keyof T & string): void => {
+          const original = target[name] as (...values: unknown[]) => Promise<unknown>;
+          vi.spyOn(target as Record<string, () => unknown>, name).mockImplementation(function (
+            this: unknown,
+            ...values: unknown[]
+          ) {
+            steps += 1;
+            return steps === 2
+              ? Promise.reject(new couchbase.RequestCanceledError())
+              : original.apply(this, values);
+          });
+        };
+        cut(couchbase.ScopeSearchIndexManager.prototype, 'dropIndex');
+        cut(couchbase.CollectionManager.prototype, 'dropCollection');
+        await assert.rejects(engine.dropIndex(index));
+        vi.restoreAllMocks();
+        await engine.dropIndex(index);
+        await engine.ensureIndex(index, spec);
+        assert.equal(await engine.count(index), 0);
+        await engine.upsert(index, [{ id: 'b', title: 'y' }]);
+        // The server removes the index of a dropped collection a moment later: never the new one.
+        await testTool.settle(4000);
+        assert.equal((await engine.search(index, { query: 'y' })).total, 1);
+      } finally {
+        vi.restoreAllMocks();
+        await engine.dropIndex(index);
+        await engine.close();
+        await store.close();
+      }
+    },
+    40_000,
+  );
+
+  test.skipIf(server === undefined)(
+    '[search-t474] ensureIndex right after a drop that was cut off makes the index again, for good',
+    async () => {
+      const store = storeOf('remade');
+      const engine = engineOf('remade-search');
+      const index = `leyyo_remade_${String(process.pid)}`;
+      const spec = { fields: { title: 'text' } } as const;
+      try {
+        await engine.connect();
+        await engine.ensureIndex(index, spec);
+        await engine.upsert(index, [{ id: 'a', title: 'x' }]);
+        // Cut off after its first step: the collection is gone, its search index is not yet.
+        vi.spyOn(couchbase.ScopeSearchIndexManager.prototype, 'dropIndex').mockRejectedValueOnce(
+          new couchbase.RequestCanceledError(),
+        );
+        await assert.rejects(engine.dropIndex(index));
+        vi.restoreAllMocks();
+        await engine.ensureIndex(index, spec);
+        // Couchbase removes the search index of a dropped collection within seconds.
+        await testTool.settle(4000);
+        assert.equal(await engine.hasIndex(index), true);
+        await engine.upsert(index, [{ id: 'b', title: 'y' }]);
+        assert.equal((await engine.search(index, { query: 'y' })).total, 1);
+        assert.equal(await engine.count(index), 1);
+      } finally {
+        vi.restoreAllMocks();
+        await engine.dropIndex(index);
+        await engine.close();
+        await store.close();
+      }
+    },
+    40_000,
+  );
+
+  test.skipIf(server === undefined)(
+    '[search-t476] what another pod writes while the index of a cut-off drop is made again stays and is found, also after the clean-up of the server',
+    async () => {
+      const store = storeOf('shared');
+      const engine = engineOf('shared-search');
+      const other = SearchCouchbase.create('shared-other')
+        .configure(server ?? NOWHERE)
+        .native(TIMEOUTS)
+        .attach();
+      const index = `leyyo_shared_${String(process.pid)}`;
+      const spec = { fields: { title: 'text' } } as const;
+      try {
+        await engine.connect();
+        await other.connect();
+        await engine.ensureIndex(index, spec);
+        vi.spyOn(couchbase.ScopeSearchIndexManager.prototype, 'dropIndex').mockRejectedValueOnce(
+          new couchbase.RequestCanceledError(),
+        );
+        await assert.rejects(engine.dropIndex(index));
+        vi.restoreAllMocks();
+        const manager = couchbase.CollectionManager.prototype;
+        const create = Reflect.get(manager, 'createCollection') as (
+          this: unknown,
+          ...values: unknown[]
+        ) => Promise<void>;
+        let made = 0;
+        vi.spyOn(manager, 'createCollection').mockImplementation(async function (
+          this: unknown,
+          ...values: unknown[]
+        ) {
+          await create.apply(this, values);
+          made += 1;
+          if (made === 1) {
+            await other.ensureIndex(index, spec);
+            await other.upsert(index, [{ id: 'b', title: 'y' }], { isWaiting: false });
+          }
+        });
+        await engine.ensureIndex(index, spec);
+        vi.restoreAllMocks();
+        assert.equal(made, 1);
+        await testTool.settle(5000);
+        assert.equal(await engine.hasIndex(index), true);
+        assert.equal(await engine.count(index), 1);
+        assert.equal((await engine.search(index, { query: 'y' })).total, 1);
+        await other.upsert(index, [{ id: 'c', title: 'y' }]);
+        assert.equal((await engine.search(index, { query: 'y' })).total, 2);
+      } finally {
+        vi.restoreAllMocks();
+        await engine.dropIndex(index);
+        await engine.close();
+        await other.close();
+        await store.close();
+      }
+    },
+    60_000,
+  );
+
+  test.skipIf(server === undefined)(
+    '[search-t482] a collection whose search index was never made, with a document in it, is finished by the next ensureIndex and dropped by dropIndex; the mark is in no count',
+    async () => {
+      const store = storeOf('unfinished');
+      const engine = engineOf('unfinished-search');
+      const index = `leyyo_unfinished_${String(process.pid)}`;
+      const spec = { fields: { title: 'text' } } as const;
+      const cut = async (): Promise<void> => {
+        vi.spyOn(couchbase.ScopeSearchIndexManager.prototype, 'upsertIndex').mockRejectedValueOnce(
+          new couchbase.RequestCanceledError(),
+        );
+        await assert.rejects(engine.ensureIndex(index, spec));
+        vi.restoreAllMocks();
+        const scope = engine.native;
+        await scope.collection(`search_${index}`).upsert('a', { id: 'a', title: 'x' });
+      };
+      try {
+        await engine.connect();
+        await cut();
+        assert.equal(await engine.hasIndex(index), false);
+        await engine.ensureIndex(index, spec);
+        // The document is older than the search index, which takes it in meanwhile.
+        await vi.waitFor(
+          async () => {
+            assert.equal((await engine.search(index, { query: 'x' })).total, 1);
+          },
+          { timeout: 10_000, interval: 100 },
+        );
+        assert.equal(await engine.count(index), 1);
+        await engine.dropIndex(index);
+        await cut();
+        await engine.dropIndex(index);
+        await engine.ensureIndex(index, spec);
+        assert.equal(await engine.count(index), 0);
+      } finally {
+        vi.restoreAllMocks();
+        await engine.dropIndex(index);
+        await engine.close();
+        await store.close();
+      }
+    },
+    60_000,
+  );
+
+  test.skipIf(server === undefined)(
+    '[search-t463] a write with isWaiting: false does not wait for the search index',
+    async () => {
+      const store = storeOf('bulk');
+      const engine = engineOf('bulk-search');
+      const index = `leyyo_bulk_${String(process.pid)}`;
+      try {
+        await engine.connect();
+        await engine.ensureIndex(index, { fields: { title: 'text' } });
+        const search = vi.spyOn(couchbase.Scope.prototype, 'search');
+        await engine.upsert(index, [{ id: 'a', title: 'x' }], { isWaiting: false });
+        await engine.delete(index, ['a'], { isWaiting: false });
+        assert.equal(search.mock.calls.length, 0);
+        await engine.upsert(index, [{ id: 'a', title: 'x' }]);
+        assert.equal(search.mock.calls.length, 1);
+      } finally {
+        await engine.dropIndex(index);
         await engine.close();
         await store.close();
       }

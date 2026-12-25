@@ -116,6 +116,229 @@ describe('Meilisearch', { timeout: 60_000 }, () => {
       await engine.close();
     },
   );
+
+  test.skipIf(url === undefined)(
+    '[search-t449] the documents of an index made before the keyword digests get them, and a newer document is never written over',
+    async () => {
+      const engine = attach('digests');
+      await engine.connect();
+      const index = `leyyo_digests_${String(process.pid)}`;
+      const spec = { fields: { lang: 'keyword', title: 'text' } } as const;
+      const target = engine.native.index(index);
+      await engine.native.createIndex(index, { primaryKey: 'id' }).waitTask();
+      await target
+        .updateSettings({ searchableAttributes: ['title'], filterableAttributes: ['id', 'lang'] })
+        .waitTask();
+      await target
+        .addDocuments(
+          Array.from({ length: 1200 }, (_, i) => ({ id: String(i), lang: 'TR', title: 'old' })),
+        )
+        .waitTask();
+      // Another process writes and deletes documents between the read of a page and its update.
+      const indexOf = engine.native.index.bind(engine.native);
+      let isWritten = false;
+      const native = engine.native as unknown as { index(name: string): typeof target };
+      native.index = (name) => {
+        const found: typeof target = indexOf(name);
+        const updating = found.updateDocuments.bind(found);
+        found.updateDocuments = ((...values: Parameters<typeof updating>) => {
+          if (isWritten) {
+            return updating(...values);
+          }
+          isWritten = true;
+          const first = engine
+            .upsert(index, [{ id: '7', lang: 'tr', title: 'new' }])
+            .then(() => engine.delete(index, ['8']));
+          return { waitTask: async (o: object) => (await first, updating(...values).waitTask(o)) };
+        }) as typeof updating;
+        return found;
+      };
+      await engine.ensureIndex(index, spec);
+      const countOf = async (lang: string): Promise<number> =>
+        (await engine.search(index, { where: [{ name: 'lang', op: 'eq', values: [lang] }] })).total;
+      assert.equal(await engine.count(index), 1199);
+      assert.equal(await countOf('tr'), 1);
+      const { results } = await target.getDocuments({ limit: 1, filter: 'lang = TR' });
+      assert.equal(typeof results[0]?.['_k_lang'], 'string');
+      testMatch.same(await engine.get(index, ['7', '8']), [{ id: '7', lang: 'tr', title: 'new' }]);
+      await engine.dropIndex(index);
+      await engine.close();
+    },
+  );
+
+  test.skipIf(url === undefined)(
+    '[search-t467] documents a pod of an older version writes after the fill get their digests with the next ensureIndex; while one goes on writing, a filter fails instead of missing them',
+    async () => {
+      const engine = attach('old-writers');
+      await engine.connect();
+      const index = `leyyo_old_${String(process.pid)}`;
+      const spec = { fields: { lang: 'keyword' } } as const;
+      const target = engine.native.index(index);
+      const countOf = async (lang: string): Promise<number> =>
+        (await engine.search(index, { where: [{ name: 'lang', op: 'eq', values: [lang] }] })).total;
+      await engine.ensureIndex(index, spec);
+      await engine.upsert(index, [{ id: 'a', lang: 'tr' }]);
+      const write = (id: string): Promise<unknown> =>
+        target.addDocuments([{ id, lang: 'en' }]).waitTask();
+      await write('a');
+      await write('b');
+      await engine.ensureIndex(index, spec);
+      assert.equal(await countOf('en'), 2);
+      assert.equal(await countOf('tr'), 0);
+      // An older pod that writes all the time: every pass finds a document without its digests.
+      const indexOf = engine.native.index.bind(engine.native);
+      const native = engine.native as unknown as { index(name: string): typeof target };
+      let written = 0;
+      native.index = (name) => {
+        const found: typeof target = indexOf(name);
+        const updating = found.updateDocuments.bind(found);
+        found.updateDocuments = ((...values: Parameters<typeof updating>) => {
+          written += 1;
+          const first = write(`w${String(written)}`);
+          return { waitTask: async (o: object) => (await first, updating(...values).waitTask(o)) };
+        }) as typeof updating;
+        return found;
+      };
+      await write('c');
+      await engine.ensureIndex(index, spec);
+      await assert.rejects(countOf('en'), SearchQueryError);
+      native.index = indexOf;
+      await engine.ensureIndex(index, spec);
+      assert.equal(await countOf('en'), await engine.count(index));
+      await engine.dropIndex(index);
+      await engine.close();
+    },
+    60_000,
+  );
+
+  test.skipIf(url === undefined)(
+    '[search-t469] an index without a text searches its declared fields only, never the digests',
+    async () => {
+      const engine = attach('declared-only');
+      await engine.connect();
+      const index = `leyyo_declared_${String(process.pid)}`;
+      await engine.ensureIndex(index, { fields: { lang: 'keyword', rank: 'number' } });
+      testMatch.same(await engine.native.index(index).getSearchableAttributes(), ['lang', 'rank']);
+      await engine.dropIndex(index);
+      await engine.close();
+    },
+  );
+
+  test.skipIf(url === undefined)(
+    '[search-t472] a document written while the digests of its old content are filled in ends with those of its new content',
+    async () => {
+      const engine = attach('late-patch');
+      await engine.connect();
+      const index = `leyyo_late_${String(process.pid)}`;
+      const spec = { fields: { lang: 'keyword' } } as const;
+      await engine.ensureIndex(index, spec);
+      // A pod of an older version wrote it.
+      await engine.native
+        .index(index)
+        .addDocuments([{ id: 'a', lang: 'en' }])
+        .waitTask();
+      const indexOf = engine.native.index.bind(engine.native);
+      const native = engine.native as unknown as {
+        index(name: string): ReturnType<typeof indexOf>;
+      };
+      let isWritten = false;
+      native.index = (name) => {
+        const found = indexOf(name);
+        const updating = found.updateDocuments.bind(found);
+        found.updateDocuments = ((...values: Parameters<typeof updating>) => {
+          if (isWritten) {
+            return updating(...values);
+          }
+          isWritten = true;
+          const first = engine.upsert(index, [{ id: 'a', lang: 'tr' }]);
+          return { waitTask: async (o: object) => (await first, updating(...values).waitTask(o)) };
+        }) as typeof updating;
+        return found;
+      };
+      await engine.ensureIndex(index, spec);
+      assert.equal(isWritten, true);
+      const totalOf = async (lang: string): Promise<number> =>
+        (await engine.search(index, { where: [{ name: 'lang', op: 'eq', values: [lang] }] })).total;
+      assert.deepEqual([await totalOf('tr'), await totalOf('en')], [1, 0]);
+      await engine.dropIndex(index);
+      await engine.close();
+    },
+  );
+});
+
+describe('the wait for a task', { timeout: 20_000 }, () => {
+  afterEach(() => {
+    searches.$testReset();
+  });
+
+  /** Runs with an engine on a server whose tasks are done `taskMs` after the first write. */
+  async function withTasks(
+    name: string,
+    taskMs: number,
+    options: { readonly timeoutMs?: number },
+    run: (engine: SearchMeili, polls: () => number) => Promise<void>,
+  ): Promise<void> {
+    let doneAt = Infinity;
+    let polls = 0;
+    const slow = createServer((request, response) => {
+      const path = request.url ?? '';
+      const isWrite = path.includes('/documents');
+      if (isWrite) {
+        doneAt = Math.min(doneAt, Date.now() + taskMs);
+      }
+      const isPoll = path.startsWith('/tasks/');
+      polls += isPoll ? 1 : 0;
+      const status = Date.now() >= doneAt ? 'succeeded' : 'processing';
+      response.writeHead(isWrite ? 202 : 200, { 'content-type': 'application/json' });
+      response.end(
+        JSON.stringify(
+          isWrite
+            ? { taskUid: 1, indexUid: 'docs', status: 'enqueued' }
+            : isPoll
+              ? { uid: 1, status, error: null }
+              : { pkgVersion: '1.0.0', uid: 'docs', primaryKey: 'id' },
+        ),
+      );
+    });
+    await new Promise<void>((resolve) => slow.listen(0, '127.0.0.1', resolve));
+    const { port } = slow.address() as AddressInfo;
+    const engine = SearchMeili.create(name)
+      .configure({ url: `http://127.0.0.1:${String(port)}`, ...options })
+      .attach();
+    engine.define('docs', { fields: { title: 'text' } });
+    try {
+      await engine.connect();
+      await run(engine, () => polls);
+    } finally {
+      await engine.close();
+      slow.closeAllConnections();
+      await new Promise((resolve) => slow.close(resolve));
+    }
+  }
+
+  test('[search-t443] a task longer than the 5 seconds of the library is waited for, within timeoutMs or without a limit', async () => {
+    let written = 0;
+    await Promise.all(
+      [{}, { timeoutMs: 15_000 }, { timeoutMs: 0 }].map((options, index) =>
+        withTasks(`slow-${String(index)}`, 5_500, options, async (engine) => {
+          await engine.upsert('docs', [{ id: 'a', title: 'x' }]);
+          written++;
+        }),
+      ),
+    );
+    assert.equal(written, 3);
+  });
+
+  test('[search-t444] the wait ends with the call: a timed-out write asks for its task no more', async () => {
+    await withTasks('endless', 60_000, { timeoutMs: 300 }, async (engine, polls) => {
+      await assert.rejects(engine.upsert('docs', [{ id: 'a', title: 'x' }]), SearchTimeoutError);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const after = polls();
+      assert.ok(after > 0);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      assert.equal(polls(), after);
+    });
+  });
 });
 
 describe('config', () => {

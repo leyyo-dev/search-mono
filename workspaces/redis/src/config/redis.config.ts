@@ -5,6 +5,9 @@ import type { SearchOptions } from '@leyyo/search';
 /** The FQN of `SearchRedisConfig`, its token in `.configure(...)`. */
 export const SEARCH_REDIS_CONFIG = 'leyyo.search.redis.SearchRedisConfig';
 
+/** How long a command of the engine may wait for its answer: a search may take longer than a cache read. */
+export const SEARCH_REDIS_COMMAND_TIMEOUT_MS = 10_000;
+
 /**
  * The options of a Redis search engine: those of the connection of `@leyyo/cache-redis` it runs on
  * (`url`, `prefix`; the keys of the engine use `keyPrefix` instead), and the start of its keys.
@@ -12,6 +15,8 @@ export const SEARCH_REDIS_CONFIG = 'leyyo.search.redis.SearchRedisConfig';
 export interface SearchRedisOptions extends CacheRedisOptions, SearchOptions {
   /** The start of every key and index of the engine; `search:` when missing. */
   readonly keyPrefix?: string | undefined;
+  /** The longest wait for the answer of one command; 10 s when missing, `0` for no limit. */
+  readonly commandTimeoutMs?: number;
 }
 
 /**
@@ -30,6 +35,12 @@ export class SearchRedisConfig extends CacheRedisConfig implements SearchRedisOp
   @Field('leyyo.core.PlainText | undefined')
   @Sealed()
   keyPrefix: string | undefined;
+  /**
+   * `SEARCH_REDIS_COMMAND_TIMEOUT_MS`: the longest wait for the answer of one command, 10000 by
+   * default; `0` waits as long as the call may take. Dropping an index has only that limit.
+   */
+  @Field('leyyo.core.Integer')
+  override commandTimeoutMs = SEARCH_REDIS_COMMAND_TIMEOUT_MS;
   /** `SEARCH_REDIS_TIMEOUT_MS`: how long a call may take; 5 minutes when missing, `0` for no limit. */
   @Field('leyyo.core.Integer | undefined')
   timeoutMs: number | undefined;

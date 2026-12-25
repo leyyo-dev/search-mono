@@ -271,6 +271,9 @@ export class SearchAzure extends SearchBase<
       if (current === undefined) {
         return f;
       }
+      if (current.analyzerName !== f.analyzerName) {
+        this.warnKeptLanguage(index, f.name, shape.fields[f.name]?.language, current.analyzerName);
+      }
       const kept = { ...f };
       delete kept.analyzerName;
       return current.analyzerName === undefined

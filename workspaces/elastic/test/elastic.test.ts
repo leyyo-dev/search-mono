@@ -1,6 +1,6 @@
 import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { config, ConfigLoadError, envSource, registry, Sealed } from '@leyyo/core';
+import { config, ConfigLoadError, envSource, registry, Sealed, logger } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   SearchEngineError,
@@ -153,6 +153,38 @@ describe('Elasticsearch', { timeout: 60_000 }, () => {
           ['a'],
         );
       } finally {
+        await engine.dropIndex(index);
+        await engine.close();
+      }
+    },
+  );
+
+  test.skipIf(url === undefined)(
+    '[search-t453] an index that keeps the language it was made with says so in a warning',
+    async () => {
+      const engine = SearchElastic.create('kept').configure(server).attach();
+      await engine.connect();
+      const index = `leyyo_kept_${String(process.pid)}`;
+      const lines = logger.$testCapture();
+      try {
+        await engine.ensureIndex(index, { fields: { title: 'text' }, language: 'en' });
+        await engine.ensureIndex(index, { fields: { title: 'text' }, language: 'en' });
+        testMatch.same(
+          lines.filter((l) => l.level === 'warn'),
+          [],
+        );
+        await engine.ensureIndex(index, { fields: { title: 'text' }, language: 'tr' });
+        testMatch.like(
+          lines.filter((l) => l.level === 'warn'),
+          [
+            {
+              message: 'the index keeps the language it was made with; drop it and make it again',
+              fields: { index, field: 'title', language: 'tr' },
+            },
+          ],
+        );
+      } finally {
+        logger.$testReset();
         await engine.dropIndex(index);
         await engine.close();
       }

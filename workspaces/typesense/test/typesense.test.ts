@@ -2,7 +2,7 @@ import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { config, ConfigLoadError, envSource, registry, Sealed } from '@leyyo/core';
+import { config, ConfigLoadError, envSource, logger, registry, Sealed } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   SearchAuthenticationError,
@@ -221,6 +221,164 @@ describe('Typesense', { timeout: 60_000 }, () => {
       testMatch.same(found.items, [{ id: 'a', code: 'a-b' }]);
       await engine.dropIndex(index);
       await engine.close();
+    },
+  );
+
+  test.skipIf(url === undefined)(
+    '[search-t447] a fill of the keyword digests that was cut off goes on with the next ensureIndex, and never writes over a newer document',
+    async () => {
+      const engine = attach('cut-fill');
+      await engine.connect();
+      const index = `leyyo_cut_${String(process.pid)}`;
+      const collection = engine.native.collections(index);
+      await engine.native.collections().create({
+        name: index,
+        metadata: { owner: 'search' },
+        fields: [
+          { name: '_id', type: 'string', sort: true },
+          { name: 'lang', type: 'string', optional: true, sort: true, facet: true },
+          { name: 'title', type: 'string', optional: true },
+        ],
+      });
+      const documents = Array.from({ length: 50 }, (_, i) => ({
+        id: String(i),
+        _id: String(i),
+        lang: 'tr',
+        title: `old ${String(i)}`,
+      }));
+      await collection.documents().import(documents, { action: 'upsert' });
+      const spec = { fields: { lang: 'keyword', title: 'text' } } as const;
+      // The connection breaks at the first batch: the schema has the field, no document its digest.
+      const documentsOf = collection.documents.bind(collection) as () => {
+        import(...values: unknown[]): Promise<unknown>;
+      };
+      const importing = documentsOf();
+      const original = importing.import.bind(importing);
+      importing.import = () => Promise.reject(new SearchUnavailableError());
+      await assert.rejects(engine.ensureIndex(index, spec), SearchUnavailableError);
+      // The next one fills them, while another process writes one of the documents.
+      let isWritten = false;
+      importing.import = async (...values) => {
+        if (!isWritten) {
+          isWritten = true;
+          await engine.upsert(index, [{ id: '7', lang: 'en', title: 'new' }]);
+          await engine.delete(index, ['8']);
+        }
+        return original(...values);
+      };
+      await engine.ensureIndex(index, spec);
+      const countOf = async (lang: string): Promise<number> =>
+        (await engine.search(index, { where: [{ name: 'lang', op: 'eq', values: [lang] }] })).total;
+      assert.equal(await countOf('tr'), 48);
+      assert.equal(await countOf('en'), 1);
+      testMatch.same(await engine.get(index, ['7', '8']), [{ id: '7', lang: 'en', title: 'new' }]);
+      // Filled once, the documents are not read again; the metadata of others stays.
+      importing.import = original;
+      let exports = 0;
+      const reading = importing as unknown as { exportStream(): Promise<unknown> };
+      const exportStream = reading.exportStream.bind(reading);
+      reading.exportStream = () => {
+        exports += 1;
+        return exportStream();
+      };
+      await engine.ensureIndex(index, spec);
+      assert.equal(exports, 0);
+      testMatch.like((await collection.retrieve()).metadata, { owner: 'search' });
+      await engine.dropIndex(index);
+      await engine.close();
+    },
+  );
+
+  test.skipIf(url === undefined)(
+    '[search-t468] documents a pod of an older version writes after the fill get their digests with the next ensureIndex, and a fill that never ends clean is not taken as done',
+    async () => {
+      const engine = attach('old-writers');
+      await engine.connect();
+      const index = `leyyo_old_${String(process.pid)}`;
+      const collection = engine.native.collections(index);
+      const spec = { fields: { lang: 'keyword' } } as const;
+      const countOf = async (lang: string): Promise<number> =>
+        (await engine.search(index, { where: [{ name: 'lang', op: 'eq', values: [lang] }] })).total;
+      await engine.ensureIndex(index, spec);
+      await engine.upsert(index, [{ id: 'a', lang: 'tr' }]);
+      const write = (id: string): Promise<unknown> =>
+        collection.documents().import([{ id, _id: id, lang: 'en' }], { action: 'upsert' });
+      await write('a');
+      await write('b');
+      await engine.ensureIndex(index, spec);
+      assert.equal(await countOf('en'), 2);
+      assert.equal(await countOf('tr'), 0);
+      // An older pod that writes all the time: every pass finds a document without its digest.
+      const documents = collection.documents() as unknown as {
+        import(...values: unknown[]): Promise<unknown>;
+      };
+      const original = documents.import.bind(documents);
+      let written = 0;
+      documents.import = async (...values) => {
+        written += 1;
+        await original([{ id: `w${String(written)}`, _id: `w${String(written)}`, lang: 'en' }], {
+          action: 'upsert',
+        });
+        return original(...values);
+      };
+      await write('c');
+      const lines = logger.$testCapture();
+      try {
+        await engine.ensureIndex(index, spec);
+        assert.ok(
+          lines.some((l) =>
+            l.message.startsWith('documents without the digests of their keywords'),
+          ),
+        );
+      } finally {
+        logger.$testReset();
+        documents.import = original;
+      }
+      await engine.ensureIndex(index, spec);
+      assert.equal(await countOf('en'), await engine.count(index));
+      await engine.dropIndex(index);
+      await engine.close();
+    },
+  );
+
+  test.skipIf(url === undefined)(
+    '[search-t473] two applications with different keywords of one index do not undo the digests of each other',
+    async () => {
+      const [one, two] = [attach('shape-one'), attach('shape-two')];
+      await one.connect();
+      await two.connect();
+      const index = `leyyo_shapes_${String(process.pid)}`;
+      const small = { fields: { code: 'keyword' } } as const;
+      const large = { fields: { code: 'keyword', tag: 'keyword' } } as const;
+      await two.ensureIndex(index, large);
+      await two.upsert(index, [{ id: 'a', code: 'x', tag: 't' }]);
+      let exports = 0;
+      for (const engine of [one, two]) {
+        const collection = engine.native.collections(index);
+        const reading = collection.documents() as unknown as { exportStream(): Promise<unknown> };
+        const exportStream = reading.exportStream.bind(reading);
+        reading.exportStream = () => {
+          exports += 1;
+          return exportStream();
+        };
+      }
+      const start = async (): Promise<number> => {
+        exports = 0;
+        await one.ensureIndex(index, small);
+        await two.ensureIndex(index, large);
+        return exports;
+      };
+      assert.equal(await start(), 0);
+      const where = [{ name: 'tag', op: 'eq', values: ['t'] }] as const;
+      assert.equal((await two.search(index, { where: [...where] })).total, 1);
+      // Written without the digest of `tag`: filled once, then right for both.
+      await one.upsert(index, [{ id: 'b', code: 'y', tag: 't' }]);
+      assert.ok((await start()) > 0);
+      assert.equal((await two.search(index, { where: [...where] })).total, 2);
+      assert.equal(await start(), 0);
+      await two.dropIndex(index);
+      await one.close();
+      await two.close();
     },
   );
 });

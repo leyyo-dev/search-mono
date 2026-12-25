@@ -1,4 +1,4 @@
-import { type HookSet, networkErrors, transportPolicy } from '@leyyo/core';
+import { type HookSet, logger, networkErrors, transportPolicy } from '@leyyo/core';
 import { createHash } from 'node:crypto';
 import {
   SearchBase,
@@ -75,6 +75,8 @@ interface SqlResult {
   readonly error?: string;
 }
 
+const log = logger.named('leyyo.search.SearchManticore');
+
 /** The text operators of the filters. */
 const TEXT_OPS: readonly SearchFilterOp[] = ['starts', 'contains', 'matches'];
 /** The attribute that keeps the id, as the hex of its UTF-8, for exact filters and sorts. */
@@ -107,6 +109,8 @@ const MORPHOLOGIES: Readonly<Record<SearchLanguage, string>> = {
   nl: 'libstemmer_nl',
   ru: 'stem_ru',
 };
+/** The infixes of a table with `typos`; they feed the dictionary that `CALL SUGGEST` reads. */
+const INFIX = "min_infix_len='2'";
 /** How many words of the dictionary `CALL SUGGEST` gives for a word with a typo. */
 const SUGGESTIONS = 10;
 /** A word of the dictionary that can stand in a `MATCH` as it is. */
@@ -233,10 +237,15 @@ export class SearchManticore extends SearchBase<ManticoreClient, SearchManticore
     await this._sql(native, 'ping', 'SHOW VERSION');
   }
 
+  /**
+   * Only a table with the columns of an engine is an index; another one of the same name is never
+   * taken for one, nor dropped.
+   */
   protected async existsIndex(native: ManticoreClient, index: string): Promise<boolean> {
-    // `_` is a wildcard of LIKE; the names are compared exactly here.
-    const [tables] = await this._sql(native, 'has-index', `SHOW TABLES LIKE ${this._text(index)}`);
-    return (tables?.data ?? []).some((r) => r['Table'] === index || r['Index'] === index);
+    return (
+      (await this._hasTable(native, 'has-index', index)) &&
+      this._isOwn(await this._columnsOf(native, 'has-index', index))
+    );
   }
 
   protected async makeIndex(
@@ -244,17 +253,30 @@ export class SearchManticore extends SearchBase<ManticoreClient, SearchManticore
     index: string,
     shape: SearchIndexShape,
   ): Promise<void> {
+    if (await this._hasTable(native, 'ensure-index', index)) {
+      // Made by another process meanwhile, or a table of the application.
+      if (!this._isOwn(await this._columnsOf(native, 'ensure-index', index))) {
+        throw new SearchQueryError({
+          connection: this.name,
+          driver: this.tech,
+          op: 'ensure-index',
+          index,
+          reason: 'not-a-search-index',
+        });
+      }
+      await this.updateIndex(native, index, shape);
+      return;
+    }
     const columns = [
       ...this._textFields(shape).map((f) => `${this._name(f)} text indexed`),
       `${KEY} string`,
       `${SOURCE} string`,
       `${VALUES} json`,
     ];
-    const language = Object.values(shape.fields).find((f) => f.language !== undefined)?.language;
+    const language = this._tableLanguageOf(shape);
     const settings = [
       "min_prefix_len='1'",
-      // The infixes feed the dictionary that `CALL SUGGEST` reads.
-      ...(shape.typos === true ? ["min_infix_len='2'"] : []),
+      ...(shape.typos === true ? [INFIX] : []),
       ...(language === undefined ? [] : [`morphology='${MORPHOLOGIES[language]}'`]),
     ];
     await this._sql(
@@ -270,13 +292,7 @@ export class SearchManticore extends SearchBase<ManticoreClient, SearchManticore
     shape: SearchIndexShape,
   ): Promise<void> {
     // Only the full-text fields are columns; the other fields live in the JSON attribute.
-    const [described] = await this._sql(native, 'ensure-index', `DESCRIBE ${this._name(index)}`);
-    const known = new Set(
-      (described?.data ?? []).map((r) => {
-        const field = r['Field'];
-        return typeof field === 'string' ? field.toLowerCase() : '';
-      }),
-    );
+    const known = await this._columnsOf(native, 'ensure-index', index);
     for (const field of this._textFields(shape)) {
       if (!known.has(field.toLowerCase())) {
         await this._sql(
@@ -286,6 +302,84 @@ export class SearchManticore extends SearchBase<ManticoreClient, SearchManticore
         );
       }
     }
+    await this._updateSettings(native, index, shape);
+  }
+
+  private async _hasTable(native: ManticoreClient, op: string, index: string): Promise<boolean> {
+    // `_` is a wildcard of LIKE; the names are compared exactly here.
+    const [tables] = await this._sql(native, op, `SHOW TABLES LIKE ${this._text(index)}`);
+    return (tables?.data ?? []).some((r) => r['Table'] === index || r['Index'] === index);
+  }
+
+  /** The columns of a table, in lower case. */
+  private async _columnsOf(
+    native: ManticoreClient,
+    op: string,
+    index: string,
+  ): Promise<ReadonlySet<string>> {
+    const [described] = await this._sql(native, op, `DESCRIBE ${this._name(index)}`);
+    return new Set(
+      (described?.data ?? []).map((r) => {
+        const field = r['Field'];
+        return typeof field === 'string' ? field.toLowerCase() : '';
+      }),
+    );
+  }
+
+  /** Whether the columns are those of a table made by an engine. */
+  private _isOwn(columns: ReadonlySet<string>): boolean {
+    return [KEY, SOURCE, VALUES].every((c) => columns.has(c));
+  }
+
+  /**
+   * Brings the settings of a table to the shape. Without infixes every search with typos fails, so
+   * they are added; words written before are found as they are, a typo away only once written again.
+   * Another language stays out: its stems would no longer find the words written before. Infixes
+   * that are no longer asked for stay, for processes that still search with typos.
+   */
+  private async _updateSettings(
+    native: ManticoreClient,
+    index: string,
+    shape: SearchIndexShape,
+  ): Promise<void> {
+    const language = this._tableLanguageOf(shape);
+    if (shape.typos !== true && language === undefined) {
+      return;
+    }
+    const [shown] = await this._sql(
+      native,
+      'ensure-index',
+      `SHOW TABLE ${this._name(index)} SETTINGS`,
+    );
+    const value = shown?.data?.[0]?.['Value'];
+    const settings = typeof value === 'string' ? value : '';
+    const valueOf = (name: string): string =>
+      new RegExp(`^${name}\\s*=\\s*(.*)$`, 'm').exec(settings)?.[1]?.trim() ?? '';
+    if (shape.typos === true && !(Number(valueOf('min_infix_len')) > 0)) {
+      await this._sql(native, 'ensure-index', `ALTER TABLE ${this._name(index)} ${INFIX}`);
+      const documents = await this.countDocuments(native, index);
+      if (documents > 0) {
+        log.warn('typos match only the documents written from now on; write the others again', {
+          engine: this.name,
+          index,
+          documents,
+        });
+      }
+    }
+    const morphology = valueOf('morphology');
+    if (language !== undefined && !morphology.split(/\s*,\s*/).includes(MORPHOLOGIES[language])) {
+      log.warn('the table keeps the language it was made with; drop the index and make it again', {
+        engine: this.name,
+        index,
+        language,
+        morphology,
+      });
+    }
+  }
+
+  /** The one language of the text fields of a table. */
+  private _tableLanguageOf(shape: SearchIndexShape): SearchLanguage | undefined {
+    return Object.values(shape.fields).find((f) => f.language !== undefined)?.language;
   }
 
   protected async removeIndex(native: ManticoreClient, index: string): Promise<void> {
@@ -495,7 +589,8 @@ export class SearchManticore extends SearchBase<ManticoreClient, SearchManticore
             ` OPTION max_matches=${String(MAX_MATCHES)}`,
         );
         const isKeyword = query.shape.fields[f]?.type === 'keyword';
-        const counts: Record<string, number> = {};
+        // A map, not an object: a value may be named `__proto__`.
+        const counts = new Map<string, number>();
         for (const row of rows?.data ?? []) {
           const value = row['v'];
           if (value === undefined || value === null || value === '') {
@@ -511,9 +606,9 @@ export class SearchManticore extends SearchBase<ManticoreClient, SearchManticore
             : isBoolean
               ? String(text === '1' || text === 'true')
               : text;
-          counts[key] = Number(row['n'] ?? 0);
+          counts.set(key, Number(row['n'] ?? 0));
         }
-        return [f, counts] as const;
+        return [f, Object.fromEntries(counts)] as const;
       }),
     );
     return Object.fromEntries(counted);

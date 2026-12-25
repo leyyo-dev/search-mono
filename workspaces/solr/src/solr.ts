@@ -250,7 +250,18 @@ export class SearchSolr extends SearchBase<HttpClient, SearchSolrOptions> {
       ...this._signal(),
       headers: JSON_HEADERS,
     });
-    const known = new Set((response.body.fields ?? []).map((f) => f.name));
+    const known = new Map((response.body.fields ?? []).map((f) => [f.name, f.type]));
+    for (const [name, field] of Object.entries(shape.fields)) {
+      const kept = known.get(name);
+      // A field type of the application (no `text_*` of the configset) is its own choice.
+      if (
+        field.type === 'text' &&
+        kept?.startsWith('text_') === true &&
+        kept !== this._fieldOf(name, field).type
+      ) {
+        this.warnKeptLanguage(index, name, field.language, kept);
+      }
+    }
     await this._addFields(
       native,
       index,

@@ -852,8 +852,11 @@ export abstract class SearchBase<
    * call does, after the config is loaded. Does nothing when it is open; a call while an open is in flight waits for that one, so two clients
    * are never opened at once.
    * @throws {SearchUnavailableError} and the other error classes, mapped from the library's error.
+   * @param signal aborts the open (the deadline of a shared first open,
+   * `CONNECTIONS_OPEN_TIMEOUT_MS` of `@leyyo/core`): it fails at once, so the next call opens
+   * again, and a client that opens anyway is closed.
    */
-  async connect(): Promise<void> {
+  async connect(signal?: AbortSignal): Promise<void> {
     if (this._native !== undefined) {
       return;
     }
@@ -862,7 +865,7 @@ export abstract class SearchBase<
     }
     // A missing or wrong config is the config's error, never one of the engine.
     this.resolved();
-    const connecting = this._open();
+    const connecting = this._open(signal);
     this._connecting = connecting;
     try {
       await connecting;
@@ -874,14 +877,9 @@ export abstract class SearchBase<
   }
 
   /** Opens the client, then reports it to the hooks; `connect` keeps it in flight. */
-  private async _open(): Promise<void> {
+  private async _open(signal: AbortSignal | undefined): Promise<void> {
     try {
-      // A client that opens after the timeout is closed when it arrives, never left open.
-      this._native = await this._withTimeout(
-        'connect',
-        () => this.open(),
-        (late) => this.shut(late),
-      );
+      this._native = await this._openWithin(signal);
     } catch (e) {
       throw this.mapError(e, 'connect');
     }
@@ -897,6 +895,61 @@ export abstract class SearchBase<
       ...(this._searchShared === undefined ? {} : { sharedWith: this._searchShared }),
       own: this._searchHooks,
     });
+  }
+
+  /**
+   * `open` within `timeoutMs` and until `signal` aborts (then it fails at once with
+   * `SearchUnavailableError`); a client that opens later is closed when it arrives.
+   */
+  private async _openWithin(signal: AbortSignal | undefined): Promise<N> {
+    const open = (): Promise<N> =>
+      this._withTimeout(
+        'connect',
+        () => this.open(),
+        (late) => this.shut(late),
+      );
+    if (signal === undefined) {
+      return open();
+    }
+    const params = {
+      connection: this.name,
+      driver: this.tech,
+      op: 'connect',
+      reason: 'aborted',
+    };
+    if (signal.aborted) {
+      throw new SearchUnavailableError(params);
+    }
+    const aborted = Promise.withResolvers<never>();
+    const state = { isAborted: false };
+    const onAbort = (): void => {
+      state.isAborted = true;
+      aborted.reject(new SearchUnavailableError(params));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    const opening = open();
+    try {
+      return await Promise.race([opening, aborted.promise]);
+    } catch (e) {
+      if (state.isAborted) {
+        // An open that fails late opened nothing; a client that fails to close is logged.
+        void opening.then(
+          (late) =>
+            Promise.resolve()
+              .then(() => this.shut(late))
+              .catch((f: unknown) => {
+                log.warn('a client that opened after its open was aborted failed to close', f, {
+                  engine: this.name,
+                  driver: this.tech,
+                });
+              }),
+          () => undefined,
+        );
+      }
+      throw e;
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+    }
   }
 
   /**
@@ -1114,7 +1167,7 @@ export abstract class SearchBase<
   async dropIndex(index: string): Promise<void> {
     this._assertIndex(index);
     await this._call('drop-index', async (n) => {
-      if (await this.existsIndex(n, index)) {
+      if ((await this.existsIndex(n, index)) || (await this.isUnfinished(n, index))) {
         await this.removeIndex(n, index);
       }
     });
@@ -1351,6 +1404,27 @@ export abstract class SearchBase<
   readonly hasTypoSettings: boolean = false;
 
   /**
+   * Warns that a text field keeps the analyzer it was made with, for an engine that cannot change
+   * it: the words written before would no longer be found. `kept` is the engine's own name of the
+   * analyzer or language.
+   */
+  protected warnKeptLanguage(
+    index: string,
+    field: string,
+    language: SearchLanguage | undefined,
+    kept: string | undefined,
+  ): void {
+    log.warn('the index keeps the language it was made with; drop it and make it again', {
+      engine: this.name,
+      driver: this.tech,
+      index,
+      field,
+      language: language ?? 'none',
+      kept: kept ?? 'none',
+    });
+  }
+
+  /**
    * Writes one item of a filter with the driver's own clause and joins, its groups folded down to
    * their clauses.
    */
@@ -1400,6 +1474,14 @@ export abstract class SearchBase<
   protected abstract check(native: N): Promise<void>;
   /** Whether the index exists. */
   protected abstract existsIndex(native: N, index: string): Promise<boolean>;
+  /**
+   * Whether the driver left a part of an index that does not exist (yet), e.g. its collection
+   * without the search index, after a process that died in between: `dropIndex` drops it.
+   */
+  protected isUnfinished(native: N, index: string): Promise<boolean>;
+  protected isUnfinished(): Promise<boolean> {
+    return Promise.resolve(false);
+  }
   /** Makes an index that does not exist. */
   protected abstract makeIndex(native: N, index: string, shape: SearchIndexShape): Promise<void>;
   /** Brings the fields of an existing index to the shape, as far as the engine can. */

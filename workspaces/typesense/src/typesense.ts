@@ -1,5 +1,5 @@
-import { type HookSet, logger, networkErrors, transportPolicy } from '@leyyo/core';
 import { createHash } from 'node:crypto';
+import { type HookSet, logger, networkErrors, transportPolicy } from '@leyyo/core';
 import type * as TypesenseModule from 'typesense';
 import type {
   Client,
@@ -15,6 +15,7 @@ import {
   type SearchClause,
   type SearchDocument,
   type SearchErrorClass,
+  searchExact,
   type SearchField,
   type SearchFilterOp,
   SearchFilterOpItems,
@@ -72,31 +73,28 @@ const OWN_KEYS = ['apiKey', 'nodes', 'masterNode', 'readReplicaNodes'] as const;
  */
 const ID_KEY = '_id';
 
-/**
- * The prefix of the field that keeps the digests of a keyword field (`_k_code` for `code`).
- * Typesense compares a string filter (`:=`) after folding the case and dropping the symbols, so
- * `a-b.c` would equal `ABC` and `a'b'` would equal `ab`; equality and lists of a keyword run on the
- * SHA-256 digest of each value instead, lowercase hex, which no folding changes. A declared field
- * never starts with `_`.
- */
-const EXACT_PREFIX = '_k_';
-
-/** The operators of a keyword that run on its digests (`EXACT_PREFIX`). */
-const EXACT_OPS: readonly SearchFilterOp[] = [
-  'eq',
-  'not-eq',
-  'in',
-  'not-in',
-  'includes',
-  'intersects',
-  'not-intersects',
-];
-
 /** The operators of `id` that run on Typesense's own `id`, which it compares exactly. */
 const ID_OPS: readonly SearchFilterOp[] = ['eq', 'not-eq', 'in', 'not-in'];
 
 /** The documents written back at once when the digests of an existing collection are filled. */
 const BACKFILL_BATCH = 1000;
+
+/** The most passes over the documents of a fill; one without a change ends it. */
+const FILL_PASSES = 5;
+
+/**
+ * The key of a collection's metadata that lists the own fields (`_id`, `_k_*`, with their types)
+ * every document has, so a fill that was cut off is known and goes on.
+ */
+const FILLED_KEY = 'leyyo_filled';
+
+/**
+ * The field that lists the own fields a document was written with (`_stampsOf`): a pod of an older
+ * version writes none of them, one with other keywords only its own, and Typesense has no filter
+ * for a missing field, only for a list without a value. Its name starts like a digest's
+ * (`searchExact.isExact`), so it is never given back.
+ */
+const STAMP_KEY = '_k_';
 
 /** The languages Typesense stems (Snowball), each its own `locale`. */
 const LANGUAGES: readonly SearchLanguage[] = ['en', 'tr', 'de', 'fr', 'es', 'it', 'pt', 'nl', 'ru'];
@@ -241,6 +239,7 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
   protected async makeIndex(native: Client, index: string, shape: SearchIndexShape): Promise<void> {
     await native.collections().create({
       name: index,
+      metadata: { [FILLED_KEY]: this._ownFieldsOf(shape) },
       fields: [
         { name: ID_KEY, type: 'string', sort: true },
         ...Object.entries(shape.fields).map(([n, f]) => this._fieldOf(n, f)),
@@ -255,7 +254,9 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
     index: string,
     shape: SearchIndexShape,
   ): Promise<void> {
-    const { fields, num_documents: count } = await native.collections(index).retrieve();
+    const { fields, num_documents: count, ...rest } = await native.collections(index).retrieve();
+    // Missing on a collection without one, whatever the type of the library says.
+    const metadata = (rest as { metadata?: Readonly<Record<string, unknown>> }).metadata;
     const known = new Map(fields.map((f) => [f.name, f]));
     const changes: (CollectionFieldSchema | CollectionDropFieldSchema)[] = [];
     if (!known.has(ID_KEY)) {
@@ -277,9 +278,16 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
       }
       changes.push(wanted);
     }
-    // The digests of the keywords; a collection made before them gets them, and its documents
-    // are written again with them, else a filter on a keyword would find none of them.
-    let isFilled = true;
+    // The digests of the keywords; a collection made before them gets them, and so do its
+    // documents, else a filter on a keyword would find none of them.
+    const own = this._ownFieldsOf(shape);
+    const marked: unknown = metadata?.[FILLED_KEY];
+    let filled = own.filter((f) => Array.isArray(marked) && marked.includes(f));
+    // The fields only another application with other keywords declares stay noted.
+    const others = (Array.isArray(marked) ? (marked as unknown[]) : []).filter(
+      (m): m is string =>
+        typeof m === 'string' && !own.some((f) => f.split(':')[0] === m.split(':')[0]),
+    );
     for (const wanted of this._exactFieldsOf(shape)) {
       const current = known.get(wanted.name);
       if (current?.type === wanted.type) {
@@ -289,13 +297,34 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
         changes.push({ name: wanted.name, drop: true });
       }
       changes.push(wanted);
-      isFilled = false;
+      filled = filled.filter((f) => f !== this._markOf(wanted));
     }
     if (changes.length > 0) {
-      await native.collections(index).update({ fields: changes });
+      // The mark goes with the schema, so a fill that ends halfway is never taken as done.
+      await native.collections(index).update({
+        fields: changes,
+        metadata: { ...metadata, [FILLED_KEY]: [...others, ...filled] },
+      });
     }
-    if (!isFilled && count > 0) {
-      await this._fillDigests(native, index, shape);
+    const isMarked = filled.length === own.length;
+    if (count > 0 && (!isMarked || (await this._hasUnfilled(native, index, shape)))) {
+      if (!(await this._fillDigests(native, index, shape))) {
+        // Not marked: the next `ensureIndex` goes on.
+        log.warn(
+          'documents without the digests of their keywords are still written; filters on keywords miss them until an ensureIndex finds none',
+          { engine: this.name, index },
+        );
+        filled = [];
+      } else {
+        filled = own;
+      }
+    } else {
+      filled = own;
+    }
+    if (isMarked !== (filled.length === own.length)) {
+      await native
+        .collections(index)
+        .update({ metadata: { ...metadata, [FILLED_KEY]: [...others, ...filled] } });
     }
     await this._putSynonyms(native, index, shape);
   }
@@ -329,7 +358,7 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
       const part = ids.slice(start, start + MAX_PAGE);
       const page = await this._search(native, index, {
         q: '*',
-        // Typesense's own id is compared exactly, unlike a string field (`EXACT_PREFIX`).
+        // Typesense's own id is compared exactly, unlike a string field (`searchExact`).
         filter_by: `id:=${this._listOf(part)}`,
         limit: part.length,
       });
@@ -447,7 +476,7 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
       items: (result.hits ?? []).map(
         (h) =>
           Object.fromEntries(
-            Object.entries(h.document).filter(([k]) => k !== ID_KEY && !k.startsWith(EXACT_PREFIX)),
+            Object.entries(h.document).filter(([k]) => k !== ID_KEY && !searchExact.isExact(k)),
           ) as SearchDocument,
       ),
       total: result.found,
@@ -511,16 +540,11 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
   /** A clause as a `filter_by` expression of Typesense. */
   private _filterOf(clause: SearchClause): string {
     const { op } = clause;
-    let name: string;
-    let values: readonly SearchScalar[] = clause.values;
-    if (clause.name === 'id') {
-      name = ID_OPS.includes(op) ? 'id' : ID_KEY;
-    } else if (clause.type === 'keyword' && EXACT_OPS.includes(op)) {
-      name = `${EXACT_PREFIX}${clause.name}`;
-      values = values.map((v) => this._digest(v));
-    } else {
-      name = clause.name;
-    }
+    // Typesense compares its own id exactly, and a string field only through its digests.
+    const { name, values } =
+      clause.name === 'id'
+        ? { name: ID_OPS.includes(op) ? 'id' : ID_KEY, values: clause.values }
+        : searchExact.clauseOf(clause);
     const [first, second] = values.map((v) => this._valueOf(v));
     switch (op) {
       case 'eq':
@@ -563,83 +587,161 @@ export class SearchTypesense extends SearchBase<Client, SearchTypesenseOptions> 
     return SearchFilterOpItems.filter((o) => !UNSUPPORTED_OPS.includes(o));
   }
 
-  /** The schemas of the digests of the keyword fields (`EXACT_PREFIX`). */
+  /** The schemas of the digests of the keyword fields (`searchExact`). */
   private _exactFieldsOf(shape: SearchIndexShape): CollectionFieldSchema[] {
     return Object.entries(shape.fields)
       .filter(([, f]) => f.type === 'keyword')
-      .map(([n, f]) => ({
-        name: `${EXACT_PREFIX}${n}`,
+      .map<CollectionFieldSchema>(([n, f]) => ({
+        name: searchExact.nameOf(n),
         type: f.isArray ? 'string[]' : 'string',
         optional: true,
-      }));
+      }))
+      .concat({ name: STAMP_KEY, type: 'string[]', optional: true });
+  }
+
+  /**
+   * What `STAMP_KEY` lists for the own fields of an index: the start of the hash of each name,
+   * because Typesense folds the case and the symbols of a text (`Code`, `code`).
+   */
+  private _stampsOf(shape: SearchIndexShape): string[] {
+    return [ID_KEY, ...searchExact.names(shape)].map((n) =>
+      createHash('sha256').update(n).digest('hex').slice(0, 16),
+    );
+  }
+
+  /** Whether a document was written without the digests of the shape: one cheap search. */
+  private async _hasUnfilled(
+    native: Client,
+    index: string,
+    shape: SearchIndexShape,
+  ): Promise<boolean> {
+    const page = await this._search(native, index, {
+      q: '*',
+      // Each is true for a document whose list lacks the name, or that has no list.
+      filter_by: this._stampsOf(shape)
+        .map((stamp) => `${STAMP_KEY}:!=${this._valueOf(stamp)}`)
+        .join(' || '),
+      limit: 1,
+    });
+    return page.items.length > 0;
+  }
+
+  /** The own fields every document of an index of the shape has, each with its type. */
+  private _ownFieldsOf(shape: SearchIndexShape): string[] {
+    return [
+      this._markOf({ name: ID_KEY, type: 'string' }),
+      ...this._exactFieldsOf(shape).map((f) => this._markOf(f)),
+    ];
+  }
+
+  /** A field in the list of `FILLED_KEY`. */
+  private _markOf(field: CollectionFieldSchema): string {
+    return `${field.name}:${field.type}`;
   }
 
   /** A document as it is stored: the copy of the id and the digests of its keywords. */
   private _stored(document: SearchDocument, shape: SearchIndexShape): Record<string, unknown> {
-    const stored: Record<string, unknown> = Object.fromEntries(
-      Object.entries(document).filter(([k]) => !k.startsWith(EXACT_PREFIX)),
-    );
-    stored[ID_KEY] = document.id;
-    for (const [name, field] of Object.entries(shape.fields)) {
-      const value = document[name];
-      if (field.type !== 'keyword' || value === undefined || value === null) {
-        continue;
-      }
-      stored[`${EXACT_PREFIX}${name}`] = Array.isArray(value)
-        ? value.map((v: unknown) => this._digest(v as SearchScalar))
-        : this._digest(value as SearchScalar);
-    }
-    return stored;
+    return {
+      ...Object.fromEntries(Object.entries(document).filter(([k]) => !searchExact.isExact(k))),
+      [ID_KEY]: document.id,
+      [STAMP_KEY]: this._stampsOf(shape),
+      ...searchExact.digestsOf(document, shape),
+    };
   }
 
   /**
-   * Writes every document of a collection again with the digests of its keywords, in batches,
-   * after they were added to its schema.
+   * Gives every document of a collection its own fields after they were added to the schema. Only
+   * these fields are written, so a document another process writes meanwhile keeps its new content;
+   * the passes go on until one finds every digest right, so such a document gets the digests of
+   * its new content too.
+   * @returns whether one did; `false` while documents without them are still written.
    */
   private async _fillDigests(
     native: Client,
     index: string,
     shape: SearchIndexShape,
-  ): Promise<void> {
-    log.info('the documents of an index are written again with the digests of their keywords', {
+  ): Promise<boolean> {
+    log.info('the documents of an index get the digests of their keywords', {
       engine: this.name,
       index,
     });
-    const documents = native.collections(index).documents();
+    for (let pass = 0; pass < FILL_PASSES; pass++) {
+      if ((await this._fillPass(native, index, shape)) === 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** One pass of a fill: writes the own fields of the documents that lack them, in batches. */
+  private async _fillPass(native: Client, index: string, shape: SearchIndexShape): Promise<number> {
+    const documents = native.collections<SearchDocument>(index).documents();
     const stream = await documents.exportStream();
     // Text, so a character split between two chunks is decoded whole.
     stream.setEncoding('utf8');
+    const stamps = this._stampsOf(shape);
+    let written = 0;
     let rest = '';
-    let batch: Record<string, unknown>[] = [];
+    let batch: SearchDocument[] = [];
     const flush = async (): Promise<void> => {
+      // A call that ran out of its time writes nothing more; the next `ensureIndex` goes on.
+      this.callSignal?.throwIfAborted();
       if (batch.length > 0) {
         const part = batch;
         batch = [];
-        await documents.import(part, { action: 'upsert' });
+        written += part.length;
+        await this._importOwn(native, index, part);
+      }
+    };
+    const take = (line: string): void => {
+      if (line.trim() === '') {
+        return;
+      }
+      const document = JSON.parse(line) as SearchDocument;
+      const patch = searchExact.patchOf(document, shape);
+      // The names another application with other keywords wrote stay.
+      const listed = document[STAMP_KEY];
+      const known = new Set<unknown>(Array.isArray(listed) ? listed : []);
+      const all = [...new Set([...known, ...stamps])] as string[];
+      if (patch !== undefined || document[ID_KEY] !== document.id || all.length > known.size) {
+        batch.push({ id: document.id, [ID_KEY]: document.id, [STAMP_KEY]: all, ...patch });
       }
     };
     for await (const chunk of stream) {
       rest += String(chunk);
       const lines = rest.split('\n');
       rest = lines.pop() ?? '';
-      for (const line of lines) {
-        if (line.trim() !== '') {
-          batch.push(this._stored(JSON.parse(line) as SearchDocument, shape));
-        }
-      }
+      lines.forEach(take);
       if (batch.length >= BACKFILL_BATCH) {
         await flush();
       }
     }
-    if (rest.trim() !== '') {
-      batch.push(this._stored(JSON.parse(rest) as SearchDocument, shape));
-    }
+    take(rest);
     await flush();
+    return written;
   }
 
-  /** The digest of a keyword value (`EXACT_PREFIX`). */
-  private _digest(value: SearchScalar): string {
-    return createHash('sha256').update(String(value)).digest('hex');
+  /** Updates documents with their own fields; one deleted meanwhile stays deleted. */
+  private async _importOwn(
+    native: Client,
+    index: string,
+    part: readonly SearchDocument[],
+  ): Promise<void> {
+    try {
+      await native
+        .collections<SearchDocument>(index)
+        .documents()
+        .import([...part], { action: 'update' });
+    } catch (e) {
+      const errors = this._typesense?.Errors;
+      const isGone =
+        errors !== undefined &&
+        e instanceof errors.ImportError &&
+        e.importResults.every((r) => r.success || (r as { code?: unknown }).code === 404);
+      if (!isGone) {
+        throw e;
+      }
+    }
   }
 
   /** A list of values of a filter expression. */

@@ -214,7 +214,12 @@ describe('MongoDB Atlas Search', { timeout: 60_000 }, () => {
       collection: (name: string) => ({
         listSearchIndexes: () => ({
           toArray: () =>
-            Promise.resolve((collections.get(name)?.searchIndexes ?? []).map((i) => ({ name: i }))),
+            Promise.resolve(
+              (collections.get(name)?.searchIndexes ?? []).map((i) => ({
+                name: i,
+                latestDefinition: { mappings: { fields: { _w: { type: 'token' } } } },
+              })),
+            ),
         }),
         countDocuments: () => Promise.resolve(collections.get(name)?.count ?? 0),
         drop: () => {
@@ -280,7 +285,12 @@ describe('MongoDB Atlas Search', { timeout: 60_000 }, () => {
         toArray: () => Promise.resolve([filter]),
       }),
       collection: () => ({
-        listSearchIndexes: () => ({ toArray: () => Promise.resolve([{ name: 'search' }]) }),
+        listSearchIndexes: () => ({
+          toArray: () =>
+            Promise.resolve([
+              { name: 'search', latestDefinition: { mappings: { fields: { _w: {} } } } },
+            ]),
+        }),
         aggregate: (pipeline: { $search?: { compound: { must: unknown[] } } }[]) => {
           pipelines.push(pipeline);
           return { toArray: () => Promise.resolve([{ items: [], meta: [] }]) };
@@ -431,6 +441,94 @@ describe('MongoDB Atlas Search', { timeout: 60_000 }, () => {
           limits.every((ms) => ms !== undefined && ms > 0 && ms <= 30_000),
           String(limits),
         );
+      } finally {
+        await engine.dropIndex(index);
+      }
+    },
+  );
+
+  test.skipIf(url === undefined)(
+    '[search-t458] a collection of the application with a search index of the same name is refused and never dropped',
+    async () => {
+      const { engine } = await open();
+      const index = `leyyo_foreign_${String(process.pid)}`;
+      const target = engine.native.collection(`search_${index}`);
+      try {
+        await target.insertOne({ title: 'kept' });
+        await target.createSearchIndex({
+          name: 'search',
+          definition: { mappings: { dynamic: true } },
+        });
+        assert.equal(await engine.hasIndex(index), false);
+        const error = await testTool.rejectionOf(
+          engine.ensureIndex(index, { fields: { title: 'text' } }),
+        );
+        assert.ok(error instanceof SearchQueryError);
+        testMatch.like(error.params, { index, reason: 'not-a-search-index' });
+        await engine.dropIndex(index);
+        assert.equal(await target.countDocuments(), 1);
+      } finally {
+        await target.drop();
+      }
+    },
+  );
+
+  test.skipIf(url === undefined)(
+    '[search-t461] writes and deletes of the same documents at once do not wait for each other',
+    async () => {
+      const { engine } = await open();
+      const other = SearchMongo.create('mongo-other')
+        .configure({ ...server, indexWaitMs: 5000 })
+        .attach();
+      const index = `leyyo_race_${String(process.pid)}`;
+      const spec = { fields: { title: 'text' } } as const;
+      try {
+        await other.connect();
+        await engine.ensureIndex(index, spec);
+        other.define(index, spec);
+        const documentsOf = (title: string): { id: string; title: string }[] =>
+          ['a', 'b', 'c'].map((id) => ({ id, title }));
+        const isOver = { value: false };
+        const rewriting = (async (): Promise<void> => {
+          for (let round = 0; !isOver.value; round += 1) {
+            await engine.upsert(index, documentsOf(`r${String(round)}`), { isWaiting: false });
+            await new Promise((resolve) => setTimeout(resolve, 20));
+          }
+        })();
+        try {
+          for (let round = 0; round < 3; round += 1) {
+            await other.upsert(index, documentsOf('mine'));
+            await other.delete(index, ['a', 'b']);
+          }
+        } finally {
+          isOver.value = true;
+          await rewriting;
+        }
+        // With nobody else writing, a write still shows when it returns.
+        await other.upsert(index, documentsOf('last'));
+        assert.equal((await other.search(index, { query: 'last' })).total, 3);
+        await other.delete(index, ['a']);
+        assert.equal((await other.search(index, { query: 'last' })).total, 2);
+      } finally {
+        await engine.dropIndex(index);
+      }
+    },
+  );
+
+  test.skipIf(url === undefined)(
+    '[search-t462] a write with isWaiting: false does not wait for the search index',
+    async () => {
+      const { engine } = await open();
+      const index = `leyyo_bulk_${String(process.pid)}`;
+      try {
+        await engine.ensureIndex(index, { fields: { title: 'text' } });
+        const aggregate = vi.spyOn(
+          Object.getPrototypeOf(engine.native.collection('x')) as { aggregate: () => unknown },
+          'aggregate',
+        );
+        await engine.upsert(index, [{ id: 'a', title: 'x' }], { isWaiting: false });
+        await engine.delete(index, ['a'], { isWaiting: false });
+        assert.equal(aggregate.mock.calls.length, 0);
       } finally {
         await engine.dropIndex(index);
       }

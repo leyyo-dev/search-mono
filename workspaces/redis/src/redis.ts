@@ -29,7 +29,11 @@ import {
   SearchTimeoutError,
   SearchUnavailableError,
 } from '@leyyo/search';
-import { SearchRedisConfig, type SearchRedisOptions } from './config/redis.config.ts';
+import {
+  SEARCH_REDIS_COMMAND_TIMEOUT_MS,
+  SearchRedisConfig,
+  type SearchRedisOptions,
+} from './config/redis.config.ts';
 import { redisErrors } from '@leyyo/util-redis';
 
 /** The options of node-redis's `createClient`, as `@leyyo/cache-redis` takes them. */
@@ -65,6 +69,11 @@ interface InfoReply {
   readonly attributes?: readonly Readonly<Record<string, unknown>>[];
   /** `1` while the engine scans the keys for a new or altered index in the background. */
   readonly indexing?: unknown;
+  readonly index_definition?: {
+    readonly key_type?: string;
+    readonly prefixes?: readonly string[];
+    readonly default_language?: string;
+  };
 }
 
 /** How often a new or altered index is asked whether its background scan is over. */
@@ -226,7 +235,7 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
     } else {
       try {
         await own.connect();
-        await own.native.ping();
+        await this._answered('PING', () => own.native.ping());
       } catch (e) {
         await own.close();
         throw e;
@@ -278,18 +287,22 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
   }
 
   protected async check(native: RedisSearchClient): Promise<void> {
-    await native.ping();
+    await this._answered('PING', () => native.ping());
   }
 
+  /**
+   * Only an index made by an engine (JSON documents under the prefix of its name) is one; another
+   * of the same name is never taken for one, nor dropped with its keys.
+   */
   protected async existsIndex(native: RedisSearchClient, index: string): Promise<boolean> {
-    const names = await native.sendCommand<string[]>(['FT._LIST']);
-    const isFound = names.includes(this._indexOf(index));
-    if (isFound) {
+    const names = await this._send<string[]>(native, ['FT._LIST']);
+    const isOwn = names.includes(this._indexOf(index)) && (await this._isOwn(native, index));
+    if (isOwn) {
       this._known.add(index);
     } else {
       this._known.delete(index);
     }
-    return isFound;
+    return isOwn;
   }
 
   protected async makeIndex(
@@ -299,21 +312,39 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
   ): Promise<void> {
     const name = this._indexOf(index);
     const language = this._languageNameOf(shape);
-    await native.sendCommand([
-      'FT.CREATE',
-      name,
-      'ON',
-      'JSON',
-      'PREFIX',
-      '1',
-      `${name}:`,
-      ...(language === undefined ? [] : ['LANGUAGE', language]),
-      'STOPWORDS',
-      '0',
-      'SCHEMA',
-      ...this._attributeOf('id', { type: 'keyword', isArray: false, weight: 1 }),
-      ...Object.entries(shape.fields).flatMap(([n, f]) => this._attributeOf(n, f)),
-    ]);
+    try {
+      await this._send(native, [
+        'FT.CREATE',
+        name,
+        'ON',
+        'JSON',
+        'PREFIX',
+        '1',
+        `${name}:`,
+        ...(language === undefined ? [] : ['LANGUAGE', language]),
+        'STOPWORDS',
+        '0',
+        'SCHEMA',
+        ...this._attributeOf('id', { type: 'keyword', isArray: false, weight: 1 }),
+        ...Object.entries(shape.fields).flatMap(([n, f]) => this._attributeOf(n, f)),
+      ]);
+    } catch (e) {
+      if (!/index already exists/i.test(e instanceof Error ? e.message : '')) {
+        throw e;
+      }
+      // Made by another process meanwhile, or an index of the application.
+      if (!(await this._isOwn(native, index))) {
+        throw new SearchQueryError({
+          connection: this.name,
+          driver: this.tech,
+          op: 'ensure-index',
+          index,
+          reason: 'not-a-search-index',
+        });
+      }
+      await this.updateIndex(native, index, shape);
+      return;
+    }
     await this._waitScanned(native, index);
     this._known.add(index);
   }
@@ -324,7 +355,7 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
     shape: SearchIndexShape,
   ): Promise<void> {
     const name = this._indexOf(index);
-    const info = await native.sendCommand<InfoReply>(['FT.INFO', name]);
+    const info = await this._send<InfoReply>(native, ['FT.INFO', name]);
     const known = new Map(
       (info.attributes ?? []).map((a) => [String(a['attribute']), String(a['type'])]),
     );
@@ -342,10 +373,12 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
           field,
           reason: 'field-type-changed',
         });
+      } else if (spec.type === 'text') {
+        this._checkLanguage(index, field, spec, info);
       }
     }
     if (added.length > 0) {
-      await native.sendCommand(['FT.ALTER', name, 'SCHEMA', 'ADD', ...added]);
+      await this._send(native, ['FT.ALTER', name, 'SCHEMA', 'ADD', ...added]);
       await this._waitScanned(native, index);
     }
     this._known.add(index);
@@ -353,7 +386,8 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
 
   protected async removeIndex(native: RedisSearchClient, index: string): Promise<void> {
     this._known.delete(index);
-    // DD deletes the documents of the index too.
+    // DD deletes the documents of the index too, which takes as long as there are documents: only
+    // the time limit of the call holds for it.
     await native.sendCommand(['FT.DROPINDEX', this._indexOf(index), 'DD']);
   }
 
@@ -372,7 +406,7 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
         JSON.stringify(document),
       ]);
     }
-    await multi.exec();
+    await this._answered('MULTI', () => multi.exec());
   }
 
   protected async fetchDocuments(
@@ -390,7 +424,7 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
     ids: readonly string[],
   ): Promise<void> {
     await this._assertMade(native, index, 'delete');
-    await native.del(ids.map((i) => this._keyOf(index, i)));
+    await this._answered('DEL', () => native.del(ids.map((i) => this._keyOf(index, i))));
   }
 
   protected async countDocuments(native: RedisSearchClient, index: string): Promise<number> {
@@ -515,7 +549,8 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
           'DIALECT',
           DIALECT,
         ]);
-        const counts: Record<string, number> = {};
+        // A map, not an object: a value may be named `__proto__`.
+        const counts = new Map<string, number>();
         for (const row of reply.results) {
           const value = row.extra_attributes?.[f];
           if (value !== undefined && value !== '') {
@@ -524,10 +559,10 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
               query.shape.fields[f]?.type === 'boolean'
                 ? String(value === '1' || value === 'true')
                 : value;
-            counts[key] = Number(row.extra_attributes?.['n'] ?? 0);
+            counts.set(key, Number(row.extra_attributes?.['n'] ?? 0));
           }
         }
-        return [f, counts] as const;
+        return [f, Object.fromEntries(counts)] as const;
       }),
     );
     return Object.fromEntries(counted);
@@ -543,7 +578,7 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
     where: string,
     field: string,
   ): Promise<Record<string, number>> {
-    const tags = await native.sendCommand<string[]>(['FT.TAGVALS', name, field]);
+    const tags = await this._send<string[]>(native, ['FT.TAGVALS', name, field]);
     // A field may have many values: they are counted a few at a time, never all at once, and a
     // call that ran out of its time sends no more.
     const counts: (readonly [string, number])[] = [];
@@ -595,7 +630,7 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
    * @throws {SearchTimeoutError} when the engine cut the result.
    */
   private async _query(native: RedisSearchClient, args: readonly string[]): Promise<SearchReply> {
-    const reply = await native.sendCommand<SearchReply>([...args]);
+    const reply = await this._send<SearchReply>(native, [...args]);
     const warning = (reply.warning ?? []).map(String).find((w) => /timeout/i.test(w));
     if (warning !== undefined) {
       throw new SearchTimeoutError({
@@ -614,7 +649,7 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
     native: RedisSearchClient,
     key: string,
   ): Promise<string | undefined> {
-    const value = await native.sendCommand<string | null>(['GET', this._recordKeyOf(key)]);
+    const value = await this._send<string | null>(native, ['GET', this._recordKeyOf(key)]);
     return value ?? undefined;
   }
 
@@ -632,11 +667,11 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
     const name = this._recordKeyOf(key);
     if (expected === undefined) {
       if (next === undefined) {
-        return (await native.sendCommand<number>(['EXISTS', name])) === 0;
+        return (await this._send<number>(native, ['EXISTS', name])) === 0;
       }
-      return (await native.sendCommand<string | null>(['SET', name, next, 'NX'])) !== null;
+      return (await this._send<string | null>(native, ['SET', name, next, 'NX'])) !== null;
     }
-    const written = await native.sendCommand<number>([
+    const written = await this._send<number>(native, [
       'EVAL',
       COMPARE_AND_SET,
       '1',
@@ -645,6 +680,49 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
       ...(next === undefined ? [] : [next]),
     ]);
     return written === 1;
+  }
+
+  private _send<T = unknown>(native: RedisSearchClient, args: readonly string[]): Promise<T> {
+    return this._answered(args[0] ?? '', () => native.sendCommand<T>([...args]));
+  }
+
+  /**
+   * Bounds the wait for the answer of a command (`commandTimeoutMs`): node-redis waits for one as
+   * long as its socket lives, about 15 minutes for a server lost without a reset. Redis may still
+   * run a command that was given up.
+   * @throws {SearchTimeoutError} `no-answer`.
+   */
+  private async _answered<T>(command: string, work: () => Promise<T>): Promise<T> {
+    const timeoutMs = this.resolved().commandTimeoutMs ?? SEARCH_REDIS_COMMAND_TIMEOUT_MS;
+    if (timeoutMs <= 0) {
+      return work();
+    }
+    const expired = Promise.withResolvers<never>();
+    const timer = setTimeout(() => {
+      this._probe();
+      expired.reject(
+        new SearchTimeoutError({
+          connection: this.name,
+          driver: this.tech,
+          op: command,
+          reason: 'no-answer',
+          timeoutMs,
+        }),
+      );
+    }, timeoutMs);
+    try {
+      return await Promise.race([work(), expired.promise]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Sends a command of the cache connection itself: when it gets no answer in its time either, the
+   * connection replaces its client (`clientOf` reads the new one).
+   */
+  private _probe(): void {
+    this.connection?.get('leyyo_probe').catch(() => undefined);
   }
 
   protected errorClassOf(e: unknown): SearchErrorClass | undefined {
@@ -740,6 +818,26 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
     }
   }
 
+  /** Whether an index that exists was made by an engine: JSON documents under its own prefix. */
+  private async _isOwn(native: RedisSearchClient, index: string): Promise<boolean> {
+    const name = this._indexOf(index);
+    const { index_definition: definition } = await this._send<InfoReply>(native, ['FT.INFO', name]);
+    const prefixes = definition?.prefixes ?? [];
+    return definition?.key_type === 'JSON' && prefixes.length === 1 && prefixes[0] === `${name}:`;
+  }
+
+  /** Warns of a text field whose stemmer is not the one of the spec: Redis never changes it. */
+  private _checkLanguage(index: string, field: string, spec: SearchField, info: InfoReply): void {
+    const attribute = info.attributes?.find((a) => a['attribute'] === field);
+    const flags: unknown = attribute?.['flags'];
+    const isStemmed = !(Array.isArray(flags) && flags.includes('NOSTEM'));
+    const kept = isStemmed ? (info.index_definition?.default_language ?? 'english') : undefined;
+    const wanted = spec.language === undefined ? undefined : LANGUAGES[spec.language];
+    if (kept !== wanted) {
+      this.warnKeptLanguage(index, field, spec.language, kept);
+    }
+  }
+
   /**
    * Waits until the engine has scanned the keys for a new or altered index (`indexing` of FT.INFO
    * is `0`). `FT.CREATE` and `FT.ALTER` answer before that scan, which runs in the background and
@@ -751,7 +849,7 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
   private async _waitScanned(native: RedisSearchClient, index: string): Promise<void> {
     const name = this._indexOf(index);
     for (;;) {
-      const info = await native.sendCommand<InfoReply>(['FT.INFO', name]);
+      const info = await this._send<InfoReply>(native, ['FT.INFO', name]);
       if (Number(info.indexing) !== 1) {
         return;
       }

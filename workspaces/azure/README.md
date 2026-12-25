@@ -125,7 +125,7 @@ changes it to `import { azure } from '@leyyo/search-azure/sdk'`.
   Azure yet (no account), only checked on the requests they make.
   - Language: the field's Lucene analyzer (`en.lucene`, `tr.lucene`, ..., `pt-PT.lucene` for
     `pt`). Azure never changes the analyzer of a field: on an existing index a field keeps the one
-    it has, and a new language takes a new index (search-t52). Prefix and fuzzy terms skip the analyzer, so
+    it has, with a warning, and a new language takes a new index (search-t52). Prefix and fuzzy terms skip the analyzer, so
     with a language (or synonyms) the last word is searched whole too: `+(harbors OR harbors*)`.
   - Weights: the text weights of a scoring profile `leyyo-weights`, the default profile of the
     index; none when every weight is 1. It changes in place; other profiles stay.

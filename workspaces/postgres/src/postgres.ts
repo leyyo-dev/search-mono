@@ -428,16 +428,12 @@ export class SearchPostgres extends SearchBase<PgPool, SearchPostgresOptions> {
       parts.join(' UNION ALL '),
       values,
     );
-    const facets: Record<string, Record<string, number>> = Object.fromEntries(
-      query.facets.map((f) => [f, {}]),
-    );
+    // Maps, not objects: a value may be named `__proto__`.
+    const facets = new Map(query.facets.map((f) => [f, new Map<string, number>()] as const));
     for (const row of result.rows) {
-      const bucket = facets[row.facet];
-      if (bucket !== undefined) {
-        bucket[row.value] = row.n;
-      }
+      facets.get(row.facet)?.set(row.value, row.n);
     }
-    return facets;
+    return Object.fromEntries([...facets].map(([f, b]) => [f, Object.fromEntries(b)]));
   }
 
   /** Makes the table of the records when it is missing; another process making it too is fine. */

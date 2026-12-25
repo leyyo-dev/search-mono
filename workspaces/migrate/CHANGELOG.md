@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.28 (2026-12-25)
+
+search: bulk writes, versions and time limits of the engines
+
 ## 2.0.27 (2026-12-24)
 
 migrate: the start runs of @leyyo/migrate instead of its own

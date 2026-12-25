@@ -195,6 +195,9 @@ export class SearchOpen extends SearchBase<Client, SearchOpenOptions> {
     for (const [name, property] of Object.entries(properties)) {
       const mapped = known[name];
       if (property.type === 'text' && mapped?.type === 'text') {
+        if (mapped.analyzer !== property.analyzer) {
+          this.warnKeptLanguage(index, name, shape.fields[name]?.language, mapped.analyzer);
+        }
         properties[name] = mapped;
       }
     }

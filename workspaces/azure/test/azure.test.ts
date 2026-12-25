@@ -1,6 +1,6 @@
 import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { config, DeveloperError, envSource, registry, Sealed } from '@leyyo/core';
+import { config, DeveloperError, envSource, registry, Sealed, logger } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   SearchAuthenticationError,
@@ -489,9 +489,18 @@ describe('Azure AI Search', () => {
     });
     const engine = attach('update-settings', options);
     await engine.connect();
-    await engine.ensureIndex('docs', {
-      fields: { title: { type: 'text', language: 'de' }, body: { type: 'text', language: 'de' } },
-    });
+    const lines = logger.$testCapture();
+    try {
+      await engine.ensureIndex('docs', {
+        fields: { title: { type: 'text', language: 'de' }, body: { type: 'text', language: 'de' } },
+      });
+    } finally {
+      logger.$testReset();
+    }
+    testMatch.like(
+      lines.filter((l) => l.level === 'warn'),
+      [{ fields: { index: 'docs', field: 'title', language: 'de', kept: 'en.lucene' } }],
+    );
     const put = received.find((r) => r.method === 'PUT' && r.path === "/indexes('docs')");
     const fields = put?.body?.['fields'] as Record<string, unknown>[];
     testMatch.like(

@@ -10,6 +10,7 @@ import {
   SearchQuotaError,
   SearchTimeoutError,
   SearchUnavailableError,
+  type SearchFacets,
 } from '@leyyo/search';
 import { searchSuite } from '@leyyo/search-testing';
 import {
@@ -356,6 +357,25 @@ describe('PostgreSQL', { timeout: 60_000 }, () => {
       driver.existsIndex(pool, 'a'.repeat(57)),
       testMatch.error({ code: 'leyyo.search.long-index-name' }),
     );
+  });
+
+  test('[search-t484] a facet value named like a key of Object.prototype keeps its count', async () => {
+    /** The private method of the driver this test calls. */
+    interface Driver {
+      _facetsOf(...args: unknown[]): Promise<SearchFacets>;
+    }
+    const engine = SearchPostgres.create('facets').configure(NOWHERE).attach();
+    const rows = [
+      { facet: 'tag', value: '__proto__', n: 3 },
+      { facet: 'tag', value: 'constructor', n: 2 },
+    ];
+    const native = { query: () => Promise.resolve({ rows }) };
+    const query = { facets: ['tag'], shape: { fields: { tag: { type: 'keyword' } } } };
+    const facets = await (engine as unknown as Driver)._facetsOf(native, query, 'docs', []);
+    assert.deepEqual(Object.entries(facets['tag'] ?? {}), [
+      ['__proto__', 3],
+      ['constructor', 2],
+    ]);
   });
 
   test('[search-t299] a duplicate key and a failed integrity rule are SearchQueryError', () => {

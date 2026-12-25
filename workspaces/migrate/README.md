@@ -66,8 +66,21 @@ searchMigrations.define({
   `native`. `ensureIndex` at start keeps making the indexes a process declares; a migration is for
   what must happen once.
 - **History.** On an engine with records (`hasRecords`: Elasticsearch, OpenSearch, Solr, MongoDB,
-  Couchbase, Redis, PostgreSQL and the engines in the process) the history is a record
-  (`leyyo-migrate:history`), written atomically.
+  Couchbase, Redis, PostgreSQL and the engines in the process) the history is a record,
+  `leyyo-migrate:history:<service>:<connection>`, written atomically.
+- **One history per application.** `<service>` is the name of the application
+  (`systemInfo.serviceName`, the package name without its scope), or `SEARCH_MIGRATE_SERVICE`. Set
+  it where a job of another package runs the migrations, so its history is the application's, and
+  to the old name when a package or a connection is renamed.
+
+  **Behaviour change (2026-12-25):** until then one history held the steps of every application and
+  connection on an engine, so version 1 of a second one counted as applied and never ran
+  (search-t451). The shared history is still read, never written: a step in it counts when its
+  version and its name are those of a step of this application; one of another name is pending,
+  with a warning (search-t452). So **a step that was renamed after it ran runs again** on the first
+  run after the update. While pods of an older version still run migrations, they do not see the
+  steps of the new history.
+
 - **One pod.** `migrateLock` of `@leyyo/migrate` holds the run: the lock `migrate:<tech>/<name>`
   in the lock store the application attaches, `LockRecords.create().configure({ store: 'main' }).attach()` of
   `@leyyo/lock-records` or `LockCache.create().configure({ cache: 'main' }).attach()` of `@leyyo/lock-cache` on Redis
@@ -83,8 +96,8 @@ searchMigrations.define({
 - **Engines without records.** Meilisearch, Typesense, Algolia, Azure AI Search and Manticore have
   no conditional write, so nothing could keep two pods apart: their migrations run only from a task
   (`leyyo run search.migrate` in a deploy job, one process), and at start they fail with
-  `leyyo.search.migrate.task-only` (decided 2026-11-20). Their history is the document `history` of
-  the index `leyyo_migrations`.
+  `leyyo.search.migrate.task-only` (decided 2026-11-20). Their history is the document
+  `<service>__<connection>` of the index `leyyo_migrations`.
 - **No transaction.** A failing step may leave part of its work done (and not recorded): write
   steps that may run again (`ensureIndex`, a reindex into a new index).
 

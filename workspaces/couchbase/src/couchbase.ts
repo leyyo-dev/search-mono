@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { DeveloperError, type HookSet } from '@leyyo/core';
 import { DocumentUnavailableError, documents } from '@leyyo/document';
 import {
@@ -28,6 +29,7 @@ import {
   SearchQuotaError,
   type SearchScalar,
   type SearchSettings,
+  type SearchWrite,
   SearchSetup,
   SearchTimeoutError,
   SearchUnavailableError,
@@ -74,7 +76,10 @@ interface MappedProperty {
 interface IndexParams {
   mapping: {
     types: Record<string, { properties: Record<string, MappedProperty> }>;
-    analysis?: { analyzers?: Record<string, unknown> };
+    analysis?: {
+      analyzers?: Record<string, unknown>;
+      token_maps?: Record<string, { tokens?: readonly string[] }>;
+    };
   };
 }
 
@@ -151,8 +156,32 @@ interface StoredRecord {
   readonly value: string;
 }
 
+/**
+ * The document that marks a new collection as the engine's own until its search index is there.
+ * Couchbase counts every document of a collection as a match, so each search leaves it out.
+ */
+const MARK = 'leyyo:unfinished';
+
+/** The mark of a collection: the value names the making, `cas` is of the document. */
+interface CollectionMark {
+  readonly making: string;
+  readonly cas: couchbase.Cas;
+}
+
+/** The unused token map that names the making of a search index in its definition. */
+const MAKING_MAP = 'leyyo_making';
+
+/** How long Couchbase has to remove the search index of a dropped collection (it takes less than 2 s). */
+const CLEANUP_MS = 5_000;
+
+/** The answers of the Search service to a change of an index that is not there as it was read. */
+const OUTDATED = ['index missing for update', 'CurrentIndexUUID'];
+
 /** How long the engine waits between two tries of a new search index or collection. */
 const RETRY_MS = 250;
+
+/** How long the cluster manager has to list the scopes; the data service is asked after it. */
+const SCOPES_TIMEOUT_MS = 5_000;
 
 /**
  * A search engine on the Search service (FTS) of Couchbase, over a store of
@@ -310,17 +339,20 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
     index: string,
     shape: SearchIndexShape,
   ): Promise<void> {
-    await this._ensureCollection(native, index, 'ensure-index');
-    // The Search service learns of a new collection after the data service: until then it refuses
-    // the index, which is tried again.
-    await this._retry(
-      index,
-      'ensure-index',
-      () => native.searchIndexes().upsertIndex(this._definitionOf(native, index, shape)),
-      (e) => this._failureOf(e).includes("doesn't belong to scope"),
-    );
-    await this._waitQueryable(native, index);
-    this._known.add(index);
+    const isNew = await this._ensureCollection(native, index, 'ensure-index');
+    if (isNew) {
+      await this._putMark(native, index);
+    }
+    if (
+      !isNew &&
+      (await this._hasDocuments(native, index)) &&
+      (await this._findMark(native, index)) === undefined &&
+      !(await this.existsIndex(native, index))
+    ) {
+      // A collection of the application: the engine marks its own until they have their index.
+      throw this._refusalOf(index, 'not-a-search-index');
+    }
+    await this._bring(native, index, shape);
   }
 
   protected async updateIndex(
@@ -328,52 +360,240 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
     index: string,
     shape: SearchIndexShape,
   ): Promise<void> {
-    const manager = native.searchIndexes();
-    const current = await manager.getIndex(this._name(index));
-    const params = current.params as IndexParams;
-    const mapped = params.mapping.types[this._typeOf(native, index)];
-    if (mapped === undefined) {
-      throw new SearchQueryError({
-        connection: this.name,
-        driver: this.tech,
-        op: 'ensure-index',
-        index,
-        reason: 'not-an-index-of-leyyo',
-      });
-    }
+    await this._bring(native, index, shape);
+  }
+
+  /**
+   * Whether the engine made the collection of an index and never came to its search index: the
+   * process died there, or another one is at it now.
+   */
+  protected override async isUnfinished(native: couchbase.Scope, index: string): Promise<boolean> {
+    const { hasCollection } = await this._findCollection(native, this._name(index));
+    return hasCollection && (await this._findMark(native, index)) !== undefined;
+  }
+
+  /**
+   * Makes the search index or brings it to the shape, whatever another process does meanwhile: it
+   * looks again after each change until the definition fits.
+   *
+   * After a drop that was cut off the old search index is still seen for a moment, until Couchbase
+   * removes it. The mark of the new collection tells it from the new one, which names the mark; the
+   * engine never drops a search index here that may be another process's new one.
+   */
+  private async _bring(
+    native: couchbase.Scope,
+    index: string,
+    shape: SearchIndexShape,
+  ): Promise<void> {
+    const until = Date.now() + this._waitMs();
+    const staleUntil = Date.now() + CLEANUP_MS;
+    const properties = this._propertiesOf(shape);
     let isChanged = false;
-    for (const [field, property] of Object.entries(this._propertiesOf(shape))) {
-      const known = mapped.properties[field]?.fields[0];
-      const wanted = property.fields[0];
-      if (known === undefined || this._isRetold(known, wanted)) {
-        mapped.properties[field] = property;
-        isChanged = true;
-      } else if (known.type !== wanted?.type || known.analyzer !== wanted.analyzer) {
-        throw new SearchQueryError({
+    for (;;) {
+      // The mark first: an index read after it is the new one when it is gone.
+      const isMade = await this._ensureCollection(native, index, 'ensure-index');
+      let mark = isMade ? await this._putMark(native, index) : await this._findMark(native, index);
+      const current = await this._findSearchIndex(native, index);
+      const params = current?.params as IndexParams | undefined;
+      const mapped = params?.mapping.types[this._typeOf(native, index)];
+      if (current !== undefined && mapped === undefined) {
+        throw this._refusalOf(index, 'not-an-index-of-leyyo');
+      }
+      const making = params?.mapping.analysis?.token_maps?.[MAKING_MAP]?.tokens?.[0];
+      let isTried = false;
+      if (current === undefined || mapped === undefined) {
+        mark ??= await this._putMark(native, index);
+        if (mark !== undefined) {
+          isTried = await this._change(
+            native,
+            index,
+            this._definitionOf(native, index, properties, mark.making),
+          );
+        }
+      } else if (mark !== undefined && making !== mark.making) {
+        // The search index of the collection that is gone. The fields a newer version gave it stay.
+        for (const [field, property] of Object.entries(mapped.properties)) {
+          properties[field] ??= property;
+        }
+        if (Date.now() >= staleUntil) {
+          await this._dropSearchIndex(native, index);
+        }
+      } else if (this._merge(index, mapped.properties, properties)) {
+        // The definition keeps its uuid, so the service changes this index and builds it again.
+        isTried = await this._change(native, index, current);
+      } else {
+        if (mark !== undefined) {
+          await this._removeMark(native, index, mark);
+        }
+        break;
+      }
+      isChanged = true;
+      if (Date.now() >= until || this.callSignal?.aborted === true) {
+        throw new SearchTimeoutError({
           connection: this.name,
           driver: this.tech,
           op: 'ensure-index',
           index,
-          field,
-          reason: 'field-type-changed',
+          reason: 'not-ready',
         });
+      }
+      if (!isTried) {
+        await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
       }
     }
     if (isChanged) {
-      // The definition keeps its uuid, so the service changes this index and builds it again.
-      await manager.upsertIndex(current);
       await this._waitQueryable(native, index);
     }
     this._known.add(index);
   }
 
+  /**
+   * Adds the wanted properties to those of an index; `true` when one is new or changed.
+   * @throws {SearchQueryError} `field-type-changed`.
+   */
+  private _merge(
+    index: string,
+    kept: Record<string, MappedProperty>,
+    wantedOnes: Readonly<Record<string, MappedProperty>>,
+  ): boolean {
+    let isChanged = false;
+    for (const [field, property] of Object.entries(wantedOnes)) {
+      const known = kept[field]?.fields[0];
+      const wanted = property.fields[0];
+      if (known === undefined || this._isRetold(known, wanted)) {
+        kept[field] = property;
+        isChanged = true;
+      } else if (known.type !== wanted?.type || known.analyzer !== wanted.analyzer) {
+        throw this._refusalOf(index, 'field-type-changed', field);
+      }
+    }
+    return isChanged;
+  }
+
+  private _refusalOf(index: string, reason: string, field?: string): SearchQueryError {
+    return new SearchQueryError({
+      connection: this.name,
+      driver: this.tech,
+      op: 'ensure-index',
+      index,
+      ...(field === undefined ? {} : { field }),
+      reason,
+    });
+  }
+
+  /** Sends a definition; `false` when another process or Couchbase changed the index meanwhile. */
+  private async _change(
+    native: couchbase.Scope,
+    index: string,
+    definition: couchbase.ISearchIndex,
+  ): Promise<boolean> {
+    try {
+      // The Search service learns of a new collection after the data service: until then it refuses
+      // the index, which is tried again.
+      await this._retry(
+        index,
+        'ensure-index',
+        () => native.searchIndexes().upsertIndex(definition),
+        (e) => this._failureOf(e).includes("doesn't belong to scope"),
+      );
+      return true;
+    } catch (e) {
+      const failure = this._failureOf(e);
+      if (e instanceof couchbase.IndexExistsError || OUTDATED.some((o) => failure.includes(o))) {
+        return false;
+      }
+      throw e;
+    }
+  }
+
+  /** The mark of a collection; `undefined` without one. */
+  private async _findMark(
+    native: couchbase.Scope,
+    index: string,
+  ): Promise<CollectionMark | undefined> {
+    try {
+      const found = await native.collection(this._name(index)).get(MARK);
+      return { making: (found.content as { making: string }).making, cas: found.cas };
+    } catch (e) {
+      if (e instanceof couchbase.DocumentNotFoundError) {
+        return undefined;
+      }
+      throw e;
+    }
+  }
+
+  /** Marks a collection, or finds the mark another process gave it; `undefined`: gone again. */
+  private async _putMark(
+    native: couchbase.Scope,
+    index: string,
+  ): Promise<CollectionMark | undefined> {
+    try {
+      await native.collection(this._name(index)).insert(MARK, { making: randomUUID() });
+    } catch (e) {
+      if (!(e instanceof couchbase.DocumentExistsError)) {
+        throw e;
+      }
+    }
+    return this._findMark(native, index);
+  }
+
+  /** Removes a mark as it was read: never one another process gave since. */
+  private async _removeMark(
+    native: couchbase.Scope,
+    index: string,
+    { cas }: CollectionMark,
+  ): Promise<void> {
+    try {
+      await native.collection(this._name(index)).remove(MARK, { cas });
+    } catch (e) {
+      if (!(
+        e instanceof couchbase.DocumentNotFoundError || e instanceof couchbase.CasMismatchError
+      )) {
+        throw e;
+      }
+    }
+  }
+
+  /** The search index of an index; `undefined` when it is gone since `existsIndex` found it. */
+  private async _findSearchIndex(
+    native: couchbase.Scope,
+    index: string,
+  ): Promise<couchbase.ISearchIndex | undefined> {
+    try {
+      return await native.searchIndexes().getIndex(this._name(index));
+    } catch (e) {
+      if (e instanceof couchbase.IndexNotFoundError) {
+        return undefined;
+      }
+      throw e;
+    }
+  }
+
   protected async removeIndex(native: couchbase.Scope, index: string): Promise<void> {
     this._known.delete(index);
-    await native.searchIndexes().dropIndex(this._name(index));
+    // The collection first: Couchbase then removes its search index itself within seconds. A drop
+    // cut off between the two so leaves nothing, or an index that the next drop still knows as its
+    // own; a collection without its index could not be told from one of the application.
     try {
       await native.bucket.collections().dropCollection(this._name(index), native.name);
     } catch (e) {
       if (!(e instanceof couchbase.CollectionNotFoundError)) {
+        throw e;
+      }
+    }
+    await this._dropSearchIndex(native, index);
+  }
+
+  /** Drops the search index of an index, not its collection; one that is gone is fine. */
+  private async _dropSearchIndex(native: couchbase.Scope, index: string): Promise<void> {
+    try {
+      await native.searchIndexes().dropIndex(this._name(index));
+    } catch (e) {
+      // The second one: Couchbase's own clean-up of a dropped collection was faster.
+      if (
+        !(e instanceof couchbase.IndexNotFoundError) &&
+        !this._failureOf(e).includes('index to delete missing')
+      ) {
         throw e;
       }
     }
@@ -383,11 +603,15 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
     native: couchbase.Scope,
     index: string,
     documents: readonly SearchDocument[],
+    _shape: SearchIndexShape,
+    write: SearchWrite,
   ): Promise<void> {
     await this._assertMade(native, index, 'upsert');
     const collection = native.collection(this._name(index));
     const results = await Promise.all(documents.map((d) => collection.upsert(d.id, d)));
-    await this._waitIndexed(native, index, results);
+    if (write.isWaiting) {
+      await this._waitIndexed(native, index, results);
+    }
   }
 
   protected async fetchDocuments(
@@ -403,6 +627,7 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
     native: couchbase.Scope,
     index: string,
     ids: readonly string[],
+    write: SearchWrite,
   ): Promise<void> {
     await this._assertMade(native, index, 'delete');
     const collection = native.collection(this._name(index));
@@ -418,7 +643,9 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
         }
       }),
     );
-    await this._waitIndexed(native, index, results.flat());
+    if (write.isWaiting) {
+      await this._waitIndexed(native, index, results.flat());
+    }
   }
 
   protected async countDocuments(native: couchbase.Scope, index: string): Promise<number> {
@@ -568,34 +795,84 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
 
   /**
    * Makes the collection of an index or of the records in the store's scope (and the scope) when it
-   * is missing, and waits until it takes requests.
+   * is missing, and waits until it takes requests. One that is there needs no right to make it.
+   * @returns Whether this call made the collection.
    */
   private async _ensureCollection(
     native: couchbase.Scope,
     index: string,
     op: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const name = this._name(index);
     const manager = native.bucket.collections();
-    try {
-      // The default scope always exists, and Couchbase refuses to create it.
-      if (native.name !== DEFAULT_SCOPE) {
+    const found = await this._findCollection(native, name);
+    let isNew = false;
+    // The default scope always exists, and Couchbase refuses to create it.
+    if (!found.hasScope && native.name !== DEFAULT_SCOPE) {
+      try {
         await manager.createScope(native.name);
-      }
-    } catch (e) {
-      if (!(e instanceof couchbase.ScopeExistsError)) {
-        throw e;
+      } catch (e) {
+        if (!(e instanceof couchbase.ScopeExistsError)) {
+          throw e;
+        }
       }
     }
-    try {
-      await manager.createCollection(name, native.name);
-    } catch (e) {
-      if (!(e instanceof couchbase.CollectionExistsError)) {
-        throw e;
+    if (!found.hasCollection) {
+      try {
+        await manager.createCollection(name, native.name);
+        isNew = true;
+      } catch (e) {
+        if (!(e instanceof couchbase.CollectionExistsError)) {
+          throw e;
+        }
       }
     }
     // A new collection takes requests after a moment.
     await this._retry(index, op, () => native.collection(name).exists('leyyo_probe'));
+    return isNew;
+  }
+
+  /**
+   * Whether the store's scope and a collection of it exist. A user that may only read, write and
+   * search may not list the scopes; the data service, which knows a new state a moment later, then
+   * tells it.
+   */
+  private async _findCollection(
+    native: couchbase.Scope,
+    name: string,
+  ): Promise<{ readonly hasScope: boolean; readonly hasCollection: boolean }> {
+    try {
+      const scopes = await native.bucket.collections().getAllScopes({ timeout: SCOPES_TIMEOUT_MS });
+      const scope = scopes.find((s) => s.name === native.name);
+      return {
+        hasScope: scope !== undefined,
+        hasCollection: scope?.collections.some((c) => c.name === name) === true,
+      };
+    } catch {
+      try {
+        await native.collection(name).exists('leyyo_probe');
+      } catch (e) {
+        // The SDK asks for an unknown collection until its time is over, and says so.
+        const { context } = e as { context?: { retry_reasons?: readonly string[] } };
+        if (
+          context?.retry_reasons?.includes('key_value_collection_outdated') === true ||
+          e instanceof couchbase.CollectionNotFoundError ||
+          e instanceof couchbase.ScopeNotFoundError
+        ) {
+          return { hasScope: false, hasCollection: false };
+        }
+        throw e;
+      }
+      return { hasScope: true, hasCollection: true };
+    }
+  }
+
+  /** Whether the collection of an index holds a document. */
+  private async _hasDocuments(native: couchbase.Scope, index: string): Promise<boolean> {
+    const found = await native
+      .collection(this._name(index))
+      .scan(new couchbase.SamplingScan(1), { idsOnly: true });
+    return found.length > 0;
   }
 
   protected errorClassOf(e: unknown): SearchErrorClass | undefined {
@@ -731,7 +1008,12 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
     const timeLeftMs = this.callTimeLeftMs;
     const result = await native.search(
       this._name(index),
-      couchbase.SearchRequest.create(query),
+      couchbase.SearchRequest.create(
+        // The mark of an unfinished index is no match of any search.
+        couchbase.SearchQuery.boolean()
+          .must(couchbase.SearchQuery.conjuncts(query))
+          .mustNot(couchbase.SearchQuery.disjuncts(couchbase.SearchQuery.docIds(MARK))),
+      ),
       options.timeout !== undefined || timeLeftMs === undefined
         ? options
         : { ...options, timeout: timeLeftMs },
@@ -968,7 +1250,8 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
   private _definitionOf(
     native: couchbase.Scope,
     index: string,
-    shape: SearchIndexShape,
+    properties: Readonly<Record<string, MappedProperty>>,
+    making: string,
   ): couchbase.ISearchIndex {
     return {
       name: this._name(index),
@@ -985,6 +1268,7 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
           default_mapping: { enabled: false, dynamic: false },
           default_analyzer: 'keyword',
           analysis: {
+            token_maps: { [MAKING_MAP]: { type: 'custom', tokens: [making] } },
             tokenizers: { [TEXT_ANALYZER]: { type: 'regexp', regexp: '[\\p{L}\\p{N}]+' } },
             analyzers: {
               [TEXT_ANALYZER]: {
@@ -998,7 +1282,7 @@ export class SearchCouchbase extends SearchBase<couchbase.Scope, SearchCouchbase
             [this._typeOf(native, index)]: {
               enabled: true,
               dynamic: false,
-              properties: this._propertiesOf(shape),
+              properties,
             },
           },
         },

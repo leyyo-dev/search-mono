@@ -1,5 +1,6 @@
 {
   "leyyo.search.redis.SearchRedisConfig": "2.0.0",
+  "leyyo.search.redis.SearchRedisConfig.commandTimeoutMs": "2.0.0",
   "leyyo.search.redis.SearchRedisConfig.eager": "2.0.0",
   "leyyo.search.redis.SearchRedisConfig.keyPrefix": "2.0.0",
   "leyyo.search.redis.SearchRedisConfig.timeoutMs": "2.0.0"

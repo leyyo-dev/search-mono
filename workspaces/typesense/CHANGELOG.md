@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.25 (2026-12-25)
+
+search: bulk writes, versions and time limits of the engines
+
 ## 2.0.24 (2026-12-24)
 
 search-t355 gives the connect its time
