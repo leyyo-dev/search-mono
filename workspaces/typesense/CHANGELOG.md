@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.26 (2026-12-25)
+
+raise the ranges of packages whose newer names are imported
+
 ## 2.0.25 (2026-12-25)
 
 search: bulk writes, versions and time limits of the engines
