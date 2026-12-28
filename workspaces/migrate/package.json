@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/search-migrate",
-  "version": "2.0.29",
+  "version": "2.0.30",
   "description": "Migrations and seeds of the search engines of @leyyo/search: steps in code under the lock of @leyyo/lock, or from one task where the engine has no records",
   "keywords": [
     "leyyo",
@@ -43,7 +43,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "rimraf dist && tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.existsSync('src/assets')&&fs.cpSync('src/assets','dist/assets',{recursive:true})\" && leyyo-build manifest",
+    "build": "leyyo build",
     "test": "vitest run",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
@@ -59,18 +59,18 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.317",
-    "@leyyo/lock": "^2.0.0",
-    "@leyyo/migrate": "^2.0.32",
+    "@leyyo/core": "^2.0.322",
+    "@leyyo/lock": "^2.0.11",
+    "@leyyo/migrate": "^2.0.37",
     "@leyyo/search": "^2.0.0"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.317",
-    "@leyyo/lock": "^2.0.0",
-    "@leyyo/lock-testing": "^2.0.0",
-    "@leyyo/migrate": "^2.0.32",
+    "@leyyo/core": "^2.0.322",
+    "@leyyo/lock": "^2.0.11",
+    "@leyyo/lock-testing": "^2.0.4",
+    "@leyyo/migrate": "^2.0.37",
     "@leyyo/search": "*",
-    "@leyyo/test": "^2.0.27"
+    "@leyyo/test": "^2.0.51"
   },
   "peerDependenciesMeta": {
     "vitest": {

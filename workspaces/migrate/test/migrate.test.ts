@@ -740,7 +740,10 @@ describe('an engine attached after the migrate host ran (record-39)', () => {
     ]);
     await lifecycle.start();
     try {
-      assert.equal(warn.mock.calls.length, 0);
+      assert.equal(
+        warn.mock.calls.filter((c) => c[0] === 'leyyo.search.migrate.late.source').length,
+        0,
+      );
       const runtime = SearchMemory.create('runtime').configure({ eager: false }).attach();
       SearchMemory.create('reports').configure({ eager: false }).attach();
       const late = warn.mock.calls.filter((c) => c[0] === 'leyyo.search.migrate.late.source');

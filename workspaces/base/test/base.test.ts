@@ -2,7 +2,7 @@ import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import {
   DeveloperError,
-  errorTexts,
+  errorI18n,
   Injectable,
   logger,
   UnprocessableContentError,
@@ -699,7 +699,7 @@ describe('checks of the arguments', () => {
     const json = error.toPublicJSON();
     assert.deepEqual(json.params, { reason: 'missing is not a declared field' });
     assert.equal(json.message, 'The search is invalid: missing is not a declared field');
-    assert.equal(errorTexts.localize(error), json.message);
+    assert.equal(errorI18n.localize(error), json.message);
   });
 
   test('[search-t440] every error class of the package keeps the same params out of an answer', () => {

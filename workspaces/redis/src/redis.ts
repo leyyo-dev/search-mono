@@ -1,5 +1,5 @@
 import { DeveloperError, type HookSet } from '@leyyo/core';
-import { cache } from '@leyyo/cache';
+import { cache, CacheQuotaError, CacheServerError, CacheUnavailableError } from '@leyyo/cache';
 import {
   CacheRedis,
   redisSingleServer,
@@ -726,14 +726,21 @@ export class SearchRedis extends SearchBase<RedisSearchClient, SearchRedisOption
   }
 
   protected errorClassOf(e: unknown): SearchErrorClass | undefined {
+    // The connection is one of `@leyyo/cache-redis`, whose connect fails with an error of the
+    // cache; the error of node-redis below it says what happened.
+    const isCache =
+      e instanceof CacheUnavailableError ||
+      e instanceof CacheServerError ||
+      e instanceof CacheQuotaError;
     // One classification of node-redis's failures for every driver on Redis (@leyyo/util-redis).
-    return redisErrors.classOf<SearchErrorClass>(e, {
+    const cls = redisErrors.classOf<SearchErrorClass>(isCache ? (e.$causes[0] ?? e) : e, {
       authentication: SearchAuthenticationError,
       quota: SearchQuotaError,
       query: SearchQueryError,
       timeout: SearchTimeoutError,
       unavailable: SearchUnavailableError,
     });
+    return cls ?? (isCache ? SearchUnavailableError : undefined);
   }
 
   /** The query engine index of an index. */
