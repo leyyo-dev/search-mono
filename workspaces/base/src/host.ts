@@ -15,8 +15,9 @@ import {
 import { SearchUnavailableError } from './search-unavailable.error.ts';
 import type { SearchBase } from './base.ts';
 import { searches } from './pool.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.search.SearchHost');
+const log = logger.named(FQN.of('SearchHost'));
 /** The watch of the pool (`@leyyo/core`): tells of a late attach and keeps the work it began. */
 const watch = searches.$leyyo.watch;
 const DEFAULT_SHUTDOWN_MS = 10_000;

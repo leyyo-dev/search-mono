@@ -1,9 +1,10 @@
 import { Config, Field, Sealed } from '@leyyo/core';
 import { DocumentMongodbConfig, type DocumentMongodbOptions } from '@leyyo/document-mongodb';
 import type { SearchOptions } from '@leyyo/search';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `SearchMongoConfig`, its token in `.configure(...)`. */
-export const SEARCH_MONGO_CONFIG = 'leyyo.search.mongo.SearchMongoConfig';
+export const SEARCH_MONGO_CONFIG = FQN.of('SearchMongoConfig');
 
 /**
  * The options of a MongoDB search engine: those of the store of `@leyyo/document-mongodb` it runs

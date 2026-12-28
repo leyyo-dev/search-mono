@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.54 (2026-12-28)
+
+the leyyo files stand in src/leyyo/ and names are FQN.of (fil.2); the system files are the ones every repository shares (tol.3.1); every lint rule of leyyo is on
+
 ## 2.0.53 (2026-12-25)
 
 tests: ids used twice get their own (search-t490, search-t491, scheduler-t406, scheduler-t407)

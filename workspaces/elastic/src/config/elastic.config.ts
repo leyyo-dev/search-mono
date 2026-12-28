@@ -7,9 +7,10 @@ import {
   type TransportInsecure,
 } from '@leyyo/core';
 import type { SearchOptions } from '@leyyo/search';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `SearchElasticConfig`, its token in `.configure(...)`. */
-export const SEARCH_ELASTIC_CONFIG = 'leyyo.search.elastic.SearchElasticConfig';
+export const SEARCH_ELASTIC_CONFIG = FQN.of('SearchElasticConfig');
 
 /**
  * The options of an Elasticsearch engine. The other options of the client (TLS, its own request

@@ -1,6 +1,7 @@
 import { builtin, connections, registry } from '@leyyo/core';
 import type { SearchBase } from './base.ts';
 import { searches, type SearchBaseClass } from './pool.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** What `@InjectSearch` was given. */
 interface InjectSearchOptions {
@@ -8,9 +9,9 @@ interface InjectSearchOptions {
   readonly name?: string;
 }
 
-const injectSearchDef = builtin('leyyo.search.InjectSearch', () =>
+const injectSearchDef = builtin(FQN.of('InjectSearch'), () =>
   registry.define<InjectSearchOptions, 'accessor'>({
-    fqn: 'leyyo.search.InjectSearch',
+    fqn: FQN.of('InjectSearch'),
     targets: ['accessor'],
     category: 'di',
     tags: ['search'],

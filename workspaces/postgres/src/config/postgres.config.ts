@@ -1,9 +1,10 @@
 import { Config, Field, Sealed } from '@leyyo/core';
 import type { SearchOptions } from '@leyyo/search';
 import { SqlPostgresConfig, type SqlPostgresOptions } from '@leyyo/sql-postgres';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `SearchPostgresConfig`, its token in `.configure(...)`. */
-export const SEARCH_POSTGRES_CONFIG = 'leyyo.search.postgres.SearchPostgresConfig';
+export const SEARCH_POSTGRES_CONFIG = FQN.of('SearchPostgresConfig');
 
 /**
  * The options of a PostgreSQL search engine: those of the connection of `@leyyo/sql-postgres` it

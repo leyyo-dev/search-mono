@@ -9,12 +9,13 @@ import {
 } from '@leyyo/core';
 import { azureCredentials, type AzureCredentialsOptions } from '@leyyo/cloud-azure';
 import type { SearchOptions } from '@leyyo/search';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** A credential of the Azure SDK: a key credential or a token credential. */
 export type SearchAzureCredential = ConstructorParameters<typeof SearchIndexClient>[1];
 
 /** The FQN of `SearchAzureConfig`, its token in `.configure(...)`. */
-export const SEARCH_AZURE_CONFIG = 'leyyo.search.azure.SearchAzureConfig';
+export const SEARCH_AZURE_CONFIG = FQN.of('SearchAzureConfig');
 
 /**
  * The options of an Azure AI Search engine as its config carries them: the service, its admin key

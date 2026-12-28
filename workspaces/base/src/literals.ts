@@ -6,9 +6,10 @@ import { SearchDirectionItems } from './search-direction.ts';
 import { SearchFieldTypeItems } from './search-field-type.ts';
 import { SearchFilterOpItems } from './search-filter-op.ts';
 import { SearchLanguageItems } from './search-language.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-defineLiteral(SearchConnectionScopeItems, 'leyyo.search.SearchConnectionScope');
-defineLiteral(SearchDirectionItems, 'leyyo.search.SearchDirection');
-defineLiteral(SearchFieldTypeItems, 'leyyo.search.SearchFieldType');
-defineLiteral(SearchFilterOpItems, 'leyyo.search.SearchFilterOp');
-defineLiteral(SearchLanguageItems, 'leyyo.search.SearchLanguage');
+defineLiteral(SearchConnectionScopeItems, FQN.of('SearchConnectionScope'));
+defineLiteral(SearchDirectionItems, FQN.of('SearchDirection'));
+defineLiteral(SearchFieldTypeItems, FQN.of('SearchFieldType'));
+defineLiteral(SearchFilterOpItems, FQN.of('SearchFilterOp'));
+defineLiteral(SearchLanguageItems, FQN.of('SearchLanguage'));

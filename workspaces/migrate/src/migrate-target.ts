@@ -9,7 +9,7 @@ import {
   MigrateLeaseLostError,
 } from '@leyyo/migrate';
 import type { SearchBase } from '@leyyo/search';
-import { SearchMigrateConfig } from './config.ts';
+import { SearchMigrateConfig } from './config/migrate.config.ts';
 import { searchMigrations, searchSeeds } from './steps.ts';
 
 const log = logger.named('leyyo.search.SearchMigrateTarget');

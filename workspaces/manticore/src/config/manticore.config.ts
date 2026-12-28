@@ -7,9 +7,10 @@ import {
   type TransportInsecure,
 } from '@leyyo/core';
 import type { SearchOptions } from '@leyyo/search';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `SearchManticoreConfig`, its token in `.configure(...)`. */
-export const SEARCH_MANTICORE_CONFIG = 'leyyo.search.manticore.SearchManticoreConfig';
+export const SEARCH_MANTICORE_CONFIG = FQN.of('SearchManticoreConfig');
 
 /**
  * The options of a Manticore Search engine. The other options of the HTTP client (its own

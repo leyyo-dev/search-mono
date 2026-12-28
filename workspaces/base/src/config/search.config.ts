@@ -1,7 +1,8 @@
 import { Config, Field } from '@leyyo/core';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `SearchConfig`. */
-export const SEARCH_CONFIG = 'leyyo.search.SearchConfig';
+export const SEARCH_CONFIG = FQN.of('SearchConfig');
 
 /**
  * The settings of every search engine of the process, `SEARCH_*`: operations force an open

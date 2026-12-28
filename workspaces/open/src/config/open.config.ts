@@ -7,9 +7,10 @@ import {
   type TransportInsecure,
 } from '@leyyo/core';
 import type { SearchOptions } from '@leyyo/search';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `SearchOpenConfig`, its token in `.configure(...)`. */
-export const SEARCH_OPEN_CONFIG = 'leyyo.search.open.SearchOpenConfig';
+export const SEARCH_OPEN_CONFIG = FQN.of('SearchOpenConfig');
 
 /**
  * The options of an OpenSearch engine. The other options of the client (TLS, its own request

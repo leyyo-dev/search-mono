@@ -1,8 +1,9 @@
 import { Config, Field, Sealed, Secret } from '@leyyo/core';
 import type { SearchOptions } from '@leyyo/search';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `SearchAlgoliaConfig`, its token in `.configure(...)`. */
-export const SEARCH_ALGOLIA_CONFIG = 'leyyo.search.algolia.SearchAlgoliaConfig';
+export const SEARCH_ALGOLIA_CONFIG = FQN.of('SearchAlgoliaConfig');
 
 /**
  * The options of an Algolia engine: the application and its key. The options of the client

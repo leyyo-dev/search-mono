@@ -7,9 +7,10 @@ import {
   type TransportInsecure,
 } from '@leyyo/core';
 import type { SearchOptions } from '@leyyo/search';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `SearchMeiliConfig`, its token in `.configure(...)`. */
-export const SEARCH_MEILI_CONFIG = 'leyyo.search.meili.SearchMeiliConfig';
+export const SEARCH_MEILI_CONFIG = FQN.of('SearchMeiliConfig');
 
 /**
  * The options of a Meilisearch engine. The other options of the client (its own request timeout,

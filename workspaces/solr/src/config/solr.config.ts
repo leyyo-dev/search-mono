@@ -7,9 +7,10 @@ import {
   type TransportInsecure,
 } from '@leyyo/core';
 import type { SearchOptions } from '@leyyo/search';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `SearchSolrConfig`, its token in `.configure(...)`. */
-export const SEARCH_SOLR_CONFIG = 'leyyo.search.solr.SearchSolrConfig';
+export const SEARCH_SOLR_CONFIG = FQN.of('SearchSolrConfig');
 
 /**
  * The options of a Solr engine. Credentials read late (a token or Basic credentials given by a

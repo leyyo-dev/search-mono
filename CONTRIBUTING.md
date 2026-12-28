@@ -84,7 +84,7 @@ standard TC39 decorators, `@leyyo/core` imported first.
   a driver built on another repo's driver opens for itself (`$leyyo.build()` of `DocumentCouchbase`,
   `DocumentMongodb`, `SqlPostgres`, `CacheRedis`) gets none of the engine's own hooks: its events go
   to the defaults (every data source, the root's area).
-- Every package registers itself with `packageGuard` in `src/guard.ts`, the first import of its
+- Every package registers itself with `packageGuard` in `src/leyyo/guard.ts`, the first import of its
   `index.ts`.
 - Error and literal texts live in `src/assets/i18n/en.json` (the leyyo `txt` rule); a test checks
   them.

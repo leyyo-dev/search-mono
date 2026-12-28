@@ -22,7 +22,7 @@ import { SearchRequestError } from './search-request.error.ts';
 import { SearchTimeoutError } from './search-timeout.error.ts';
 import { SearchUnavailableError } from './search-unavailable.error.ts';
 import { searchHooks, type SearchHook } from './hooks.ts';
-import { SearchConfig } from './search.config.ts';
+import { SearchConfig } from './config/search.config.ts';
 import { searchMetrics } from './metrics.ts';
 import { searchHighlighter } from './highlighter.ts';
 import { searchMatcher } from './matcher.ts';
@@ -31,6 +31,7 @@ import { SearchDirectionItems, type SearchDirection } from './search-direction.t
 import { SearchFieldTypeItems, type SearchFieldType } from './search-field-type.ts';
 import { SearchFilterOpItems, type SearchFilterOp } from './search-filter-op.ts';
 import { SearchLanguageItems, type SearchLanguage } from './search-language.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** One of the error classes of the package; a driver maps the errors of its library to them. */
 export type SearchErrorClass =
@@ -404,7 +405,7 @@ export interface SearchBaseLeyyo<O> {
   isEager(): boolean;
 }
 
-const log = logger.named('leyyo.search.SearchBase');
+const log = logger.named(FQN.of('SearchBase'));
 
 /**
  * The values of options as plain data, to compare them: no class, no `undefined` field and no

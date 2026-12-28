@@ -1,9 +1,10 @@
 import { Config, Field, Sealed } from '@leyyo/core';
 import { CacheRedisConfig, type CacheRedisOptions } from '@leyyo/cache-redis';
 import type { SearchOptions } from '@leyyo/search';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `SearchRedisConfig`, its token in `.configure(...)`. */
-export const SEARCH_REDIS_CONFIG = 'leyyo.search.redis.SearchRedisConfig';
+export const SEARCH_REDIS_CONFIG = FQN.of('SearchRedisConfig');
 
 /** How long a command of the engine may wait for its answer: a search may take longer than a cache read. */
 export const SEARCH_REDIS_COMMAND_TIMEOUT_MS = 10_000;

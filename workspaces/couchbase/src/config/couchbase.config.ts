@@ -1,9 +1,10 @@
 import { Config, Field, Sealed } from '@leyyo/core';
 import { DocumentCouchbaseConfig, type DocumentCouchbaseOptions } from '@leyyo/document-couchbase';
 import type { SearchOptions } from '@leyyo/search';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `SearchCouchbaseConfig`, its token in `.configure(...)`. */
-export const SEARCH_COUCHBASE_CONFIG = 'leyyo.search.couchbase.SearchCouchbaseConfig';
+export const SEARCH_COUCHBASE_CONFIG = FQN.of('SearchCouchbaseConfig');
 
 /**
  * The options of a Couchbase search engine: those of the store of `@leyyo/document-couchbase` it

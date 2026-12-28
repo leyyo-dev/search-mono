@@ -10,7 +10,7 @@ import {
 import { SearchHost, searches } from '@leyyo/search';
 import { createStartRuns, migrateHooks } from '@leyyo/migrate';
 import { searchArea } from './area.ts';
-import { SearchMigrateConfig, SearchSeedConfig } from './config.ts';
+import { SearchMigrateConfig, SearchSeedConfig } from './config/migrate.config.ts';
 
 /** The longest timeout a Node.js timer takes: the hooks wait as long as the steps take. */
 const MAX_TIMER_MS = 2_147_483_647;

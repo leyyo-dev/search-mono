@@ -1,4 +1,4 @@
-import './guard.ts';
+import './leyyo/guard.ts';
 
 export { searchArea, searchMigrate, type SearchMigrate } from './area.ts';
 export { searchMigrations, searchSeeds } from './steps.ts';
@@ -7,7 +7,7 @@ export {
   SEARCH_SEED_CONFIG,
   SearchMigrateConfig,
   SearchSeedConfig,
-} from './config.ts';
+} from './config/migrate.config.ts';
 export {
   SEARCH_MIGRATE_HISTORY_KEY,
   SEARCH_MIGRATE_INDEX,

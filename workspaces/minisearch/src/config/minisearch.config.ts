@@ -1,8 +1,9 @@
 import { Config, Field } from '@leyyo/core';
 import type { SearchOptions } from '@leyyo/search';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `SearchMinisearchConfig`, its token in `.configure(...)`. */
-export const SEARCH_MINISEARCH_CONFIG = 'leyyo.search.minisearch.SearchMinisearchConfig';
+export const SEARCH_MINISEARCH_CONFIG = FQN.of('SearchMinisearchConfig');
 
 /**
  * The options of a MiniSearch engine: the search options of MiniSearch that a value carries. The

@@ -2,9 +2,10 @@ import { Config, Field, Sealed } from '@leyyo/core';
 import type { SearchOptions } from '@leyyo/search';
 import type { FlexPreset } from '../flex-preset.ts';
 import type { FlexTokenize } from '../flex-tokenize.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `SearchFlexConfig`, its token in `.configure(...)`. */
-export const SEARCH_FLEX_CONFIG = 'leyyo.search.flex.SearchFlexConfig';
+export const SEARCH_FLEX_CONFIG = FQN.of('SearchFlexConfig');
 
 /**
  * The options of a FlexSearch engine: the options of FlexSearch's `Index` that a value carries.

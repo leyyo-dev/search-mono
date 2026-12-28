@@ -1,8 +1,9 @@
 import { Config, Field, Sealed } from '@leyyo/core';
 import type { SearchOptions } from '@leyyo/search';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `SearchOramaConfig`, its token in `.configure(...)`. */
-export const SEARCH_ORAMA_CONFIG = 'leyyo.search.orama.SearchOramaConfig';
+export const SEARCH_ORAMA_CONFIG = FQN.of('SearchOramaConfig');
 
 /**
  * The options of an Orama engine: the options of Orama that a value carries. Its components (a

@@ -1,8 +1,9 @@
 import { Config, Field } from '@leyyo/core';
 import type { SearchOptions } from '@leyyo/search';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `SearchFuseConfig`, its token in `.configure(...)`. */
-export const SEARCH_FUSE_CONFIG = 'leyyo.search.fuse.SearchFuseConfig';
+export const SEARCH_FUSE_CONFIG = FQN.of('SearchFuseConfig');
 
 /**
  * The options of a Fuse.js engine: the options of Fuse.js that a value carries, over the defaults

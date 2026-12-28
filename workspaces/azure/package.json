@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/search-azure",
-  "version": "2.0.25",
+  "version": "2.0.26",
   "description": "The Azure AI Search driver of the Leyyo search base, on @azure/search-documents",
   "keywords": [
     "leyyo",
@@ -64,12 +64,12 @@
   },
   "peerDependencies": {
     "@leyyo/cloud-azure": "^0.1.0",
-    "@leyyo/core": "^2.0.144",
+    "@leyyo/core": "^2.0.317",
     "@leyyo/search": "^2.0.0"
   },
   "devDependencies": {
     "@leyyo/cloud-azure": "^0.1.0",
-    "@leyyo/core": "^2.0.144",
+    "@leyyo/core": "^2.0.317",
     "@leyyo/search": "*",
     "@leyyo/search-testing": "*"
   },

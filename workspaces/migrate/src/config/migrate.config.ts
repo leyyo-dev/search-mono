@@ -1,10 +1,11 @@
 import { Config, Field } from '@leyyo/core';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `SearchMigrateConfig`. */
-export const SEARCH_MIGRATE_CONFIG = 'leyyo.search.migrate.SearchMigrateConfig';
+export const SEARCH_MIGRATE_CONFIG = FQN.of('SearchMigrateConfig');
 
 /** The FQN of `SearchSeedConfig`. */
-export const SEARCH_SEED_CONFIG = 'leyyo.search.migrate.SearchSeedConfig';
+export const SEARCH_SEED_CONFIG = FQN.of('SearchSeedConfig');
 
 /** Whether the migrations of the search engines run at start, `SEARCH_MIGRATE_*`. */
 @Config(SEARCH_MIGRATE_CONFIG, { prefix: 'SEARCH_MIGRATE' })

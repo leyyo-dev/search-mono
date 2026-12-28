@@ -3,6 +3,7 @@
 import { defineLiteral } from '@leyyo/core';
 import { FlexPresetItems } from './flex-preset.ts';
 import { FlexTokenizeItems } from './flex-tokenize.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-defineLiteral(FlexPresetItems, 'leyyo.search.flex.FlexPreset');
-defineLiteral(FlexTokenizeItems, 'leyyo.search.flex.FlexTokenize');
+defineLiteral(FlexPresetItems, FQN.of('FlexPreset'));
+defineLiteral(FlexTokenizeItems, FQN.of('FlexTokenize'));

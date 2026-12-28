@@ -1,4 +1,4 @@
-import './guard.ts';
+import './leyyo/guard.ts';
 import './literals.ts';
 
 export {
@@ -48,7 +48,7 @@ export { SearchUnavailableError } from './search-unavailable.error.ts';
 export type { SearchErrorClass } from './base.ts';
 export { searchExact, type SearchExact } from './exact.ts';
 export { SearchHost } from './host.ts';
-export { SEARCH_CONFIG, SearchConfig } from './search.config.ts';
+export { SEARCH_CONFIG, SearchConfig } from './config/search.config.ts';
 export type { SearchHook } from './hooks.ts';
 export { InjectSearch } from './inject.ts';
 export { searchMatcher, type SearchMatcher } from './matcher.ts';

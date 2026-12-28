@@ -7,9 +7,10 @@ import {
   type TransportInsecure,
 } from '@leyyo/core';
 import type { SearchOptions } from '@leyyo/search';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `SearchTypesenseConfig`, its token in `.configure(...)`. */
-export const SEARCH_TYPESENSE_CONFIG = 'leyyo.search.typesense.SearchTypesenseConfig';
+export const SEARCH_TYPESENSE_CONFIG = FQN.of('SearchTypesenseConfig');
 
 /**
  * The options of a Typesense engine. The other options of the client (the nearest node, its own
