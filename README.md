@@ -18,6 +18,8 @@
 <!-- banner:end -->
 <!-- prettier-ignore-end -->
 
+_Common interfaces and adapters for search backends._
+
 🟩 leyyo
 🟩 monorepo
 
