@@ -261,8 +261,8 @@ the suite on a real account yet (`acc`). One test fails on a real Atlas cluster 
 
 **Situation.** Operations want each engine on the health page and its latency in Prometheus.
 
-**In NestJS.** A custom terminus indicator (one exists for Elasticsearch through its client) and
-counters per engine.
+**In NestJS.** `@nestjs/terminus` 12.2.1 has no indicator for Elasticsearch or another search
+engine, so a team writes a custom indicator per engine, and counters per engine.
 
 **What Leyyo offers.** A non-critical health check `search-<name>` per engine (`UP` and idle until
 the engine opens, so readiness never waits for an engine not yet used) and the operation
